@@ -304,6 +304,41 @@ function addUsageFields(totals, fields) {
   return next;
 }
 
+// ─── History trim ────────────────────────────────────────────────────────────
+
+/**
+ * How many turns of conversation one xAI request carries. A turn is a user
+ * message plus everything that answers it (assistant replies, tool calls,
+ * tool results). Six matches the web client's own history bound
+ * (HISTORY_MAX_MESSAGES = 12, "six exchanges" in src/chatHistory.js).
+ */
+export const HISTORY_TURNS_TO_KEEP = 6;
+
+/**
+ * Bound what one request sends to xAI to the most recent `keepTurns` turns.
+ * The cut lands on a turn boundary (a user message), so a tool result is
+ * never separated from the assistant tool call it answers. The full history
+ * is untouched — it still lives on the client, is still echoed back in the
+ * client-execution response payload, and still derives the conversation id —
+ * only the model-bound copy is trimmed. Without the bound, every request
+ * re-sends the whole growing history, and the per-turn token burn multiplies
+ * until it trips xAI's token-based rate limit (the long-chat 429s).
+ */
+export function trimConversationHistory(messages, keepTurns = HISTORY_TURNS_TO_KEEP) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length || !(keepTurns >= 1)) return list;
+  let userSeen = 0;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i]?.role !== 'user') continue;
+    userSeen += 1;
+    if (userSeen === keepTurns) {
+      // i starts the oldest turn we keep; cut only when an older turn exists.
+      return list.slice(0, i).some(m => m?.role === 'user') ? list.slice(i) : list;
+    }
+  }
+  return list;
+}
+
 // ─── FinalCap-iOS tool allowlist (streaming mode) ────────────────────────────
 
 /**
@@ -510,7 +545,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
       ],
     });
   }
-  modelMessages.push(...conversation);
+  modelMessages.push(...trimConversationHistory(conversation));
   // Dynamic per-request context rides at the end (see the prompt-cache note above);
   // mediaContextText always returns a line, so this message is never empty.
   modelMessages.push({ role: 'system', content: contextLines.join('\n') });
@@ -776,7 +811,7 @@ router.post('/api/chat', apiLimiter, requireAuthenticatedUser, requireInferenceA
         'x-grok-conv-id': convId,
       },
       body: JSON.stringify(restrictStreamingBodyForIos(restrictStreamingToolsToMedia(addFfmpegFallbackTool({
-        messages: [systemMessage, ...req.body.messages],
+        messages: [systemMessage, ...trimConversationHistory(req.body.messages)],
         ...forwardedChatFields(clientBody),
         model: XAI_CHAT_MODEL,
         stream: true, // Enable streaming
