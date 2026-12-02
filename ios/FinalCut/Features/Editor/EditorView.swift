@@ -260,6 +260,7 @@ struct ImportPanelView: View {
                     selection: $importPickerItems,
                     selectionBehavior: .ordered,
                     matching: EditorViewModel.pickerFilter,
+                    preferredItemEncoding: .current,
                     photoLibrary: .shared()
                 ) {
                     Label(importError == nil ? "Choose from Photos" : UXCopy.chooseAnother, systemImage: "photo.on.rectangle")
@@ -292,7 +293,7 @@ struct ImportErrorBanner: View {
                 .font(.footnote)
                 .foregroundStyle(AppTheme.textPrimary)
             Spacer(minLength: 8)
-            PhotosPicker(selection: $importPickerItems, selectionBehavior: .ordered, matching: EditorViewModel.pickerFilter, photoLibrary: .shared()) {
+            PhotosPicker(selection: $importPickerItems, selectionBehavior: .ordered, matching: EditorViewModel.pickerFilter, preferredItemEncoding: .current, photoLibrary: .shared()) {
                 Text(UXCopy.chooseAnother)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(AppTheme.accent)

@@ -1,5 +1,6 @@
 import CoreTransferable
 import Foundation
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -15,16 +16,12 @@ struct ImportedVideo: Transferable, Sendable {
     var mimeType: String { MediaMIME.mimeType(for: url) }
 
     static var transferRepresentation: some TransferRepresentation {
-        // Most specific first so the saved extension matches the real container.
-        FileRepresentation(importedContentType: .quickTimeMovie) { received in
-            try copy(from: received.file, contentType: .quickTimeMovie)
-        }
-        FileRepresentation(importedContentType: .mpeg4Movie) { received in
-            try copy(from: received.file, contentType: .mpeg4Movie)
-        }
+        // Generic .movie (not QuickTime first): asking for QuickTime made Photos
+        // transcode — and downscale — an MP4 to a smaller .mov. The saved
+        // extension comes from the file itself. Photos only guarantee this
+        // file exists during the transfer closure.
         FileRepresentation(importedContentType: .movie) { received in
-            // Photos only guarantees this file exists during the transfer closure.
-            try copy(from: received.file, contentType: .movie)
+            try copyMovie(from: received.file)
         }
         // Photos: keep the real type (heic/jpeg/png/…), then normalise below.
         FileRepresentation(importedContentType: .image) { received in
@@ -33,28 +30,34 @@ struct ImportedVideo: Transferable, Sendable {
         }
     }
 
-    /// Loads a picked item, asking the provider for the asset's OWN file type
-    /// first. The Transferable representations below prefer QuickTime, and
-    /// Photos transcodes — and downscales — an MP4 asset to satisfy that: a
-    /// 720×960 pick arrived in the app as a 360×480 .mov, and every later edit
-    /// and export faithfully preserved the smaller file. A provider's
-    /// registered identifiers are ordered most specific first, so the first
-    /// movie type in the list is the file as stored; loading that
-    /// representation returns the original. Falls back to the Transferable
-    /// load when no movie representation is registered (photos keep their
-    /// existing path) or the original load fails.
-    static func load(from item: PhotosPickerItem) async throws -> ImportedVideo? {
-        if let type = originalMovieType(from: item.itemProvider.registeredTypeIdentifiers) {
-            do {
-                let video = try await loadFileRepresentation(from: item.itemProvider, type: type)
-                Telemetry.shared.track("import_media", props: [
-                    "via": "provider_original", "type": type.identifier,
-                    "ext": video.url.pathExtension.lowercased(),
-                ])
-                return video
-            } catch {
-                // Fall through to the Transferable load below.
+    /// Movie-only Transferable for `load(from:)`. A dedicated type means the
+    /// load can request `.movie` without also advertising QuickTime, which
+    /// would invite Photos to transcode. Pair with `preferredItemEncoding:
+    /// .current` on every PhotosPicker so the file is the one in the library.
+    struct OriginalMovie: Transferable, Sendable {
+        let video: ImportedVideo
+
+        static var transferRepresentation: some TransferRepresentation {
+            FileRepresentation(importedContentType: .movie) { received in
+                OriginalMovie(video: try ImportedVideo.copyMovie(from: received.file))
             }
+        }
+    }
+
+    /// Loads a picked item as the asset's own file. Movies go through
+    /// `OriginalMovie` first; photos keep the existing `ImportedVideo`
+    /// Transferable path (the image representation).
+    static func load(from item: PhotosPickerItem) async throws -> ImportedVideo? {
+        do {
+            if let original = try await item.loadTransferable(type: OriginalMovie.self) {
+                Telemetry.shared.track("import_media", props: [
+                    "via": "original_movie",
+                    "ext": original.video.url.pathExtension.lowercased(),
+                ])
+                return original.video
+            }
+        } catch {
+            // Photo, or the original movie representation was unavailable.
         }
         let video = try await item.loadTransferable(type: ImportedVideo.self)
         if let video {
@@ -65,29 +68,12 @@ struct ImportedVideo: Transferable, Sendable {
         return video
     }
 
-    /// The asset's own movie type among a provider's registered identifiers:
-    /// the first that conforms to .movie (providers register most specific
-    /// first). Nil when the item has no movie representation.
-    static func originalMovieType(from registeredTypeIdentifiers: [String]) -> UTType? {
-        for identifier in registeredTypeIdentifiers {
-            if let type = UTType(identifier), type.conforms(to: .movie) {
-                return type
-            }
-        }
-        return nil
-    }
-
-    private static func loadFileRepresentation(from provider: NSItemProvider, type: UTType) async throws -> ImportedVideo {
-        try await withCheckedThrowingContinuation { continuation in
-            provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
-                if let url {
-                    // The file exists only for the duration of this handler.
-                    continuation.resume(with: Result { try copy(from: url, contentType: type) })
-                } else {
-                    continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown))
-                }
-            }
-        }
+    /// Copies a movie while keeping its own container (an MP4 stays `.mp4`).
+    /// `public.movie` has a preferred extension of `mov`, so passing `.movie`
+    /// alone would rename a file that has no recognizable movie extension.
+    static func copyMovie(from source: URL) throws -> ImportedVideo {
+        let type = UTType(filenameExtension: source.pathExtension.lowercased()) ?? .movie
+        return try copy(from: source, contentType: type.conforms(to: .movie) ? type : .movie)
     }
 
     static func copy(from source: URL, contentType: UTType? = nil) throws -> ImportedVideo {

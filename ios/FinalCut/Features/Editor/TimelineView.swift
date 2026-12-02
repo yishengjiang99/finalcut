@@ -99,7 +99,7 @@ struct TimelineView: View {
                     .foregroundStyle(AppTheme.textSecondary)
             }
             Spacer(minLength: 2)
-            PhotosPicker(selection: $model.photosPickerItems, matching: .videos, photoLibrary: .shared()) {
+            PhotosPicker(selection: $model.photosPickerItems, matching: .videos, preferredItemEncoding: .current, photoLibrary: .shared()) {
                 Image(systemName: "plus.rectangle.on.rectangle").font(.subheadline)
             }
             .accessibilityLabel("Add videos from Photos")

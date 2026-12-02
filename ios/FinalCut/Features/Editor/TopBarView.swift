@@ -170,7 +170,7 @@ struct TopBarView: View {
         .padding(.horizontal, Self.horizontalPadding)
         .frame(minHeight: Self.rowHeight)
         .photosPicker(isPresented: $showPhotos, selection: $importPickerItems, selectionBehavior: .ordered,
-                      matching: EditorViewModel.pickerFilter, photoLibrary: .shared())
+                      matching: EditorViewModel.pickerFilter, preferredItemEncoding: .current, photoLibrary: .shared())
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie, .image, .audio, .mp3, .mpeg4Audio, .wav], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 for url in urls { onChooseFile(url) }
