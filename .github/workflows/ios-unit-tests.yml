@@ -30,7 +30,7 @@ concurrency:
 jobs:
   test:
     name: FinalCutTests
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -39,13 +39,14 @@ jobs:
       - name: Select Xcode
         run: |
           set -euo pipefail
-          for app in /Applications/Xcode_16.4.app /Applications/Xcode_16.3.app /Applications/Xcode_16.2.app /Applications/Xcode_16.app /Applications/Xcode_26.0.app /Applications/Xcode.app; do
+          for app in /Applications/Xcode_27.1.app /Applications/Xcode_27.1.0.app /Applications/Xcode_27.app /Applications/Xcode.app; do
             if [[ -d "$app" ]]; then
               sudo xcode-select -s "$app"
               break
             fi
           done
           xcodebuild -version
+          xcodebuild -showsdks
 
       - name: Resolve simulator destination
         id: sim
@@ -167,20 +168,20 @@ jobs:
             ios/TestResults-ui.xcresult
           if-no-files-found: ignore
 
-  build-xcode26:
-    # TestFlight archives with Xcode 26 (iOS 26 SDK: SpeechAnalyzer paths compile only there).
-    name: Release build (Xcode 26)
-    runs-on: macos-15
+  build-xcode27:
+    # TestFlight archives with Xcode 27.1 (iOS 27 SDK); keep PR CI on the same toolchain.
+    name: Release build (Xcode 27)
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select Xcode 26
+      - name: Select Xcode 27
         id: xcode
         run: |
           set -euo pipefail
-          for app in /Applications/Xcode_26.0.app /Applications/Xcode_26.app /Applications/Xcode-26.app; do
+          for app in /Applications/Xcode_27.1.app /Applications/Xcode_27.1.0.app /Applications/Xcode_27.app; do
             if [[ -d "$app" ]]; then
               sudo xcode-select -s "$app"
               echo "found=true" >> "$GITHUB_OUTPUT"
@@ -188,7 +189,7 @@ jobs:
               exit 0
             fi
           done
-          echo "::notice::Xcode 26 not installed on this runner; skipping."
+          echo "::notice::Xcode 27 not installed on this runner; skipping."
           echo "found=false" >> "$GITHUB_OUTPUT"
 
       - name: Build (Release, generic iOS, unsigned)
