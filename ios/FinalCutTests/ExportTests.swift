@@ -129,6 +129,17 @@ final class ExportTests: XCTestCase {
                       "a quarter turn does not excuse a shrink on top of the swap")
     }
 
+    /// Import fix: the picker loader must ask for the asset's own format (the
+    /// first movie type the provider registered), never a foreign container
+    /// Photos would transcode — and downscale — the file to satisfy.
+    func testOriginalMovieTypePicksTheAssetsOwnFormat() {
+        XCTAssertEqual(ImportedVideo.originalMovieType(from: ["public.mpeg-4", "com.apple.quicktime-movie", "public.movie"]), .mpeg4Movie)
+        XCTAssertEqual(ImportedVideo.originalMovieType(from: ["com.apple.quicktime-movie", "public.movie"]), .quickTimeMovie)
+        XCTAssertEqual(ImportedVideo.originalMovieType(from: ["public.movie"]), .movie)
+        XCTAssertNil(ImportedVideo.originalMovieType(from: ["public.jpeg", "public.image"]))
+        XCTAssertNil(ImportedVideo.originalMovieType(from: []))
+    }
+
     func testTimelineProjectPassthroughOnlyForAnUntouchedTrimmedClip() throws {
         let url = try clip()
         var stack = EditStack(base: url, baseCanvas: canvas)

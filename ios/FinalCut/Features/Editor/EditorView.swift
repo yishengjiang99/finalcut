@@ -519,7 +519,7 @@ final class EditorViewModel: ObservableObject {
             let pickedPhoto = item.supportedContentTypes.contains { $0.conforms(to: .image) }
                 && !item.supportedContentTypes.contains { $0.conforms(to: .movie) }
             do {
-                guard let video = try await item.loadTransferable(type: ImportedVideo.self) else {
+                guard let video = try await ImportedVideo.load(from: item) else {
                     throw APIError.message(UXCopy.videoImportFailed)
                 }
                 if video.isPhoto { photos.append(video) } else { videos.append(video) }

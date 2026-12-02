@@ -340,7 +340,7 @@ extension EditorViewModel {
             if Task.isCancelled { break }
             importStatus = "Importing \(index + 1) of \(items.count)…"
             do {
-                guard let video = try await item.loadTransferable(type: ImportedVideo.self) else {
+                guard let video = try await ImportedVideo.load(from: item) else {
                     failures += 1
                     continue
                 }
