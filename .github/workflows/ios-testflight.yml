@@ -11,15 +11,20 @@ on:
         description: CFBundleShortVersionString — 'auto' (default) resolves the open train from ASC, or bumps the minor past the live version; or pin a version e.g. 1.1
         required: true
         default: 'auto'
+      dry_run:
+        description: Archive and export only (Xcode 27.1); no App Store Connect lookup and no TestFlight upload
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
-  group: ios-testflight
+  group: ios-testflight-${{ inputs.dry_run && 'dry' || 'upload' }}
   cancel-in-progress: false
 
 jobs:
   build-upload:
-    name: Archive and upload
-    runs-on: macos-15
+    name: ${{ inputs.dry_run && 'Archive (dry run)' || 'Archive and upload' }}
+    runs-on: xcode-27
     timeout-minutes: 75
     env:
       APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
@@ -48,14 +53,14 @@ jobs:
       - name: Select Xcode
         run: |
           set -euo pipefail
-          for app in /Applications/Xcode_26.0.app /Applications/Xcode_26.app /Applications/Xcode-26.app /Applications/Xcode_16.4.app /Applications/Xcode_16.3.app /Applications/Xcode_16.2.app /Applications/Xcode_16.app /Applications/Xcode.app; do
+          for app in /Applications/Xcode_27.1.app /Applications/Xcode_27.1.0.app /Applications/Xcode_27.app /Applications/Xcode.app; do
             if [[ -d "$app" ]]; then
               sudo xcode-select -s "$app"
               break
             fi
           done
           xcodebuild -version
-          ls /Applications | grep -i Xcode || true
+          xcodebuild -showsdks
 
       - name: Write ASC API key
         env:
@@ -141,6 +146,13 @@ jobs:
           MV_INPUT: ${{ github.event.inputs.marketing_version }}
         run: |
           set -euo pipefail
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            # Dry run never calls App Store Connect; the version is irrelevant because nothing is uploaded.
+            MV_DRY="${MV_INPUT:-auto}"; [[ "$MV_DRY" == "auto" ]] && MV_DRY=1.5
+            echo "MV=$MV_DRY" >> "$GITHUB_ENV"
+            echo "Dry run: marketing version $MV_DRY (no ASC lookup)"
+            exit 0
+          fi
           if [[ -n "${MV_INPUT:-}" && "$MV_INPUT" != "auto" ]]; then
             echo "MV=$MV_INPUT" >> "$GITHUB_ENV"
             echo "Marketing version pinned by input: $MV_INPUT"
@@ -246,7 +258,20 @@ jobs:
           ls -la "$EXPORT_PATH"
           test -n "$(find "$EXPORT_PATH" -name '*.ipa' | head -1)"
 
+      - name: Inspect IPA SDK
+        run: |
+          set -euo pipefail
+          IPA=$(find "$EXPORT_PATH" -name '*.ipa' | head -1)
+          TMP="$RUNNER_TEMP/ipa-inspect"
+          mkdir -p "$TMP"
+          unzip -q -o "$IPA" -d "$TMP"
+          PLIST=$(find "$TMP/Payload" -maxdepth 2 -name Info.plist | head -1)
+          KEYS='DTSDKName|DTSDKBuild|DTXcode|DTXcodeBuild|DTPlatformName|DTPlatformVersion|MinimumOSVersion|CFBundleShortVersionString|CFBundleVersion|CFBundleIdentifier'
+          plutil -p "$PLIST" | grep -E "$KEYS" | tee "$RUNNER_TEMP/ipa-info.txt"
+          { echo "### IPA SDK"; echo '```'; cat "$RUNNER_TEMP/ipa-info.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload to TestFlight
+        if: ${{ !inputs.dry_run }}
         run: |
           set -euo pipefail
           IPA=$(find "$EXPORT_PATH" -name '*.ipa' | head -1)
@@ -269,6 +294,10 @@ jobs:
       - name: Summary
         if: success()
         run: |
+          if ${{ inputs.dry_run }}; then
+            echo "### Dry run (no upload): build number would have been ${{ github.run_number }}" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           {
             echo "### TestFlight upload"
             echo "- Bundle: \`$BUNDLE_ID\`"
