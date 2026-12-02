@@ -38,6 +38,35 @@ enum NativeComposerError: Error {
 enum NativeComposer {
     static let timescale: CMTimeScale = 600
 
+    /// True when a rendered `output` is smaller than its `source` in a way no op
+    /// asked for: an explicit crop/resize/pad sets the frame on purpose, and a
+    /// quarter-turn rotate legitimately swaps the dimensions. Anything else
+    /// coming out below the source's size (beyond a 2 px even-rounding
+    /// tolerance) is a silent downscale — the export guard refuses those.
+    static func isShrinkViolation(source: CGSize, output: CGSize, ops: [NativeOp]) -> Bool {
+        let explicit = ops.contains { op in
+            switch op {
+            case .crop, .resize, .pad: return true
+            default: return false
+            }
+        }
+        if explicit { return false }
+        var acceptable = [source]
+        let quarterTurn = ops.contains { op in
+            if case .rotate(let degrees) = op {
+                return NativeCanvas.isQuarterTurn(degrees) && Int((degrees / 90).rounded()) % 2 != 0
+            }
+            return false
+        }
+        if quarterTurn {
+            acceptable.append(CGSize(width: source.height, height: source.width))
+        }
+        let tolerance: CGFloat = 2
+        return acceptable.allSatisfy { ref in
+            output.width < ref.width - tolerance || output.height < ref.height - tolerance
+        }
+    }
+
     static func compose(_ stack: EditStack) async throws -> ComposedVideo {
         let source = AVURLAsset(url: stack.base)
         let composition = AVMutableComposition()

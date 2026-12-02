@@ -104,6 +104,31 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(codec, kCMVideoCodecType_HEVC)
     }
 
+    /// Export size guard: a render may never come out smaller than its source
+    /// unless an op explicitly set a smaller frame. (Regression: a 720×960 clip
+    /// exported at 360×480 with nothing in the pipeline admitting to it.)
+    func testShrinkGuard() {
+        let source = CGSize(width: 720, height: 960)
+        XCTAssertFalse(NativeComposer.isShrinkViolation(source: source, output: source, ops: []))
+        XCTAssertFalse(NativeComposer.isShrinkViolation(source: source, output: CGSize(width: 719, height: 960), ops: []),
+                       "even-rounding loses at most a pixel or two")
+        XCTAssertFalse(NativeComposer.isShrinkViolation(source: source, output: CGSize(width: 1080, height: 1440), ops: []),
+                       "an upscale is not a decrease")
+        XCTAssertTrue(NativeComposer.isShrinkViolation(source: source, output: CGSize(width: 360, height: 480), ops: []))
+        XCTAssertTrue(NativeComposer.isShrinkViolation(source: source, output: CGSize(width: 360, height: 480),
+                                                       ops: [.colorFilter(filter: "red", intensity: 1)]),
+                      "a frame-preserving op does not excuse a shrink")
+        XCTAssertFalse(NativeComposer.isShrinkViolation(source: source, output: CGSize(width: 360, height: 480),
+                                                        ops: [.resize(width: 360, height: 480)]),
+                       "an explicit resize is the user asking for that frame")
+        XCTAssertFalse(NativeComposer.isShrinkViolation(source: source, output: CGSize(width: 960, height: 720),
+                                                        ops: [.rotate(degrees: 90)]),
+                       "a quarter turn swaps the dimensions")
+        XCTAssertTrue(NativeComposer.isShrinkViolation(source: source, output: CGSize(width: 480, height: 360),
+                                                       ops: [.rotate(degrees: 90)]),
+                      "a quarter turn does not excuse a shrink on top of the swap")
+    }
+
     func testTimelineProjectPassthroughOnlyForAnUntouchedTrimmedClip() throws {
         let url = try clip()
         var stack = EditStack(base: url, baseCanvas: canvas)

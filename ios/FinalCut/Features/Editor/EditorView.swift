@@ -611,6 +611,13 @@ final class EditorViewModel: ObservableObject {
         if let stack = editStack, stack.base == url { return stack }
         let stack = EditStack(base: url, baseCanvas: canvas)
         editStack = stack
+        // Server-side size trail: what the app actually received as its source,
+        // so an export that comes out smaller can be traced to the import, a
+        // cloud rebase, or the render itself (see export_render/export_guard).
+        Telemetry.shared.track("edit_base", props: [
+            "via": "open", "base_w": canvas.width, "base_h": canvas.height,
+            "ext": url.pathExtension.lowercased(), "is_photo": canvas.isPhoto,
+        ])
         await refreshPreview()
         return stack
     }
@@ -2314,7 +2321,19 @@ final class EditorViewModel: ObservableObject {
             return await Task.detached(priority: .userInitiated) { try? PhotoRenderer.exportFile(stack) }.value
         }
         guard let composed = try? await NativeComposer.compose(stack) else { return nil }
-        return try? await NativeExporter().export(composed, format: stack.outputFormat, progress: { _ in })
+        let flat = try? await NativeExporter().export(composed, format: stack.outputFormat, progress: { _ in })
+        if let flat {
+            // A flattened file becomes the upload for cloud steps and, for some
+            // tools, the stack's new base — log its size against the base canvas
+            // so a small flatten is visible in the server trail.
+            Telemetry.shared.track("flatten_render", props: [
+                "base_w": stack.baseCanvas.width, "base_h": stack.baseCanvas.height,
+                "render_w": Int(composed.renderSize.width.rounded()),
+                "render_h": Int(composed.renderSize.height.rounded()),
+                "ext": flat.pathExtension.lowercased(),
+            ])
+        }
+        return flat
     }
 
     /// Turns the current photo (plus any frame edits already on the stack) into
@@ -2352,6 +2371,10 @@ final class EditorViewModel: ObservableObject {
             if stack.entries.isEmpty == false || stack.base != url {
                 stack.rebase(onto: url, canvas: canvas)
                 editStack = stack
+                Telemetry.shared.track("edit_base", props: [
+                    "via": "rebase", "base_w": canvas.width, "base_h": canvas.height,
+                    "ext": url.pathExtension.lowercased(), "is_photo": canvas.isPhoto,
+                ])
                 registerUndo(redo: false)
             } else {
                 editStack = stack

@@ -1,8 +1,18 @@
+import AVFoundation
 import Foundation
 import StoreKit
 import SwiftUI
 import UIKit
 import UserNotifications
+
+/// The rendered file came out smaller than the source with no edit asking for
+/// a smaller frame. Raised by the export size guard (see
+/// `NativeComposer.isShrinkViolation`) so a silent downscale can never reach
+/// the user's library.
+struct OutputShrinkError: Error {
+    let source: CGSize
+    let output: CGSize
+}
 
 /// One export session. Rendering happens on the iPhone (video: AVAssetExportSession over the
 /// composed edit with real % and Cancel; photo: Core Image in the original/requested format)
@@ -102,6 +112,10 @@ final class ExportController: ObservableObject {
                 self.phase = .idle
             } catch is CancellationError {
                 self.phase = .idle
+            } catch let error as OutputShrinkError {
+                self.phase = .failed("Export stopped: the result (\(Int(error.output.width.rounded()))×\(Int(error.output.height.rounded()))) would be smaller than the original (\(Int(error.source.width.rounded()))×\(Int(error.source.height.rounded()))). Nothing was saved.")
+                Telemetry.shared.track("export_fail", props: ["reason": "output_smaller_than_source"])
+                self.notifyIfInactive(success: false, isPhoto: isPhoto, savedToPhotos: false)
             } catch PhotoLibrarySaver.SaveError.notAuthorized {
                 self.phase = .idle
                 self.photosPermissionDenied = true
@@ -162,6 +176,7 @@ final class ExportController: ObservableObject {
         let isPhoto = Self.isPhoto(stack: stack, fallbackURL: fallbackURL)
         guard let base = stack?.base ?? fallbackURL else { throw NativeExporter.ExportError.failed }
         let url: URL
+        var renderPath = "original"
         let reportProgress: @MainActor (Double) -> Void = { [weak self] value in
             guard let self, case .rendering = self.phase else { return }
             self.phase = .rendering(min(99, max(0, Int((value * 100).rounded(.down)))))
@@ -174,9 +189,11 @@ final class ExportController: ObservableObject {
                    base: NativeComposer.resolveAssetURL(clip.asset, in: project),
                    range: (clip.start, clip.end), progress: reportProgress) {
                 url = copied
+                renderPath = "project_passthrough"
             } else {
                 let composed = try await NativeComposer.compose(project: project)
                 url = try await exporter.export(composed, format: stack.outputFormat, progress: reportProgress)
+                renderPath = "project_render"
             }
             try Task.checkCancellation()
         } else if let stack, !stack.entries.isEmpty {
@@ -184,22 +201,68 @@ final class ExportController: ObservableObject {
             if isPhoto {
                 phase = .saving
                 url = try await Task.detached(priority: .userInitiated) { try PhotoRenderer.exportFile(stack) }.value
+                renderPath = "photo"
             } else {
                 phase = .rendering(0)
                 if let range = stack.passthroughTrimRange,
                    let copied = try await passthrough(base: stack.base, range: range, progress: reportProgress) {
                     url = copied
+                    renderPath = "stack_passthrough"
                 } else {
                     let composed = try await NativeComposer.compose(stack)
                     url = try await exporter.export(composed, format: stack.outputFormat, progress: reportProgress)
+                    renderPath = "stack_render"
                 }
             }
             try Task.checkCancellation()
         } else {
             url = base
         }
+        if let stack, !isPhoto {
+            try await Self.verifyRenderedSize(stack: stack, output: url, path: renderPath)
+        }
         renderedURL = url
         return url
+    }
+
+    /// Size guard + server logging for every video export: probes the stack's
+    /// base file and the rendered file, reports both to telemetry
+    /// (`export_render`), and — for a single-clip stack render — refuses to
+    /// hand back a file smaller than its source when no crop/resize/pad op
+    /// asked for a smaller frame (`export_guard` + `OutputShrinkError`).
+    /// Passthrough and timeline renders are logged, not blocked: passthrough
+    /// copies the source bytes, and a timeline canvas is a project-level choice.
+    private static func verifyRenderedSize(stack: EditStack, output: URL, path: String) async throws {
+        guard let source = await displaySize(of: stack.base),
+              let out = await displaySize(of: output) else { return }
+        let props: [String: Any] = [
+            "path": path,
+            "src_w": Int(source.width.rounded()), "src_h": Int(source.height.rounded()),
+            "canvas_w": stack.canvas.width, "canvas_h": stack.canvas.height,
+            "out_w": Int(out.width.rounded()), "out_h": Int(out.height.rounded()),
+            "ops": stack.ops.count,
+            "size_op": stack.ops.contains { op in
+                switch op {
+                case .crop, .resize, .pad: return true
+                default: return false
+                }
+            },
+            "project": stack.isTimelineProject,
+        ]
+        Telemetry.shared.track("export_render", props: props)
+        if path == "stack_render", NativeComposer.isShrinkViolation(source: source, output: out, ops: stack.ops) {
+            Telemetry.shared.track("export_guard", props: props)
+            throw OutputShrinkError(source: source, output: out)
+        }
+    }
+
+    /// Display size (orientation applied) of a video file, or nil when unreadable.
+    private static func displaySize(of url: URL) async -> CGSize? {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let (size, transform) = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
+        let rect = CGRect(origin: .zero, size: size).applying(transform)
+        return CGSize(width: abs(rect.width), height: abs(rect.height))
     }
 
     /// Copies `range` of `base` without re-encoding (lossless, HDR intact). nil when the
