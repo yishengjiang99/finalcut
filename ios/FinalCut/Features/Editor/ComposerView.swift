@@ -22,6 +22,7 @@ struct ComposerView: View {
                     selection: $importPickerItems,
                     selectionBehavior: .ordered,
                     matching: EditorViewModel.pickerFilter,
+                    preferredItemEncoding: .current,
                     photoLibrary: .shared()
                 ) {
                     Image(systemName: "plus.circle.fill")
