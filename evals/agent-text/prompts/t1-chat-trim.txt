@@ -1,0 +1,7 @@
+Long FinalCap chats start failing with xAI 429s: every chat request re-sends the whole project conversation to xAI, so the per-turn token use keeps growing.
+
+Bound what each request sends to the model. In src/server/chat.js, add and export:
+- `HISTORY_TURNS_TO_KEEP = 6`
+- `trimConversationHistory(messages, keepTurns = HISTORY_TURNS_TO_KEEP)`: returns the most recent `keepTurns` turns. A turn is a user message plus everything that answers it (assistant replies, tool calls, tool results). Cut only at a user message so a tool result is never separated from the tool call it answers. Return the same array when nothing needs cutting, and [] for empty or non-array input.
+
+Apply it to the model-bound messages on both chat paths: the client-execution path (handleClientExecution) and the streaming /api/chat request body. Everything else that uses the full history (the response payload, the conversation id) must stay unchanged. Add tests.

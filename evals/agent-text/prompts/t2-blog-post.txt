@@ -1,0 +1,1 @@
+Write a publish-ready FinalCap blog post for grepawk.com/blog about how FinalCap exports avoid generation loss: the shared x264 settings every web edit uses, keeping iPhone HDR when exporting on iOS, and lossless exports for timeline trims. Take every fact from the code in this repo. The post must pass the blog build.
