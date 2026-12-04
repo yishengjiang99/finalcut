@@ -7,8 +7,6 @@ App Name: `FinalCap - AI Video Editor` · Display name: `FinalCap`
 API: `https://grepawk.com`  
 Owner: FinalCut iOS + Design; CoS gates submit.
 
-Use with the reusable playbook: [`../playbooks/ios-app-from-scratch.md`](../playbooks/ios-app-from-scratch.md).
-
 Legend: `[ ]` open · `[x]` done · `N/A` not in scope for this version.
 
 ---
