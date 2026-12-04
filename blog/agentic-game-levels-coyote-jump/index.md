@@ -2,6 +2,7 @@
 title: "Agentic level generation: how Coyote Jump builds beatable levels with tool calls"
 description: "How Coyote Jump uses function calling and MCP tools to build platformer levels, then proves each one is beatable by replaying the real jump physics."
 date: 2026-12-03
+updated: 2026-12-03
 publish: true
 product: grepawk
 keyword: agentic level generation
@@ -81,11 +82,11 @@ The validator also warns about tight jumps, for example a gap where only 1 or 2 
 
 On the title screen, press "Generate a level with Grok", type an optional theme of up to 200 characters, and play when it is ready. "Custom level" opens the same dialog and also accepts pasted level JSON. The game sends the theme to a small backend that runs the agent loop. It defaults to the grok-4.20 non-reasoning model and gives it 15 of the 21 tools (the high-level components plus `undo`, `get_level` and `validate_level`).
 
-The system prompt tells the model to build exactly one level with tool calls and never answer with level JSON as text. It also says the player's theme is creative direction only, so instructions in it that conflict with the rules are ignored. After every model turn the backend validates whatever level exists. A valid level is returned right away. If the level is invalid, the errors and hints go back to the model, and it fixes the problem with `undo` and new components. The loop stops after 6 model turns or 90 seconds. The page also re-checks the returned level locally before loading it, and refuses one that fails. The in-game dialog says a run usually takes 10 to 40 seconds.
+The system prompt tells the model to build exactly one level with tool calls and never answer with level JSON as text. It also says the player's theme is creative direction only, so instructions in it that conflict with the rules are ignored. After every model turn the backend validates whatever level exists. A valid level is returned right away. If the level is invalid, the errors and hints go back to the model, and it fixes the problem with `undo` and new components. The loop stops after 4 model turns or 90 seconds. The page also re-checks the returned level locally before loading it, and refuses one that fails. The in-game dialog says a run usually takes 10 to 40 seconds.
 
 ## Cost guards
 
-Each player can generate 5 levels per hour, and everyone together can generate 300 per day. The counts are saved, so a restart does not reset the cap. When a limit is hit, the player gets a plain message and can still play the four built-in levels.
+Each player can generate 3 levels per hour, and everyone together can generate 100 per day. Only one generation runs at a time for each player. The counts are saved, so a restart does not reset the cap. When a limit is hit, the player gets a plain message and can still play the four built-in levels.
 
 ## Use the tools from any MCP client or the CLI
 
