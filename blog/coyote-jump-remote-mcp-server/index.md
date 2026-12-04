@@ -2,12 +2,13 @@
 title: "Coyote Jump's remote MCP server: 36 tools for building, sharing and editing levels"
 description: "A tour of the Coyote Jump remote MCP server: every tool group, its key parameters, and four sample prompts run against the live server."
 date: 2026-12-03
+updated: 2026-12-03
 publish: true
 product: grepawk
 keyword: remote MCP server
 tags: [games, mcp, level-design, tools]
 hero: coyote-gauntlet.jpg
-heroAlt: "Coyote Jump level Coyote Gauntlet built over MCP: the fox stands before a row of spikes, with a checkpoint flag and a wide pit ahead"
+heroAlt: "Coyote Jump level Coyote Gauntlet built over MCP: the fox stands at a checkpoint on a sky-themed ledge, facing a 5-tile gap whose far side is two rows higher"
 properNouns: [Coyote, Jump, Claude, MCP, Streamable, HTTP, JSON, SDK, Grok, Sunset, Canyon, Gauntlet, Iter, Pass, REMIX]
 ---
 [Coyote Jump](https://grepawk.com/jumper/) now has a remote MCP server at `https://grepawk.com/jumper/mcp`. Any MCP client can use it to build a platformer level, prove it can be beaten, publish it with a short link, and come back later to edit it. This post walks through the 36 tools and four sample prompts I ran against the live server, with the real results and screenshots. The code is at [github.com/yishengjiang99/coyote-jump](https://github.com/yishengjiang99/coyote-jump). For how the level tools and validator work inside the game, see [agentic level generation in Coyote Jump](https://grepawk.com/blog/agentic-game-levels-coyote-jump).
@@ -110,19 +111,14 @@ coyote_challenge {"gap_width":5,"rise":1}         -> runway cols 36-40, 5-tile g
 spike_hop {"spike_width":3}                       -> ground cols 52-63 with spikes at cols 56-58
 coyote_challenge {"gap_width":5,"rise":2}         -> runway cols 64-68, 5-tile gap, landing rises 2
 end_area {}                                       -> goal at col 85; level width is 88
-validate_level {}                                 -> valid:false "Level is not beatable: the player can get as far
-                                                     as column 68 but the pit at columns 69-73 is 5 tiles wide
-                                                     and the far side is 2 row(s) higher."
-undo {}  undo {}                                  -> Undid the last call. (x2: end_area, then the bad gap)
-coyote_challenge {"gap_width":5,"rise":1}         -> runway cols 64-68, 5-tile gap, landing rises 1
-end_area {}                                       -> goal at col 85; level width is 88
 validate_level {}                                 -> valid:true  width 88, 24 coins, 3 checkpoints, 3 coyote gaps
-save_level {"prompt":"Hard: three 5-tile coyote gaps ..."} -> id 0llzwox2, play_url .../jumper/?l=0llzwox2
+                                                     warning: "the 5-wide gap at col 69 is very tight (only 1/6 jump timings work)"
+save_level {"prompt":"Hard: three 5-tile coyote gaps ..."} -> id tvy7973n, play_url .../jumper/?l=tvy7973n
 ```
 
-Two checks caught two different problems. The tool itself refused a 5-tile gap rising 3 rows before anything was placed. The third gap, rising 2 rows from a ledge that was already 1 row up, passed the tool's check, but the physics search could not cross it. Two `undo` calls and a smaller rise fixed it. [Play Coyote Gauntlet](https://grepawk.com/jumper/?l=0llzwox2).
+The gap tool refused a 5-tile gap rising 3 rows before anything was placed. The third gap, rising 2 rows from a ledge that was already 1 row up, passed both the tool check and the physics search, with a warning that only 1 of 6 late-press timings works. [Play Coyote Gauntlet](https://grepawk.com/jumper/?l=tvy7973n).
 
-![Coyote Gauntlet in game: the fox on a sky-themed ledge just past a row of spikes, with a checkpoint flag at the edge of a wide pit](coyote-gauntlet.jpg)
+![Coyote Gauntlet in game: the fox at a checkpoint on a sky-themed runway, facing a 5-tile gap with the landing two rows higher](coyote-gauntlet.jpg)
 
 ### 3. Browse and fork a community level
 
@@ -160,7 +156,7 @@ list_versions {"id":"d2qbp7zz"}                      -> v1 width 84, v2 width 10
 
 ![Sunset Canyon version 2 in game: the fox at the new checkpoint on a canyon runway, with the inserted 5-tile coyote gap ahead](sunset-canyon-v2.jpg)
 
-All four prompts took 39 tool calls and 5 saves, well inside the hourly limits.
+All four prompts took 34 tool calls and 5 saves, well inside the hourly limits.
 
 ## Try it
 
