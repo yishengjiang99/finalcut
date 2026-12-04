@@ -59,3 +59,10 @@ Score per task and condition = median of the 3 replicates.
 4. A failure mode seen in at least 2 of the 9 runs of a task becomes a test or lint, not prose.
 5. No re-runs to change a verdict. A run that crashes for infrastructure reasons (API error) is re-run once
    and logged as such.
+
+## Amendment (before the scored batch)
+
+The first batch was stopped after 3 runs: `read_file` returned an empty string past the end of a file,
+and one agent spent its 60 steps paging into nothing. `harness.py` now says the offset is past the end
+and always prints the line count. All 18 scored runs use the fixed harness. The rubric and the prune
+rule are unchanged, and no score from the stopped batch was looked at.

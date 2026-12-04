@@ -49,7 +49,8 @@ def t_read(path, offset=1, limit=400):
     lines = open(full, errors='replace').read().split('\n')
     s = max(int(offset), 1) - 1
     chunk = lines[s:s + int(limit)]
-    return '\n'.join(f'{i + s + 1}|{l}' for i, l in enumerate(chunk)) + (f'\n... ({len(lines)} lines total)' if s + int(limit) < len(lines) else '')
+    if not chunk: return f'(no lines: offset {s + 1} is past the end; the file has {len(lines)} lines)'
+    return '\n'.join(f'{i + s + 1}|{l}' for i, l in enumerate(chunk)) + f'\n({len(lines)} lines total)'
 
 def t_search(pattern, path='.'):
     full = inside(path); touch(rel(full))
