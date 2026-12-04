@@ -102,7 +102,3 @@ ASC checklist, listing copy, Review notes, privacy / export / StoreKit:
 → [`docs/asc/README.md`](../docs/asc/README.md)
 
 Info.plist / build keys (see [`docs/asc/INFO_PLIST_KEYS.md`](../docs/asc/INFO_PLIST_KEYS.md)) are set on the FinalCut target via `INFOPLIST_KEY_*` in `project.pbxproj` (`GENERATE_INFOPLIST_FILE = YES`): export compliance (`ITSAppUsesNonExemptEncryption = NO`), Photo Library + Photo Library Add usage strings. Camera / Microphone keys are omitted until in-app capture ships.
-
-Reusable iOS shipping playbook (extracted from Grok Camera learnings):
-
-→ [`docs/playbooks/ios-app-from-scratch.md`](../docs/playbooks/ios-app-from-scratch.md)

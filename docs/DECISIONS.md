@@ -4,7 +4,7 @@ Append-only log. Newest at the bottom. Each entry: date (PT), decision, why, whe
 
 ## 2026-10-09: web editor moves FFmpeg into the browser (ffmpeg.wasm)
 
-Context: [`docs/web-ffmpeg-plan.md`](web-ffmpeg-plan.md). Decided by Yisheng (repo owner).
+Context: the web-ffmpeg plan (implemented; removed from the tree, see git history). Decided by Yisheng (repo owner).
 
 ### D1. Hard constraint: don't break the iOS app's server side
 - The new editor lives on **new routes only**: the page at `/v2/`, new APIs under `/api/v2/...`.
