@@ -76,7 +76,7 @@ def t_shell(command):
     for m in MD.findall(command): log['opened'].append('shell:' + m.lstrip('./'))
     for d in list(nested):
         if re.search(r'(^|[\s/])' + re.escape(d) + r'(/|\s|$)', command): touch(d)
-    env = {k: v for k, v in os.environ.items() if not re.search(r'KEY|TOKEN|SECRET|PASSWORD', k)}
+    env = {k: v for k, v in os.environ.items() if re.fullmatch(r'PATH|HOME|USER|SHELL|LANG|LC_\w+|TERM|TMPDIR|NODE_\w+|NVM_\w+', k)}
     env['CI'] = '1'
     try:
         p = subprocess.run(['bash', '-lc', command], cwd=run_dir, capture_output=True, text=True, timeout=600, env=env)

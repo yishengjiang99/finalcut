@@ -64,5 +64,5 @@ Score per task and condition = median of the 3 replicates.
 
 The first batch was stopped after 3 runs: `read_file` returned an empty string past the end of a file,
 and one agent spent its 60 steps paging into nothing. `harness.py` now says the offset is past the end
-and always prints the line count. All 18 scored runs use the fixed harness. The rubric and the prune
+and always prints the line count. A second start was stopped after about a minute: the shell filter that hides secrets also dropped git's own config variables, which broke `git` in the agent's shell. Both the harness and the grader now pass an allowlist of plain variables (PATH, HOME, locale, NODE_*). The hidden probe has 6 tests, so T1's probe score is passes / 6 x 4. All 18 scored runs use the fixed harness. The rubric and the prune
 rule are unchanged, and no score from the stopped batch was looked at.
