@@ -12,15 +12,15 @@ describe('apply_edits filter graph', () => {
   it('joins the edits in order into one chain (browser)', () => {
     expect(wasmFilter('apply_edits', { edits: bwInsta })).toBe(`${GRAY},${PAD45}`);
   });
-  it('keeps list order', () => {
-    expect(buildEditsFilter([bwInsta[1], bwInsta[0]])).toBe(`${PAD45},${GRAY}`);
+  it('runs color ops before geometry so pad bars stay black', () => {
+    expect(buildEditsFilter([bwInsta[1], bwInsta[0]])).toBe(`${GRAY},${PAD45}`);
   });
   it('server builds the identical chain', () => {
     expect(serverFilter('apply_edits', { edits: bwInsta }, 'video')).toBe(wasmFilter('apply_edits', { edits: bwInsta }));
   });
   it('maps preset + fit:crop to a fill-and-crop', () => {
     expect(wasmFilter('apply_edits', { edits: [{ op: 'resize_video', preset: '9:16', fit: 'crop' }, { op: 'apply_color_filter', filter: 'sepia' }] }))
-      .toMatch(/^scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,colorchannelmixer=/);
+      .toMatch(/^colorchannelmixer=.*,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1$/);
   });
   it('accepts explicit sizes and other frame ops', () => {
     expect(wasmFilter('apply_edits', { edits: [{ op: 'flip_video_horizontal' }, { op: 'resize_video', width: 640, height: -1 }] }))
@@ -59,5 +59,33 @@ describe('apply_edits exposure', () => {
   });
   it('is not in the shared/iOS schema', () => {
     expect(tools.some(t => t.function.name === 'apply_edits')).toBe(false);
+  });
+});
+
+// src/wasm/ops/process.js is a port of src/server/ffmpegOps.js; a fix to one must land in both.
+describe('browser and server build identical filters', () => {
+  const ops = {
+    resize_video: [{ width: 641, height: 361 }, { width: 640, height: -1 }, { width: 1080, height: 1350, fit: 'pad' }, { width: 1080, height: 1920, fit: 'crop' }],
+    crop_video: [{ width: 101, height: 51, x: 3, y: 4 }],
+    rotate_video: [0, 90, 180, 270, -90, 45, 450].map(angle => ({ angle })),
+    flip_video_horizontal: [{}],
+    flip_video_vertical: [{}],
+    adjust_brightness: [{ brightness: 0.2 }],
+    adjust_contrast: [{ contrast: 1.5 }],
+    adjust_hue: [{ degrees: 30 }],
+    adjust_saturation: [{ saturation: 1.2 }],
+    apply_color_filter: ['sepia', 'gray', 'b&w', 'invert', 'warm', 'vintage'].map(filter => ({ filter })),
+    apply_edits: [
+      { edits: bwInsta },
+      { edits: [bwInsta[1], bwInsta[0]] },
+      { edits: [{ op: 'resize_video', preset: '1:1' }, { op: 'rotate_video', angle: 90 }, { op: 'apply_color_filter', filter: 'invert' }] },
+    ],
+  };
+  const cases = Object.entries(ops).flatMap(([op, list]) => list.map(args => [op, JSON.stringify(args), args]));
+  it.each(cases)('%s %s (video)', (op, _, args) => {
+    expect(wasmFilter(op, args)).toBe(serverFilter(op, args, 'video'));
+  });
+  it.each(cases)('%s %s (photo)', (op, _, args) => {
+    expect(wasmFilter(op, args, { isPhoto: true })).toBe(serverFilter(op, args, 'image'));
   });
 });

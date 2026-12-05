@@ -147,12 +147,19 @@ export function normalizeEditStep(step) {
   return { op, args };
 }
 
-/** The comma-joined filter chain for an ordered list of edits (applied left to right). */
+// Color ops run before geometry so pad bars stay black (an invert or tint after a pad recolors them).
+const APPLY_EDITS_COLOR_OPS = ['apply_color_filter', 'adjust_brightness', 'adjust_contrast', 'adjust_hue', 'adjust_saturation'];
+
+function orderEdits(normalized) {
+  const color = normalized.filter(e => APPLY_EDITS_COLOR_OPS.includes(e.op));
+  return [...color, ...normalized.filter(e => !APPLY_EDITS_COLOR_OPS.includes(e.op))];
+}
+
+/** The comma-joined filter chain for a list of edits: color ops first, then geometry, each in list order. */
 export function buildEditsFilter(edits, opts) {
   if (!Array.isArray(edits) || edits.length === 0) throw new OpArgsError('edits must be a non-empty list');
   if (edits.length > APPLY_EDITS_MAX) throw new OpArgsError(`at most ${APPLY_EDITS_MAX} edits per call`);
-  return edits.map(step => {
-    const { op, args } = normalizeEditStep(step);
+  return orderEdits(edits.map(normalizeEditStep)).map(({ op, args }) => {
     const f = buildVisualFilter(op, args, opts);
     if (!f || f === 'null') throw new OpArgsError(`${op} produced no filter`);
     return f;
@@ -193,16 +200,14 @@ export function buildVisualFilter(operation, args = {}, { isPhoto = false, fontF
     case 'rotate_video': {
       const angle = num(args.angle, 'angle', { min: -3600, max: 3600 });
       const normalized = ((angle % 360) + 360) % 360;
-      if (isPhoto) {
-        // Lossless-looking quarter turns for photos (canvas swaps width/height).
-        if (normalized === 0) return 'null';
-        if (normalized === 90) return 'transpose=clock';
-        if (normalized === 180) return 'hflip,vflip';
-        if (normalized === 270) return 'transpose=cclock';
-        const rad = `${round4(angle)}*PI/180`;
-        return `rotate=${rad}:ow=rotw(${rad}):oh=roth(${rad}):c=black`;
-      }
-      return `rotate=${angle}*PI/180`;
+      if (normalized === 0) return 'null';
+      if (normalized === 90) return 'transpose=clock';
+      if (normalized === 180) return 'hflip,vflip';
+      if (normalized === 270) return 'transpose=cclock';
+      // Any other angle grows the frame to the rotated bounding box (no clipped corners); even for libx264.
+      const rad = `${round4(angle)}*PI/180`;
+      if (isPhoto) return `rotate=${rad}:ow=rotw(${rad}):oh=roth(${rad}):c=black`;
+      return `rotate=${rad}:ow='trunc(rotw(${rad})/2)*2':oh='trunc(roth(${rad})/2)*2':c=black`;
     }
     case 'flip_video_horizontal':
       return 'hflip';
