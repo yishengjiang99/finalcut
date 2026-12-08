@@ -2,6 +2,7 @@
 title: "Portfolio Monte Carlo simulation: volatility drag and correlated risk"
 description: "A browser tool that runs correlated Monte Carlo paths for a stock portfolio, and what its default example shows about volatility drag and risk."
 date: 2026-12-07
+updated: 2026-12-07
 publish: true
 product: grepawk
 keyword: portfolio Monte Carlo simulation
@@ -10,7 +11,7 @@ hero: fan-charts-historical-vs-conservative.jpg
 ogImage: og-card.jpg
 image_alt: "Share card with the post title and the conservative-drift fan chart of the default example portfolio, whose median slowly falls below the starting value"
 heroAlt: "Two fan charts of the default example portfolio over 10 years: with historical drift the median climbs steeply, with 7.5% conservative drift the median slowly falls below the starting value"
-properNouns: [Monte, Carlo, GBM, VaR, CVaR, SPCX, NBIS, Brownian]
+properNouns: [Monte, Carlo, GBM, VaR, CVaR, SPCX, NBIS, Brownian, Tesseract]
 ---
 [Portfolio motion](https://grepawk.com/motion/) is a portfolio Monte Carlo simulation that runs in your browser. It fits each stock's drift, volatility and correlations from daily prices, then simulates thousands of correlated paths for the whole portfolio. This post uses the page's default example portfolio to explain two ideas: volatility drag, and why risk concentrates in a few holdings. It is a learning tool, not investment advice.
 
@@ -91,6 +92,26 @@ For a 1-year horizon, the 95% value at risk (VaR) is the loss that 5% of paths e
 | 95th percentile max drawdown | 56.1% | 60.7% |
 
 The conservative case has a higher chance of loss and a larger VaR, because the optimistic drift estimates are gone while the volatility and correlations stay the same.
+
+## Import a portfolio from a screenshot
+
+The portfolio editor has an "Import from screenshot" button and an info button beside it that opens a short guide. Press the button and choose an image of a holdings list, or paste a screenshot with Ctrl/Cmd+V or drag it onto the editor. Text recognition runs in your browser with Tesseract.js, which is served from the same site. The image is read on your device. In my test the browser made no upload request during the import; it only downloaded the OCR library and its language data. Lines like "Cash" or "U S Dollar" become the cash amount.
+
+The rows it finds are filled into the editor, not run. You check and fix them, then press "Load & simulate" or Run. I tried it on a synthetic holdings table I made myself, with AAPL, MSFT, VOO, JNJ, KO and $3,000 of cash. The page reported "Found 5 holdings + cash $3,000" and put all five rows and the cash into the editor correctly.
+
+![Portfolio editor after importing a synthetic holdings screenshot: rows for AAPL 25, MSFT 12, VOO 15, JNJ 30 and KO 40 shares, cash 3000, and the message "Found 5 holdings + cash $3,000. Check and fix the rows, then press Load & simulate."](screenshot-import-editor.jpg)
+
+## An animated explainer of Brownian motion
+
+The page has a section called "How it works: Brownian motion in 90 seconds" with an animated explainer. It is 84 seconds long, 1920x1080, about 2.8 MB, and has burned-in captions and no audio. It goes from a coin-flip random walk to Brownian motion, then geometric Brownian motion, a fan of simulated paths, and volatility drag: the median grows at μ − σ²/2, shown for a portfolio with about 47% volatility. The same video plays here:
+
+```video
+src: portfolio-motion-brownian-explainer.mp4
+poster: brownian-explainer-poster.jpg
+title: How it works: Brownian motion in 90 seconds
+caption: From a coin-flip random walk to Brownian motion, geometric Brownian motion, a fan of simulated paths and volatility drag.
+duration: PT1M24S
+```
 
 ## Limits of the model
 
