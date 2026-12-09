@@ -24,6 +24,89 @@ struct EditorView: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
+        editorColumn
+            .background(AppTheme.background.ignoresSafeArea())
+            .background(KeyboardDismissInstaller().frame(width: 0, height: 0))
+        .accessibilityIdentifier("Editor")
+        .sheet(isPresented: $showExport) {
+            ExportSheet(videoURL: model.localVideoURL, state: model.state, stack: model.editStack)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+        }
+        .sheet(isPresented: $showHistory) {
+            ProjectLibraryView(model: model)
+        }
+        .alert(
+            model.pendingPrompt?.title ?? "",
+            isPresented: Binding(
+                get: { model.pendingPrompt != nil },
+                set: { if !$0 { model.resolvePrompt(primary: false) } }
+            ),
+            presenting: model.pendingPrompt
+        ) { prompt in
+            Button(prompt.primary) { model.resolvePrompt(primary: true) }
+            Button(prompt.secondary, role: .cancel) { model.resolvePrompt(primary: false) }
+        } message: { prompt in
+            Text(prompt.message)
+        }
+        .sheet(isPresented: $appModel.isPaywallPresented) {
+            PaywallView()
+                .environmentObject(appModel)
+        }
+        .onChange(of: model.importPickerItems) { _, items in
+            Task { await model.loadImportPickerItems(items) }
+        }
+        .onChange(of: model.photosPickerItems) { _, items in
+            Task { await model.loadPhotosPickerItems(items) }
+        }
+        .onChange(of: model.localVideoURL) { _, url in
+            // The editor surface now has a project/clip loaded.
+            if url != nil { Telemetry.shared.track("editor_open") }
+        }
+        .onAppear {
+            // No project is auto-restored on launch: every relaunch starts a
+            // new project (issue #125 owner decision, 2026-10-27); past
+            // projects live in the library behind the top bar's Projects button.
+            model.refreshSuggestions()
+            model.undoManager = undoManager
+            model.apiClient = appModel.apiClient
+            model.onOpenSettings = { showSettings = true }
+            model.onPaywallRequired = { [weak appModel] in
+                appModel?.presentPaywall(reason: .usageLimitReached)
+            }
+            model.onInferenceFinished = { [weak appModel] in
+                Task { await appModel?.refreshQuota() }
+            }
+            // Dictation fills the composer live and queues each finished request.
+            dictation.onTranscript = { [weak model] text in model?.composerText = text }
+            dictation.onSend = { [weak model] text in
+                model?.composerText = ""
+                model?.submitPrompt(text)
+            }
+        }
+        .onDisappear { dictation.stop() }
+        .onChange(of: undoManager) { _, manager in model.undoManager = manager }
+        .onChange(of: model.isPhoto) { _, _ in model.refreshSuggestions() }
+        .onChange(of: model.showTimeline) { _, shown in
+            if !shown { chatExpanded = false }
+        }
+        .overlay(alignment: .top) {
+            if model.state == .failed, model.importError == nil, let err = model.lastError {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .padding(8)
+                    .background(AppTheme.danger)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .padding(.top, 56)
+            }
+        }
+    }
+
+    /// The column of top bar, preview, chat, and composer. Split out of `body` so the
+    /// modifier chain type-checks on its own.
+    private var editorColumn: some View {
         VStack(spacing: 0) {
             TopBarView(
                 importPickerItems: $model.importPickerItems,
@@ -112,83 +195,6 @@ struct EditorView: View {
                 dictation: dictation,
                 onSoundtrack: model.soundtrackButtonAvailable ? { model.prefillSoundtrackPrompt() } : nil
             )
-        }
-        .background(AppTheme.background.ignoresSafeArea())
-        .background(KeyboardDismissInstaller().frame(width: 0, height: 0))
-        .accessibilityIdentifier("Editor")
-        .sheet(isPresented: $showExport) {
-            ExportSheet(videoURL: model.localVideoURL, state: model.state, stack: model.editStack)
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView()
-        }
-        .sheet(isPresented: $showHistory) {
-            ProjectLibraryView(model: model)
-        }
-        .alert(
-            model.pendingPrompt?.title ?? "",
-            isPresented: Binding(
-                get: { model.pendingPrompt != nil },
-                set: { if !$0 { model.resolvePrompt(primary: false) } }
-            ),
-            presenting: model.pendingPrompt
-        ) { prompt in
-            Button(prompt.primary) { model.resolvePrompt(primary: true) }
-            Button(prompt.secondary, role: .cancel) { model.resolvePrompt(primary: false) }
-        } message: { prompt in
-            Text(prompt.message)
-        }
-        .sheet(isPresented: $appModel.isPaywallPresented) {
-            PaywallView()
-                .environmentObject(appModel)
-        }
-        .onChange(of: model.importPickerItems) { _, items in
-            Task { await model.loadImportPickerItems(items) }
-        }
-        .onChange(of: model.photosPickerItems) { _, items in
-            Task { await model.loadPhotosPickerItems(items) }
-        }
-        .onChange(of: model.localVideoURL) { _, url in
-            // The editor surface now has a project/clip loaded.
-            if url != nil { Telemetry.shared.track("editor_open") }
-        }
-        .onAppear {
-            // No project is auto-restored on launch: every relaunch starts a
-            // new project (issue #125 owner decision, 2026-10-27); past
-            // projects live in the library behind the top bar's Projects button.
-            model.refreshSuggestions()
-            model.undoManager = undoManager
-            model.apiClient = appModel.apiClient
-            model.onOpenSettings = { showSettings = true }
-            model.onPaywallRequired = { [weak appModel] in
-                appModel?.presentPaywall(reason: .usageLimitReached)
-            }
-            model.onInferenceFinished = { [weak appModel] in
-                Task { await appModel?.refreshQuota() }
-            }
-            // Dictation fills the composer live and queues each finished request.
-            dictation.onTranscript = { [weak model] text in model?.composerText = text }
-            dictation.onSend = { [weak model] text in
-                model?.composerText = ""
-                model?.submitPrompt(text)
-            }
-        }
-        .onDisappear { dictation.stop() }
-        .onChange(of: undoManager) { _, manager in model.undoManager = manager }
-        .onChange(of: model.isPhoto) { _, _ in model.refreshSuggestions() }
-        .onChange(of: model.showTimeline) { _, shown in
-            if !shown { chatExpanded = false }
-        }
-        .overlay(alignment: .top) {
-            if model.state == .failed, model.importError == nil, let err = model.lastError {
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(.white)
-                    .padding(8)
-                    .background(AppTheme.danger)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .padding(.top, 56)
-            }
         }
     }
 
@@ -2454,9 +2460,9 @@ final class EditorViewModel: ObservableObject {
             return
         }
         switch await speechDraft(for: task) {
-        case .failure(let message):
+        case .message(let message):
             messages.append(ChatMessage(role: .assistant, content: message))
-        case .success(let draft):
+        case .ready(let draft):
             deliver(draft)
         }
     }
@@ -2472,14 +2478,14 @@ final class EditorViewModel: ObservableObject {
             }
         }
         switch await speechDraft(for: task, stack: stack) {
-        case .failure(let message):
+        case .message(let message):
             messages.append(ChatMessage(role: .assistant, content: message))
             let code = message == Self.speechPermissionCopy ? "speech_permission_denied"
                 : message == Self.speechNoneCopy ? "no_speech"
                 : (message == Self.speechNoAudioCopy || message == Self.speechPhotoCopy) ? "no_audio"
                 : "speech_unavailable"
             return record(.failure(code, on: .device), kind: nil)
-        case .success(let draft):
+        case .ready(let draft):
             if let copy = draft.copyText { pasteTranscript(copy) }
             if let seek = draft.seek { seekPlayhead(to: seek) }
             pendingSpeechAttachment = SpeechAttachment(
@@ -2523,12 +2529,18 @@ final class EditorViewModel: ObservableObject {
         ))
     }
 
-    private func speechDraft(for task: SpeechTask, stack explicit: EditStack? = nil) async -> Result<SpeechAnswerDraft, String> {
-        if localVideoURL == nil { return .failure("Import a video first.") }
-        if isPhoto { return .failure(Self.speechPhotoCopy) }
-        guard let stack = explicit ?? await ensureStack() else { return .failure("Import a video first.") }
-        if stack.canvas.isPhoto { return .failure(Self.speechPhotoCopy) }
-        if !stack.canvas.hasAudio { return .failure(Self.speechNoAudioCopy) }
+    private func speechDraft(for task: SpeechTask, stack explicit: EditStack? = nil) async -> SpeechDraftOutcome {
+        if localVideoURL == nil { return .message("Import a video first.") }
+        if isPhoto { return .message(Self.speechPhotoCopy) }
+        let resolved: EditStack?
+        if let explicit {
+            resolved = explicit
+        } else {
+            resolved = await ensureStack()
+        }
+        guard let stack = resolved else { return .message("Import a video first.") }
+        if stack.canvas.isPhoto { return .message(Self.speechPhotoCopy) }
+        if !stack.canvas.hasAudio { return .message(Self.speechNoAudioCopy) }
 
         processingOverlay = .readingSpeech
         toolProgress = ToolProgress(label: "Reading speech", startedAt: toolProgress?.startedAt ?? Date())
@@ -2536,27 +2548,27 @@ final class EditorViewModel: ObservableObject {
         do {
             loaded = try await loadSpeechCues(stack: stack)
         } catch OnDeviceCaptioner.Failure.notAuthorized {
-            return .failure(Self.speechPermissionCopy)
+            return .message(Self.speechPermissionCopy)
         } catch OnDeviceCaptioner.Failure.unavailable {
-            return .failure(Self.speechUnavailableCopy)
+            return .message(Self.speechUnavailableCopy)
         } catch {
-            return .failure(Self.speechFailedCopy)
+            return .message(Self.speechFailedCopy)
         }
-        guard !loaded.cues.isEmpty else { return .failure(Self.speechNoneCopy) }
+        guard !loaded.cues.isEmpty else { return .message(Self.speechNoneCopy) }
 
         if case .translate(let language) = task {
             processingOverlay = .translating
             toolProgress = ToolProgress(label: "Translating speech", startedAt: toolProgress?.startedAt ?? Date())
             do {
                 let srt = try await translatedSRT(CaptionFormatter.srt(loaded.cues), language: language)
-                return .success(SpeechQuestion.compose(task: task, cues: loaded.cues, translationSRT: srt))
+                return .ready(SpeechQuestion.compose(task: task, cues: loaded.cues, translationSRT: srt))
             } catch {
                 var draft = SpeechQuestion.compose(task: .transcript(timestamps: true), cues: loaded.cues)
                 draft.text = "Couldn't translate the speech. Here's the original:\n\n" + SpeechQuestion.plain(loaded.cues, timestamps: loaded.cues.count > 1)
-                return .success(draft)
+                return .ready(draft)
             }
         }
-        return .success(SpeechQuestion.compose(task: task, cues: loaded.cues))
+        return .ready(SpeechQuestion.compose(task: task, cues: loaded.cues))
     }
 
     private func loadSpeechCues(stack: EditStack) async throws -> (cues: [CaptionCue], language: String) {
@@ -2609,6 +2621,12 @@ struct SpeechAttachment {
     var chips: [CaptionDownloadChip]
     var jumps: [TranscriptJump]
     var fallbackText: String
+}
+
+/// A transcript ready to show, or a sentence explaining why it isn't.
+private enum SpeechDraftOutcome {
+    case ready(SpeechAnswerDraft)
+    case message(String)
 }
 
 #Preview {
