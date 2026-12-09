@@ -14,6 +14,45 @@ struct StoredChatMessage: Codable, Equatable {
     var thumbnailPaths: [String] = []
     var downloadChips: [CaptionDownloadChip] = []
     var failureCard: EditFailureCard?
+    var jumps: [TranscriptJump] = []
+
+    enum CodingKeys: String, CodingKey {
+        case id, role, content, thumbnailPaths, downloadChips, failureCard, jumps
+    }
+
+    init(id: UUID, role: ChatMessage.Role, content: String, thumbnailPaths: [String] = [],
+         downloadChips: [CaptionDownloadChip] = [], failureCard: EditFailureCard? = nil,
+         jumps: [TranscriptJump] = []) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.thumbnailPaths = thumbnailPaths
+        self.downloadChips = downloadChips
+        self.failureCard = failureCard
+        self.jumps = jumps
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        role = try c.decode(ChatMessage.Role.self, forKey: .role)
+        content = try c.decode(String.self, forKey: .content)
+        thumbnailPaths = try c.decodeIfPresent([String].self, forKey: .thumbnailPaths) ?? []
+        downloadChips = try c.decodeIfPresent([CaptionDownloadChip].self, forKey: .downloadChips) ?? []
+        failureCard = try c.decodeIfPresent(EditFailureCard.self, forKey: .failureCard)
+        jumps = try c.decodeIfPresent([TranscriptJump].self, forKey: .jumps) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(role, forKey: .role)
+        try c.encode(content, forKey: .content)
+        try c.encode(thumbnailPaths, forKey: .thumbnailPaths)
+        try c.encode(downloadChips, forKey: .downloadChips)
+        try c.encodeIfPresent(failureCard, forKey: .failureCard)
+        try c.encode(jumps, forKey: .jumps)
+    }
 }
 
 /// On-disk form of `transcript.json`.
@@ -49,7 +88,7 @@ enum TranscriptStore {
             }
             return StoredChatMessage(id: message.id, role: message.role, content: message.content,
                                      thumbnailPaths: paths, downloadChips: message.downloadChips,
-                                     failureCard: message.failureCard)
+                                     failureCard: message.failureCard, jumps: message.jumps)
         }
     }
 
@@ -57,7 +96,7 @@ enum TranscriptStore {
         stored.map { item in
             ChatMessage(id: item.id, role: item.role, content: item.content,
                         resultThumbnailURLs: item.thumbnailPaths.map { projectDirectory.appendingPathComponent($0) },
-                        downloadChips: item.downloadChips, failureCard: item.failureCard)
+                        downloadChips: item.downloadChips, failureCard: item.failureCard, jumps: item.jumps)
         }
     }
 

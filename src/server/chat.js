@@ -45,7 +45,8 @@ import {
 import { isIosClient, parseFinalCapIosUserAgent } from './clientInfo.js';
 import { CAPTION_STYLE_GUIDANCE } from '../lyricShared.js';
 import { issueTurnToken, turnIdFor } from './turnToken.js';
-import { filterToolsForUserAgent, FFMPEG_CLI_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
+import { filterToolsForUserAgent, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
+import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 
 const router = express.Router();
@@ -203,7 +204,7 @@ function mediaGuidance(mediaType, { ffmpegFallback = false, stillVideoFromPhotos
       : ffmpegFallback ? ` These photo limits take priority over the routing rule below: never call ${FFMPEG_CLI_TOOL_NAME} on a photo.` : '');
 }
 
-export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, stillVideoFromPhotos = false } = {}) {
+export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, stillVideoFromPhotos = false, speechAnswers = false } = {}) {
   // The FFmpeg fallback handles videos and audio only, so it is never described for a photo.
   const fallbackGuidance = mediaType === 'image' || mediaType === 'none' ? ''
     : ffmpegFallback === 'ios' ? FFMPEG_FALLBACK_GUIDANCE_IOS
@@ -211,6 +212,9 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     : ffmpegFallback ? FFMPEG_FALLBACK_GUIDANCE : '';
   const sections = [
     ROLE,
+    // Speech questions are not small talk: the audio is readable via read_speech.
+    // Omitted unless that tool is offered, so web and older iOS builds are unchanged.
+    speechAnswers ? SPEECH_ANSWER_GUIDANCE : '',
     mediaGuidance(mediaType, { ffmpegFallback: fallbackGuidance ? ffmpegFallback : false, stillVideoFromPhotos }),
     fallbackGuidance,
     'When a request needs several edits, emit one tool call per edit, in the order they should be applied. ' +
@@ -532,7 +536,8 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   if (roundCapReached) {
     contextLines.push(`Tool-call limit (${MAX_TOOL_ROUNDS} rounds) reached for this turn: do not call tools; give the final answer now.`);
   }
-  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos });
+  const speechAnswers = offeredTools.some(t => t.function.name === READ_SPEECH_TOOL_NAME);
+  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos, speechAnswers });
   const systemMessage = { role: 'system', content: `${baseSystem.content}\n\n${stableLines.join('\n')}` };
 
   const modelMessages = [systemMessage];
@@ -788,7 +793,8 @@ router.post('/api/chat', apiLimiter, requireAuthenticatedUser, requireInferenceA
     const { media: clientMedia, ...clientBody } = req.body;
     const hasTools = Array.isArray(clientBody.tools) && clientBody.tools.length > 0;
     const mediaType = hasTools ? streamingMediaType(clientMedia) : 'none';
-    const systemMessage = buildSystemMessage({ ffmpegFallback: fallbackMode, mediaType, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos: iosInfo.isFinalCapIos && iosInfo.build >= STILL_VIDEO_PHOTOS_MIN_BUILD });
+    const speechAnswers = iosInfo.isFinalCapIos && iosInfo.build >= READ_SPEECH_MIN_BUILD && mediaType !== 'image' && mediaType !== 'none';
+    const systemMessage = buildSystemMessage({ ffmpegFallback: fallbackMode, mediaType, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos: iosInfo.isFinalCapIos && iosInfo.build >= STILL_VIDEO_PHOTOS_MIN_BUILD, speechAnswers });
 
     debugChat('request', JSON.stringify({
       userId,

@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import AVFoundation
+import UIKit
 
 /// Editor — single root and first screen at launch (not tabs). Regions top→bottom:
 /// TopBar → Preview (or Import panel when empty) → Chat → SampleChips → Composer.
@@ -23,96 +24,9 @@ struct EditorView: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
-        VStack(spacing: 0) {
-            TopBarView(
-                importPickerItems: $model.importPickerItems,
-                onExport: { showExport = true },
-                onUpgrade: { appModel.presentPaywall(reason: .upgradeTapped) },
-                importEnabled: importEnabled,
-                exportVisible: model.localVideoURL != nil,
-                exportEnabled: !model.state.isBusy,
-                showUpgrade: !appModel.hasSubscription,
-                freeRemaining: TopBarView.visibleFreeRemaining(unlimited: appModel.isUnlimited, remaining: appModel.dailyRemaining),
-                onSettings: { showSettings = true },
-                onShowHistory: { showHistory = true },
-                archived: model.isOpenProjectArchived,
-                onUnarchive: {
-                    if let id = model.timelineProject?.id { model.setProjectArchived(id: id, false) }
-                },
-                editControlsVisible: model.localVideoURL != nil,
-                canUndo: model.canUndo,
-                canRedo: model.canRedo,
-                onUndo: { model.performUndo() },
-                onRedo: { model.performRedo() },
-                cameraAvailable: UIImagePickerController.isSourceTypeAvailable(.camera),
-                onChooseFile: { url in Task { await model.importFile(url) } },
-                onCapture: { url in Task { await model.handleImport(.success([url])) } }
-            )
-
-            if showsImportPanel {
-                ImportPanelView(
-                    importPickerItems: $model.importPickerItems,
-                    onTrySample: { model.loadSampleClip() },
-                    importError: model.importError
-                )
-                .frame(maxHeight: 240)
-            } else {
-                PreviewPaneView(
-                    state: model.state,
-                    videoURL: model.localVideoURL,
-                    processingMessage: model.lyricStatus ?? model.toolProgress?.label ?? model.processingOverlay.message,
-                    statusMessage: model.importStatus,
-                    playerItem: model.previewItem,
-                    photo: model.previewPhoto,
-                    showsDimmer: model.isCloudStepRunning,
-                    canUndo: false,
-                    onCancel: model.lyricStatus != nil ? { model.cancelStreamingCaptions() } : nil,
-                    seek: model.seekRequest,
-                    onTimeChange: { [playhead = model.playhead] seconds in playhead.seconds = seconds }
-                )
-                .frame(maxHeight: timelineExpandedActive ? (chatExpanded ? 64 : 200) : 240)
-                if FeatureFlags.timelineEnabled, !model.isPhoto, model.localVideoURL != nil {
-                    TimelineView(model: model,
-                                 compact: timelineExpandedActive && chatExpanded,
-                                 onExpand: { withAnimation(.easeInOut(duration: 0.25)) { chatExpanded = false } })
-                }
-                if let importError = model.importError {
-                    ImportErrorBanner(message: importError, importPickerItems: $model.importPickerItems)
-                }
-            }
-
-            Divider().overlay(AppTheme.border)
-
-            if timelineExpandedActive {
-                chatHandle
-            }
-
-            ChatView(
-                messages: model.messages,
-                onRetry: { model.retry($0) },
-                queuedIDs: Set(model.queuedPromptIDs),
-                isWorking: model.isBusy,
-                workingProgress: model.toolProgress
-            )
-                .frame(maxHeight: (timelineExpandedActive && !chatExpanded) ? 132 : .infinity)
-
-            if model.showSampleChips && model.localVideoURL != nil {
-                SampleChipsView(pills: model.suggestions) { pill in
-                    model.applySuggestion(pill)
-                }
-            }
-
-            ComposerView(
-                text: $model.composerText,
-                importPickerItems: $model.importPickerItems,
-                onSend: { model.sendMessage() },
-                importEnabled: importEnabled,
-                dictation: dictation,
-                onSoundtrack: model.soundtrackButtonAvailable ? { model.prefillSoundtrackPrompt() } : nil
-            )
-        }
-        .background(AppTheme.background.ignoresSafeArea())
-        .background(KeyboardDismissInstaller().frame(width: 0, height: 0))
+        editorColumn
+            .background(AppTheme.background.ignoresSafeArea())
+            .background(KeyboardDismissInstaller().frame(width: 0, height: 0))
         .accessibilityIdentifier("Editor")
         .sheet(isPresented: $showExport) {
             ExportSheet(videoURL: model.localVideoURL, state: model.state, stack: model.editStack)
@@ -187,6 +101,100 @@ struct EditorView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .padding(.top, 56)
             }
+        }
+    }
+
+    /// The column of top bar, preview, chat, and composer. Split out of `body` so the
+    /// modifier chain type-checks on its own.
+    private var editorColumn: some View {
+        VStack(spacing: 0) {
+            TopBarView(
+                importPickerItems: $model.importPickerItems,
+                onExport: { showExport = true },
+                onUpgrade: { appModel.presentPaywall(reason: .upgradeTapped) },
+                importEnabled: importEnabled,
+                exportVisible: model.localVideoURL != nil,
+                exportEnabled: !model.state.isBusy,
+                showUpgrade: !appModel.hasSubscription,
+                freeRemaining: TopBarView.visibleFreeRemaining(unlimited: appModel.isUnlimited, remaining: appModel.dailyRemaining),
+                onSettings: { showSettings = true },
+                onShowHistory: { showHistory = true },
+                archived: model.isOpenProjectArchived,
+                onUnarchive: {
+                    if let id = model.timelineProject?.id { model.setProjectArchived(id: id, false) }
+                },
+                editControlsVisible: model.localVideoURL != nil,
+                canUndo: model.canUndo,
+                canRedo: model.canRedo,
+                onUndo: { model.performUndo() },
+                onRedo: { model.performRedo() },
+                cameraAvailable: UIImagePickerController.isSourceTypeAvailable(.camera),
+                onChooseFile: { url in Task { await model.importFile(url) } },
+                onCapture: { url in Task { await model.handleImport(.success([url])) } }
+            )
+
+            if showsImportPanel {
+                ImportPanelView(
+                    importPickerItems: $model.importPickerItems,
+                    onTrySample: { model.loadSampleClip() },
+                    importError: model.importError
+                )
+                .frame(maxHeight: 240)
+            } else {
+                PreviewPaneView(
+                    state: model.state,
+                    videoURL: model.localVideoURL,
+                    processingMessage: model.lyricStatus ?? model.toolProgress?.label ?? model.processingOverlay.message,
+                    statusMessage: model.importStatus,
+                    playerItem: model.previewItem,
+                    photo: model.previewPhoto,
+                    showsDimmer: model.isCloudStepRunning,
+                    canUndo: false,
+                    onCancel: model.lyricStatus != nil ? { model.cancelStreamingCaptions() } : nil,
+                    seek: model.seekRequest,
+                    onTimeChange: { [playhead = model.playhead] seconds in playhead.seconds = seconds }
+                )
+                .frame(maxHeight: timelineExpandedActive ? (chatExpanded ? 64 : 200) : 240)
+                if FeatureFlags.timelineEnabled, !model.isPhoto, model.localVideoURL != nil {
+                    TimelineView(model: model,
+                                 compact: timelineExpandedActive && chatExpanded,
+                                 onExpand: { withAnimation(.easeInOut(duration: 0.25)) { chatExpanded = false } })
+                }
+                if let importError = model.importError {
+                    ImportErrorBanner(message: importError, importPickerItems: $model.importPickerItems)
+                }
+            }
+
+            Divider().overlay(AppTheme.border)
+
+            if timelineExpandedActive {
+                chatHandle
+            }
+
+            ChatView(
+                messages: model.messages,
+                onRetry: { model.retry($0) },
+                queuedIDs: Set(model.queuedPromptIDs),
+                isWorking: model.isBusy,
+                workingProgress: model.toolProgress,
+                onJump: { model.seekPlayhead(to: $0) }
+            )
+                .frame(maxHeight: (timelineExpandedActive && !chatExpanded) ? 132 : .infinity)
+
+            if model.showSampleChips && model.localVideoURL != nil {
+                SampleChipsView(pills: model.suggestions) { pill in
+                    model.applySuggestion(pill)
+                }
+            }
+
+            ComposerView(
+                text: $model.composerText,
+                importPickerItems: $model.importPickerItems,
+                onSend: { model.sendMessage() },
+                importEnabled: importEnabled,
+                dictation: dictation,
+                onSoundtrack: model.soundtrackButtonAvailable ? { model.prefillSoundtrackPrompt() } : nil
+            )
         }
     }
 
@@ -416,8 +424,16 @@ final class EditorViewModel: ObservableObject {
 
     /// Shared API client from AppModel (jobs for long FFmpeg edits; captions sync).
     var apiClient: APIClient?
-    /// On-device speech-to-text for `generate_captions` (swapped in tests).
+    /// On-device speech-to-text for `generate_captions` and speech answers (swapped in tests).
     var captioner: CaptionTranscribing = OnDeviceCaptioner()
+    /// Puts a copied transcript on the pasteboard (swapped in tests).
+    var pasteTranscript: (String) -> Void = { UIPasteboard.general.string = $0 }
+    /// Translates an SRT for a speech-as-text request. Nil uses `/api/translate-captions`.
+    var speechTranslate: ((String, String) async throws -> String)?
+    /// Transcript for the current clip. Follow-up questions reuse it.
+    private var speechCache: SpeechCacheEntry?
+    /// Chips and jumps a `read_speech` tool call attaches to the model's reply.
+    var pendingSpeechAttachment: SpeechAttachment?
     /// Server reported the free usage limit (402 `paywall` / 429 `daily_limit_reached`).
     var onPaywallRequired: (() -> Void)?
     /// An inference request completed (success or failure) — refresh quota display.
@@ -976,7 +992,11 @@ final class EditorViewModel: ObservableObject {
                 _ = await executeToolCall(call)
                 finishTurn()
             case .chat(let prompt):
-                await runChatTurn(prompt: prompt)
+                if case .answer(let task) = SpeechQuestion.route(prompt) {
+                    await runSpeechAnswer(task)
+                } else {
+                    await runChatTurn(prompt: prompt)
+                }
             }
             if !Task.isCancelled {
                 onInferenceFinished?()
@@ -1304,6 +1324,7 @@ final class EditorViewModel: ObservableObject {
     /// and args; each tool call runs here (server jobs API for now) and its result is posted
     /// back until `status: "final"`. There is no local keyword fallback.
     func runChatTurn(prompt: String) async {
+        pendingSpeechAttachment = nil
         guard let client = apiClient else {
             finishChatFailure(APIError.message("API client unavailable"))
             return
@@ -1349,7 +1370,9 @@ final class EditorViewModel: ObservableObject {
                 )
             }
             if let text = response.finalText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                messages.append(ChatMessage(role: .assistant, content: text))
+                appendAssistantReply(text)
+            } else if pendingSpeechAttachment != nil {
+                appendAssistantReply(pendingSpeechAttachment?.fallbackText ?? "")
             }
             recordCompletedWireTurn(seed: wireSeed, previous: conversation, response: response)
             finishTurn()
@@ -1577,6 +1600,8 @@ final class EditorViewModel: ObservableObject {
             return await runOnDeviceCaptions(call: call, stack: stack, language: language, burnIn: burnIn)
         case .success(.lyricCaptions(let request)):
             return await runLyricCaptions(call: call, stack: stack, request: request)
+        case .success(.readSpeech(let task)):
+            return await runReadSpeech(task: task, stack: stack)
         case .success(.youtubeSoundtrack(let url, let startOffset, let originalVolume)):
             return await runYouTubeSoundtrack(call: call, url: url, startOffset: startOffset, originalVolume: originalVolume)
         case .success(.generatedSoundtrack(let arguments, let originalVolume)):
@@ -2419,6 +2444,189 @@ final class EditorViewModel: ObservableObject {
         guard let localVideoURL else { return false }
         return localVideoURL.standardizedFileURL == bundledTestVideoURL?.standardizedFileURL
     }
+
+    // MARK: - Speech answers (transcript in chat, no caption burn)
+
+    /// Answer a question about the spoken words. Reuses the caption recognizer and
+    /// does not push an edit.
+    func runSpeechAnswer(_ task: SpeechTask) async {
+        pendingSpeechAttachment = nil
+        defer {
+            toolProgress = nil
+            finishTurn()
+        }
+        if case .translate(let language) = task, language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messages.append(ChatMessage(role: .assistant, content: "Which language should I translate the speech into?"))
+            return
+        }
+        switch await speechDraft(for: task) {
+        case .message(let message):
+            messages.append(ChatMessage(role: .assistant, content: message))
+        case .ready(let draft):
+            deliver(draft)
+        }
+    }
+
+    /// `read_speech` from the planner. Same transcript as a direct question, returned
+    /// to the model so it can phrase the reply. The video is not edited.
+    private func runReadSpeech(task: SpeechTask, stack: EditStack) async -> ClientToolResult {
+        processingOverlay = .readingSpeech
+        defer {
+            toolProgress = nil
+            if processingOverlay == .readingSpeech || processingOverlay == .translating {
+                processingOverlay = .editing
+            }
+        }
+        switch await speechDraft(for: task, stack: stack) {
+        case .message(let message):
+            messages.append(ChatMessage(role: .assistant, content: message))
+            let code = message == Self.speechPermissionCopy ? "speech_permission_denied"
+                : message == Self.speechNoneCopy ? "no_speech"
+                : (message == Self.speechNoAudioCopy || message == Self.speechPhotoCopy) ? "no_audio"
+                : "speech_unavailable"
+            return record(.failure(code, on: .device), kind: nil)
+        case .ready(let draft):
+            if let copy = draft.copyText { pasteTranscript(copy) }
+            if let seek = draft.seek { seekPlayhead(to: seek) }
+            pendingSpeechAttachment = SpeechAttachment(
+                chips: draft.files.map { CaptionDownloadChip(label: $0.label, filename: $0.filename, content: $0.content) },
+                jumps: draft.jumps.map { TranscriptJump(label: $0.label, seconds: $0.seconds) },
+                fallbackText: draft.text
+            )
+            var output: [String: JSONValue] = [
+                "changedVideo": .bool(false),
+                "speakers": .bool(false),
+                "text": .string(String(draft.text.prefix(8_000))),
+            ]
+            if draft.text.count > 8_000 { output["truncated"] = .bool(true) }
+            return record(.success(on: .device, output: output), kind: nil)
+        }
+    }
+
+    private func deliver(_ draft: SpeechAnswerDraft) {
+        if let copy = draft.copyText { pasteTranscript(copy) }
+        if let seek = draft.seek { seekPlayhead(to: seek) }
+        messages.append(ChatMessage(
+            role: .assistant,
+            content: draft.text,
+            downloadChips: draft.files.map { CaptionDownloadChip(label: $0.label, filename: $0.filename, content: $0.content) },
+            jumps: draft.jumps.map { TranscriptJump(label: $0.label, seconds: $0.seconds) }
+        ))
+    }
+
+    /// The model's final sentence, plus any transcript file or jump the tool prepared.
+    private func appendAssistantReply(_ text: String) {
+        let extra = pendingSpeechAttachment
+        pendingSpeechAttachment = nil
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = body.isEmpty ? (extra?.fallbackText ?? "") : body
+        guard !content.isEmpty else { return }
+        messages.append(ChatMessage(
+            role: .assistant,
+            content: content,
+            downloadChips: extra?.chips ?? [],
+            jumps: extra?.jumps ?? []
+        ))
+    }
+
+    private func speechDraft(for task: SpeechTask, stack explicit: EditStack? = nil) async -> SpeechDraftOutcome {
+        if localVideoURL == nil { return .message("Import a video first.") }
+        if isPhoto { return .message(Self.speechPhotoCopy) }
+        let resolved: EditStack?
+        if let explicit {
+            resolved = explicit
+        } else {
+            resolved = await ensureStack()
+        }
+        guard let stack = resolved else { return .message("Import a video first.") }
+        if stack.canvas.isPhoto { return .message(Self.speechPhotoCopy) }
+        if !stack.canvas.hasAudio { return .message(Self.speechNoAudioCopy) }
+
+        processingOverlay = .readingSpeech
+        toolProgress = ToolProgress(label: "Reading speech", startedAt: toolProgress?.startedAt ?? Date())
+        let loaded: (cues: [CaptionCue], language: String)
+        do {
+            loaded = try await loadSpeechCues(stack: stack)
+        } catch OnDeviceCaptioner.Failure.notAuthorized {
+            return .message(Self.speechPermissionCopy)
+        } catch OnDeviceCaptioner.Failure.unavailable {
+            return .message(Self.speechUnavailableCopy)
+        } catch {
+            return .message(Self.speechFailedCopy)
+        }
+        guard !loaded.cues.isEmpty else { return .message(Self.speechNoneCopy) }
+
+        if case .translate(let language) = task {
+            processingOverlay = .translating
+            toolProgress = ToolProgress(label: "Translating speech", startedAt: toolProgress?.startedAt ?? Date())
+            do {
+                let srt = try await translatedSRT(CaptionFormatter.srt(loaded.cues), language: language)
+                return .ready(SpeechQuestion.compose(task: task, cues: loaded.cues, translationSRT: srt))
+            } catch {
+                var draft = SpeechQuestion.compose(task: .transcript(timestamps: true), cues: loaded.cues)
+                draft.text = "Couldn't translate the speech. Here's the original:\n\n" + SpeechQuestion.plain(loaded.cues, timestamps: loaded.cues.count > 1)
+                return .ready(draft)
+            }
+        }
+        return .ready(SpeechQuestion.compose(task: task, cues: loaded.cues))
+    }
+
+    private func loadSpeechCues(stack: EditStack) async throws -> (cues: [CaptionCue], language: String) {
+        let key = speechCacheKey(stack)
+        if let speechCache, speechCache.key == key { return (speechCache.cues, speechCache.language) }
+        let composed: ComposedVideo
+        if let current = composedVideo, editStack == stack {
+            composed = current
+        } else if let fresh = try? await NativeComposer.compose(stack) {
+            composed = fresh
+        } else {
+            throw OnDeviceCaptioner.Failure.failed
+        }
+        let transcript = try await captioner.transcribe(composed, language: nil)
+        let cues = CaptionFormatter.cues(from: transcript.words)
+        if !cues.isEmpty {
+            speechCache = SpeechCacheEntry(key: key, cues: cues, language: transcript.language)
+        }
+        return (cues, transcript.language)
+    }
+
+    private func speechCacheKey(_ stack: EditStack) -> String {
+        let entries = stack.entries.map(\.id.uuidString).joined(separator: ",")
+        let project = stack.project.map { "\($0.id.uuidString):\($0.revision)" } ?? ""
+        return "\(stack.base.path)|\(entries)|\(project)"
+    }
+
+    private func translatedSRT(_ srt: String, language: String) async throws -> String {
+        if let speechTranslate { return try await speechTranslate(srt, language) }
+        guard let client = apiClient else { throw APIError.message("API client unavailable") }
+        try await prepareAuth(client)
+        return try await client.translateCaptions(srtContent: srt, targetLanguage: language).srt
+    }
+
+    private static let speechPermissionCopy = "Turn on Speech Recognition for FinalCap in Settings to read the speech in this video."
+    private static let speechNoneCopy = "No speech detected in this clip."
+    private static let speechNoAudioCopy = "This clip has no audio track."
+    private static let speechPhotoCopy = "This photo has no spoken audio."
+    private static let speechUnavailableCopy = "Speech recognition isn't available on this iPhone."
+    private static let speechFailedCopy = "Couldn't read the speech. Nothing was changed."
+}
+
+private struct SpeechCacheEntry {
+    var key: String
+    var cues: [CaptionCue]
+    var language: String
+}
+
+struct SpeechAttachment {
+    var chips: [CaptionDownloadChip]
+    var jumps: [TranscriptJump]
+    var fallbackText: String
+}
+
+/// A transcript ready to show, or a sentence explaining why it isn't.
+private enum SpeechDraftOutcome {
+    case ready(SpeechAnswerDraft)
+    case message(String)
 }
 
 #Preview {

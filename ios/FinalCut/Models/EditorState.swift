@@ -31,6 +31,7 @@ enum ProcessingOverlayKind: String, Codable, CaseIterable, Equatable {
     case generatingCaptions
     case translating
     case burningSubtitles
+    case readingSpeech
 
     /// User-visible overlay string. Burn-in uses a specific label (not generic “Editing”).
     var message: String {
@@ -43,6 +44,8 @@ enum ProcessingOverlayKind: String, Codable, CaseIterable, Equatable {
             return "Translating…"
         case .burningSubtitles:
             return "Burning subtitles…"
+        case .readingSpeech:
+            return "Reading speech…"
         }
     }
 }

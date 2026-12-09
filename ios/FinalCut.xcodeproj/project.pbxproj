@@ -18,6 +18,8 @@
 		15AC9EC9A6D6A05184D299B0 /* MediaMIME.swift in Sources */ = {isa = PBXBuildFile; fileRef = 617E9A5E82952DBB9B6A0061 /* MediaMIME.swift */; };
 		1A5E8B986C681D4767E46AFF /* NotoSansCJKsc-Bold.otf in Resources */ = {isa = PBXBuildFile; fileRef = 5CBED88C283EE2FD99C7B152 /* NotoSansCJKsc-Bold.otf */; };
 		1AFF213883107B65DCD2E72B /* Captions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAF61874E48A7AF7AEB14D5E /* Captions.swift */; };
+		E4A1C0DE00000000000000A1 /* SpeechQuestion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4A1C0DE00000000000000A2 /* SpeechQuestion.swift */; };
+		E4A1C0DE00000000000000B1 /* SpeechQuestionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4A1C0DE00000000000000B2 /* SpeechQuestionTests.swift */; };
 		1BF5D5C4E96B92D1AA2E94E3 /* ProjectStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F58061DA341BBCB66512BC /* ProjectStore.swift */; };
 		FE57C0DE00000000000000C2 /* ProjectStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE57C0DE00000000000000C1 /* ProjectStorage.swift */; };
 		FE57C0DE00000000000000B2 /* Transcript.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE57C0DE00000000000000B1 /* Transcript.swift */; };
@@ -202,6 +204,8 @@
 		A61B5306740F87D05343E981 /* LyricCaptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricCaptions.swift; sourceTree = "<group>"; };
 		A734703E6A0A411DA9D86458 /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModels.swift; sourceTree = "<group>"; };
 		AAF61874E48A7AF7AEB14D5E /* Captions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Captions.swift; sourceTree = "<group>"; };
+		E4A1C0DE00000000000000A2 /* SpeechQuestion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechQuestion.swift; sourceTree = "<group>"; };
+		E4A1C0DE00000000000000B2 /* SpeechQuestionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechQuestionTests.swift; sourceTree = "<group>"; };
 		AF295D43045901A52F25A6CF /* ProjectVideoCompositor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectVideoCompositor.swift; sourceTree = "<group>"; };
 		B2EA2AC7EC9D4B6BBC3F0AA3 /* StoreKitPurchase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreKitPurchase.swift; sourceTree = "<group>"; };
 		B364855EAC084A2C921B51CA /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -334,6 +338,7 @@
 				9C5E696A011F606B3C761265 /* ExportTests.swift */,
 				E1B7CC300E884817E3927F56 /* ComposerMicTests.swift */,
 				A43650E5D658EE45A21B0D32 /* OnDeviceCaptionsTests.swift */,
+				E4A1C0DE00000000000000B2 /* SpeechQuestionTests.swift */,
 				2815353AC354A20653821C60 /* LyricCaptionsTests.swift */,
 				FB9B8AA0861BD58C00B5ACDA /* StreamingCaptionsTests.swift */,
 				697C9B433CDD481962E9C53A /* NoUploadAndHeadersTests.swift */,
@@ -365,6 +370,7 @@
 				A1F4814E5C7EF36E70E3F950 /* LyricCaptionRenderer.swift */,
 				A61B5306740F87D05343E981 /* LyricCaptions.swift */,
 				AAF61874E48A7AF7AEB14D5E /* Captions.swift */,
+				E4A1C0DE00000000000000A2 /* SpeechQuestion.swift */,
 				575568583615C85654CD56E5 /* NativeSettings.swift */,
 				3283254A505B321C9D96006D /* NativeExporter.swift */,
 				0EF0F225BA281D91E08B35DE /* PhotoRenderer.swift */,
@@ -677,6 +683,7 @@
 				58BAB178419FF46FAD3EB825 /* LyricCaptionRenderer.swift in Sources */,
 				4E77610641663D2135888EC3 /* LyricCaptions.swift in Sources */,
 				1AFF213883107B65DCD2E72B /* Captions.swift in Sources */,
+				E4A1C0DE00000000000000A1 /* SpeechQuestion.swift in Sources */,
 				BD2093D6FF56B1A36990B792 /* DictationController.swift in Sources */,
 				94E4ED920C357B6302A7E553 /* DictationEndpointer.swift in Sources */,
 				535B8CE990243F1021B58A77 /* ExportController.swift in Sources */,
@@ -741,6 +748,7 @@
 				B54E2B173160D3E92D4F9C37 /* ExportTests.swift in Sources */,
 				956F0715A88A64099000EB31 /* ComposerMicTests.swift in Sources */,
 				3AF5E94FF5A7B888CA053E40 /* OnDeviceCaptionsTests.swift in Sources */,
+				E4A1C0DE00000000000000B1 /* SpeechQuestionTests.swift in Sources */,
 				A4A948B2DC9987C0B4D9FECF /* LyricCaptionsTests.swift in Sources */,
 				79D5A1BE0373C14BAFA8C2B8 /* StreamingCaptionsTests.swift in Sources */,
 				F3AEEBB2787D7FACC1822FF8 /* NoUploadAndHeadersTests.swift in Sources */,

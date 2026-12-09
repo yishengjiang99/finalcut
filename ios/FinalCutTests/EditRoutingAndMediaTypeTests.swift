@@ -135,7 +135,7 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
     }
 
     func testCatalogCoversAllSchemaV1Tools() {
-        XCTAssertEqual(ToolCatalog.requiredArgs.count, 90)  // + 32 timeline tools + add_soundtrack + 9 grouped effects
+        XCTAssertEqual(ToolCatalog.requiredArgs.count, 91)  // + 32 timeline tools + add_soundtrack + read_speech + 9 grouped effects
         XCTAssertEqual(ToolCatalog.requiredArgs["crop_video"], ["x", "y", "width", "height"])
         XCTAssertEqual(ToolCatalog.requiredArgs["adjust_contrast"], ["contrast"])
     }
