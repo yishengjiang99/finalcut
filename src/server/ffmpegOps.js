@@ -4,6 +4,8 @@ import { promises as fs } from 'fs';
 import { getMimeTypeToFormat } from './utils.js';
 import { IMAGE_FORMATS, MEDIA_TYPE_IMAGE, MEDIA_TYPE_VIDEO } from './mediaType.js';
 import { IOS_GROUPED_TOOL_MEDIA_TYPES, isIosGroupedTool } from './iosGroupedTools.js';
+import { silenceCutOptions } from './silenceCut.js';
+import { stabilizeOptions } from './stabilize.js';
 
 const AUDIO_CONTENT_TYPES = {
   mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac',
@@ -582,6 +584,12 @@ export function validateVideoOperation(operation, args = {}) {
   if (operation === 'audio_fade') {
     validateAudioFadeArgs(parsedArgs);
   }
+  if (operation === 'stabilize_video') {
+    try { stabilizeOptions(parsedArgs); } catch (error) { throw new OpValidationError(error.message); }
+  }
+  if (operation === 'remove_silences') {
+    try { silenceCutOptions(parsedArgs); } catch (error) { throw new OpValidationError(error.message); }
+  }
 }
 
 /**
@@ -869,6 +877,18 @@ export async function processVideoToFile({ inputPath, inputMime, operation, args
   const mediaDuration = operation === 'audio_fade' && audioFadeNeedsDuration(parsedArgs)
     ? await probeMediaDuration(inputPath)
     : undefined;
+
+  if (operation === 'stabilize_video' || operation === 'remove_silences') {
+    const { stabilizeToFile, removeSilencesToFile } = await import('./cloudMediaEdits.js');
+    const run = operation === 'stabilize_video' ? stabilizeToFile : removeSilencesToFile;
+    try {
+      const result = await run({ inputPath, outputPath, args: parsedArgs });
+      return { outputExt, contentType, mediaType: MEDIA_TYPE_VIDEO, ...result };
+    } catch (error) {
+      if (error?.code === 'invalid_arguments') throw new OpValidationError(error.message);
+      throw error;
+    }
+  }
 
   return new Promise((resolve, reject) => {
     let command = ffmpeg(inputPath).inputFormat(inputFormat);

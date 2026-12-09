@@ -987,6 +987,11 @@ final class EditorViewModel: ObservableObject {
             case .chat(let prompt):
                 if case .answer(let task) = SpeechQuestion.route(prompt) {
                     await runSpeechAnswer(task)
+                } else if !isPhoto, let edit = HeavyEditRoute.route(prompt) {
+                    // Same execution path as a model tool call: cloud job, then rebase (undoable).
+                    let call = ClientToolCall(id: "route-\(UUID().uuidString.prefix(8))", name: edit.tool, arguments: [:])
+                    _ = await executeToolCall(call)
+                    finishTurn()
                 } else {
                     await runChatTurn(prompt: prompt)
                 }
@@ -1914,6 +1919,7 @@ final class EditorViewModel: ObservableObject {
             "adjust_saturation": "Saturation", "adjust_hue": "Hue", "apply_color_filter": "Color filter",
             "add_text": "Text", "adjust_audio_volume": "Volume", "audio_fade": "Fade",
             "youtube_soundtrack": "Soundtrack", "add_soundtrack": "Soundtrack",
+            "stabilize_video": "Stabilize", "remove_silences": "Remove silences",
             "convert_video_format": "Format", "convert_image_format": "Format",
         ]
         return names[tool] ?? tool.replacingOccurrences(of: "_", with: " ").capitalized

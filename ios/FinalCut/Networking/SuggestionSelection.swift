@@ -41,10 +41,10 @@ struct ClipChipContext: Equatable, Sendable {
 /// a long or short duration, ducking, an existing transcript) stay in the row. The rest
 /// rotate with the seed so the tail is not identical for every clip and session.
 ///
-/// Not offered, because nothing in the app can do them today: stabilize (`deshake` is not
-/// an allowed FFmpeg filter and there is no on-device stabilizer) and remove-silences
-/// (`audio_silence_remove` is not on the iOS tool list; the FFmpeg op only strips edge
-/// silence and copies the picture).
+/// Stabilize and Remove silences sit in that rotating tail. Stabilize is offered for
+/// any video (a longer clip scores a little higher, so it is nearer the front of the
+/// pool before the shuffle). Remove silences is offered only when the clip has speech
+/// or an enabled audio track. Neither is pinned.
 enum SuggestionSelection {
     /// How many chips the row holds. More than fit on a phone, so the row scrolls.
     static let rowLimit = 8
@@ -207,6 +207,14 @@ enum SuggestionSelection {
         video("v-reverse", "Reverse",
               "Reverse the video, picture and audio.", "gobackward",
               score: 32),
+        chip("v-stabilize", "Stabilize",
+             "Stabilize this video.", "viewfinder",
+             score: { $0.isLong ? 52 : 34 },
+             when: { !$0.isPhoto }),
+        chip("v-silence", "Remove silences",
+             "Remove the silences.", "waveform.slash",
+             score: { _ in 38 },
+             when: { !$0.isPhoto && ($0.hasSpeech || $0.hasAudio) }),
 
         chip("p-vertical", "Vertical 9:16",
              "Make the photo vertical (9:16).", "rectangle.portrait",

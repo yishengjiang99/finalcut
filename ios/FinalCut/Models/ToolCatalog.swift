@@ -52,6 +52,10 @@ enum ToolCatalog {
         "generate_captions": [],
         // Transcript answers (no burn). Same on-device recognizer as generate_captions.
         "read_speech": [],
+        // Cloud jobs (POST /api/jobs/process-video). Not in NativeToolParser, so they
+        // upload when Cloud processing is on and the result rebases the undo stack.
+        "stabilize_video": [],
+        "remove_silences": [],
         // Cloud transcription + translation, audio-only upload (docs/api/LYRIC_CAPTIONS.md).
         "lyric_captions": ["target_language"],
         // Server-side FFmpeg fallback (POST /api/ffmpeg-cli[/run]). Known to the planner so an
@@ -204,6 +208,10 @@ enum ToolCatalog {
     ) -> Plan {
         let plan = basePlan(tool: rawName, arguments: arguments, mediaDuration: mediaDuration)
         guard isPhoto else { return plan }
+        let tool = canonicalName(rawName)
+        if tool == "stabilize_video" || tool == "remove_silences" {
+            return .reject(error: ServerErrorCode.unsupportedForPhoto)
+        }
         switch plan {
         case .ffmpegCli:
             // Photos never take the FFmpeg fallback; native tools convert to a still video first.
@@ -251,6 +259,8 @@ enum ToolCatalog {
                 args["start"] = .number(start)
             }
             return .serverJob(operation: "audio_fade", args: args)
+        case "stabilize_video", "remove_silences":
+            return .serverJob(operation: tool, args: arguments)
         case "ffmpeg_cli":
             return .ffmpegCli(arguments: arguments)
         case "lyric_captions":
@@ -327,5 +337,51 @@ enum EditorRoute: Equatable {
         default:
             return .chat(trimmed)
         }
+    }
+}
+
+/// Natural-language routing for the two cloud edits. `EditorRoute` still returns
+/// `.chat` for free text. `startTurn` checks this first so "stabilize this",
+/// "remove the silences", and "cut the pauses" run the tools directly. Other
+/// wording reaches the planner, which is offered the same tools. Mute and
+/// "add silence" are not these edits.
+enum HeavyEditRoute: Equatable {
+    case stabilize
+    case removeSilences
+
+    var tool: String {
+        switch self {
+        case .stabilize: return "stabilize_video"
+        case .removeSilences: return "remove_silences"
+        }
+    }
+
+    static func route(_ text: String) -> HeavyEditRoute? {
+        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return nil }
+        if isStabilize(lower) { return .stabilize }
+        if isRemoveSilences(lower) { return .removeSilences }
+        return nil
+    }
+
+    private static func isStabilize(_ lower: String) -> Bool {
+        if lower.contains("stabil") || lower.contains("deshake") || lower.contains("de-shake") || lower.contains("unshake") {
+            return true
+        }
+        let mentionsShake = lower.contains("shake") || lower.contains("shaky")
+        guard mentionsShake else { return false }
+        return ["fix", "remov", "reduc", "less", "stop", "smooth", "steady"].contains { lower.contains($0) }
+    }
+
+    private static func isRemoveSilences(_ lower: String) -> Bool {
+        if lower.contains("silence the") || lower.hasPrefix("silence ") || lower.contains("mute") { return false }
+        if lower.contains("add silence") || lower.contains("insert silence") { return false }
+        let aboutSilence = lower.contains("silence") || lower.contains("dead air") || lower.contains("dead space")
+        let aboutPause = lower.contains("pause")
+        let aboutQuiet = lower.contains("quiet part") || lower.contains("quiet gap") || lower.contains("quiet bits")
+            || lower.contains("quiet section")
+        guard aboutSilence || aboutPause || aboutQuiet else { return false }
+        let verbs = ["remov", "cut", "trim", "strip", "delete", "chop", "jump cut"]
+        return verbs.contains { lower.contains($0) }
     }
 }

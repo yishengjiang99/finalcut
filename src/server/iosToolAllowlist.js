@@ -19,6 +19,7 @@
 
 import { parseFinalCapIosUserAgent } from './clientInfo.js';
 import { APPLY_COLOR_FILTER_GROUPED_DESCRIPTION } from './iosGroupedTools.js';
+import { CLOUD_MEDIA_EDITS_MIN_BUILD } from './iosHeavyEdits.js';
 
 /**
  * First FinalCap-iOS build that runs the grouped effect tools (channel_mixer, color_adjust, ...).
@@ -176,6 +177,9 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   seek_playhead: TIMELINE_TOOLS_MIN_BUILD,
   // Read the spoken words into chat. Does not burn captions. See iosSpeechTools.js.
   read_speech: READ_SPEECH_MIN_BUILD,
+  // Cloud jobs: stabilize (vidstab) and cut quiet gaps. See iosHeavyEdits.js.
+  stabilize_video: CLOUD_MEDIA_EDITS_MIN_BUILD,
+  remove_silences: CLOUD_MEDIA_EDITS_MIN_BUILD,
 });
 
 /**
