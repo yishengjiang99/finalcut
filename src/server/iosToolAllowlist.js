@@ -79,6 +79,14 @@ export const ADD_SOUNDTRACK_MIN_BUILD = 39;
  */
 export const STILL_VIDEO_PHOTOS_MIN_BUILD = 45;
 
+/**
+ * First FinalCap-iOS build whose chat can answer questions about the spoken
+ * words (`read_speech`) without burning captions. Latest successful
+ * ios-testflight run on main was 59 (2026-12-02); this ships in the next
+ * TestFlight build. Older builds are not offered the tool.
+ */
+export const READ_SPEECH_MIN_BUILD = 60;
+
 /** True when this UA is FinalCap-iOS at or after STILL_VIDEO_PHOTOS_MIN_BUILD. */
 export function supportsStillVideoFromPhotos(userAgent) {
   const { isFinalCapIos, build } = parseFinalCapIosUserAgent(userAgent);
@@ -166,6 +174,8 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   batch_timeline_edits: TIMELINE_TOOLS_MIN_BUILD,
   select_timeline_clip: TIMELINE_TOOLS_MIN_BUILD,
   seek_playhead: TIMELINE_TOOLS_MIN_BUILD,
+  // Read the spoken words into chat. Does not burn captions. See iosSpeechTools.js.
+  read_speech: READ_SPEECH_MIN_BUILD,
 });
 
 /**
@@ -211,6 +221,33 @@ export const GENERATE_CAPTIONS_WITH_LYRIC_DESCRIPTION = 'Generate same-language 
   'captions into the video; when false, adds a soft subtitle track only. This tool never translates: for captions in another ' +
   'language ("add Chinese captions", "translate the video into Chinese") call lyric_captions instead. ' +
   'Use for accessibility or social content in the spoken language. Videos only — not supported for photos.';
+
+/**
+ * generate_captions once `read_speech` exists: captions on the video only.
+ * Questions about the words go to read_speech and must not burn anything.
+ */
+export const GENERATE_CAPTIONS_SPEECH_READ_DESCRIPTION = 'Add same-language captions onto the video from its speech, with on-device speech ' +
+  'recognition (SRT/VTT). Use ISO language codes when possible (en, es, fr, de, ja, zh). When burn_in is true (default), burns the ' +
+  'captions into the video; when false, adds a soft subtitle track only. This tool never translates: for captions in another ' +
+  'language ("add Chinese captions", "translate the video into Chinese") call lyric_captions instead. ' +
+  'Do not call this to print, quote, summarize, or translate the speech in chat, or to export a transcript the user asked to read. ' +
+  'Call read_speech for that — it does not change the video. ' +
+  'Use this only when the user wants captions or subtitles added to the video. Videos only — not supported for photos.';
+
+/**
+ * lyric_captions once `read_speech` exists. "Translate the speech" as text is not a caption burn.
+ */
+export const LYRIC_CAPTIONS_SPEECH_READ_DESCRIPTION = 'Translated captions on the video: the original line plus a translation, for speech and for songs. ' +
+  'Call this only when the user wants captions or subtitles added onto the video in another language, e.g. "add Chinese captions", ' +
+  '"add captions in Chinese", "Chinese subtitles", "translate the video into Chinese and burn the captions", ' +
+  'and for music: "add lyrics captions", "subtitle the song in Chinese", "translate the lyrics on the video to Spanish". ' +
+  'Do not call this to translate the speech as text in chat, to print or summarize what was said, or to find when a phrase is spoken. ' +
+  'Call read_speech for those (task "translate" for a text translation). read_speech does not add captions. ' +
+  'Set mode "speech" for ordinary talking, mode "lyrics" for a song, and leave mode "auto" if unsure. ' +
+  'Fill target_language from the language the user wants the translation in (Chinese is "zh-Hans" unless they ask ' +
+  'for Traditional, then "zh-Hant"). The app sends only this video\'s audio (never the picture) to transcribe and translate it, ' +
+  'then draws two-line captions on the video. The result names the language(s), never the speech text; do not quote lines back. ' +
+  'Use generate_captions only for same-language captions on the video. Videos only — not supported for photos.';
 
 /**
  * Definition narrowing for the FinalCap-iOS schema (device limits from native-tools.md).
@@ -273,6 +310,19 @@ function applyIosOverrides(tool, build) {
     if (Array.isArray(parameters.required)) parameters.required = parameters.required.filter(r => r !== param);
   }
   if (override.description) copy.function.description = override.description;
+  return speechReadDescription(copy, build);
+}
+
+/** Builds that can run read_speech learn that caption tools are for burns only. */
+function speechReadDescription(tool, build) {
+  if (!(build >= READ_SPEECH_MIN_BUILD)) return tool;
+  const name = tool?.function?.name;
+  const description = name === 'generate_captions' ? GENERATE_CAPTIONS_SPEECH_READ_DESCRIPTION
+    : name === 'lyric_captions' ? LYRIC_CAPTIONS_SPEECH_READ_DESCRIPTION
+    : null;
+  if (!description) return tool;
+  const copy = tool.function.description === description ? tool : JSON.parse(JSON.stringify(tool));
+  copy.function.description = description;
   return copy;
 }
 

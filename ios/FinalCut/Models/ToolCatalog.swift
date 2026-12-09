@@ -50,6 +50,8 @@ enum ToolCatalog {
         "extract_audio": [],
         "get_supported_formats": [],
         "generate_captions": [],
+        // Transcript answers (no burn). Same on-device recognizer as generate_captions.
+        "read_speech": [],
         // Cloud transcription + translation, audio-only upload (docs/api/LYRIC_CAPTIONS.md).
         "lyric_captions": ["target_language"],
         // Server-side FFmpeg fallback (POST /api/ffmpeg-cli[/run]). Known to the planner so an

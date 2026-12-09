@@ -169,6 +169,8 @@ enum NativePlan: Equatable {
     case captions(language: String?, burnIn: Bool)
     /// `lyric_captions`: cloud transcription + translation, burned in as an overlay.
     case lyricCaptions(LyricCaptionRequest)
+    /// `read_speech`: transcribe and answer in chat. Does not change the edit stack.
+    case readSpeech(SpeechTask)
     /// `youtube_soundtrack`: fetch the YouTube audio from the server, then push a
     /// `.soundtrack` op with the mix settings (async, not a plain op).
     case youtubeSoundtrack(url: String, startOffset: Double, originalVolume: Double)
@@ -186,7 +188,7 @@ enum NativeToolParser {
         "flip_video_vertical", "resize_video", "resize_video_preset", "adjust_brightness",
         "adjust_contrast", "adjust_saturation", "adjust_hue", "apply_color_filter", "add_text",
         "adjust_audio_volume", "audio_fade", "get_video_dimensions", "get_supported_formats",
-        "convert_video_format", "convert_image_format", "generate_captions", "lyric_captions",
+        "convert_video_format", "convert_image_format", "generate_captions", "lyric_captions", "read_speech",
         "youtube_soundtrack", "add_soundtrack",
         "channel_mixer", "color_adjust", "apply_filter", "stylize", "blur_sharpen",
         "lut", "vignette_grain", "segment", "audio_effect",
@@ -259,6 +261,9 @@ enum NativeToolParser {
             let burnIn = a["burn_in"]?.boolValue ?? (a["burn_in"]?.stringValue).map { $0.lowercased() != "false" } ?? true
             return .success(.captions(language: (language?.isEmpty ?? true) || language?.lowercased() == "auto" ? nil : language,
                                       burnIn: burnIn))
+
+        case "read_speech":
+            return .success(.readSpeech(SpeechQuestion.task(from: a)))
 
         case "lyric_captions":
             guard canvas.hasAudio || canvas.isPhoto else { return bad("no audio track") }

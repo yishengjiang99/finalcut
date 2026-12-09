@@ -8,6 +8,8 @@ struct ChatView: View {
     var queuedIDs: Set<UUID> = []
     /// Shows a small working indicator under the last message.
     var isWorking: Bool = false
+    /// Seek the preview when the user taps a transcript timestamp.
+    var onJump: ((Double) -> Void)? = nil
     /// Stage of a long tool run, shown beside the indicator with elapsed seconds.
     var workingProgress: ToolProgress? = nil
 
@@ -80,6 +82,29 @@ struct ChatView: View {
                         .foregroundStyle(AppTheme.textSecondary)
                         .accessibilityIdentifier("QueuedLabel")
                 }
+                }
+
+                if !message.jumps.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(message.jumps) { jump in
+                                Button {
+                                    onJump?(jump.seconds)
+                                } label: {
+                                    Text(jump.label)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.accent)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(AppTheme.surfaceElevated)
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(AppTheme.accent.opacity(0.5), lineWidth: 1))
+                                }
+                                .accessibilityLabel("Jump to \(jump.label)")
+                                .accessibilityIdentifier("TranscriptJump")
+                            }
+                        }
+                    }
                 }
 
                 if !message.downloadChips.isEmpty {
