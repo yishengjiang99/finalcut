@@ -365,12 +365,13 @@ enum HeavyEditRoute: Equatable {
     }
 
     private static func isStabilize(_ lower: String) -> Bool {
-        if lower.contains("stabil") || lower.contains("deshake") || lower.contains("de-shake") || lower.contains("unshake") {
-            return true
-        }
+        // "stabilize" / "stabilise" and their inflections. "stability" does not match.
+        if lower.contains("stabiliz") || lower.contains("stabilis") { return true }
+        if lower.contains("deshake") || lower.contains("de-shake") || lower.contains("unshake") { return true }
         let mentionsShake = lower.contains("shake") || lower.contains("shaky")
         guard mentionsShake else { return false }
-        return ["fix", "remov", "reduc", "less", "stop", "smooth", "steady"].contains { lower.contains($0) }
+        // "remove the shaky part" is a cut, not a stabilize.
+        return ["fix", "reduc", "less", "stop", "smooth", "steady"].contains { lower.contains($0) }
     }
 
     private static func isRemoveSilences(_ lower: String) -> Bool {

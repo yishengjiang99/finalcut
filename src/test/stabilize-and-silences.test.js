@@ -10,6 +10,7 @@ import {
   deshakeFilter,
   stabilizeOptions,
 } from '../server/stabilize.js';
+import { resetStabilizeFilterCache, stabilizeToFile } from '../server/cloudMediaEdits.js';
 import {
   CLOUD_MEDIA_EDITS_MIN_BUILD,
   CLOUD_MEDIA_EDIT_GUIDANCE,
@@ -43,6 +44,29 @@ describe('stabilize method', () => {
     expect(choice.method).toBe('deshake');
     expect(deshakeFilter({ shakiness: 5 })).toBe('deshake=rx=32:ry=32:edge=3');
     expect(() => chooseStabilizeMethod(['scale', 'crop'])).toThrow(/neither vidstab nor deshake/);
+  });
+
+  it('encodes PCM audio to AAC when copying it into mp4 fails', async () => {
+    resetStabilizeFilterCache();
+    const calls = [];
+    const run = async (_bin, args) => {
+      calls.push(args);
+      if (args.includes('-filters')) return { code: 0, stdout: UBUNTU_44_SAMPLE, stderr: '' };
+      if (args.includes('-show_entries')) {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ format: { duration: '2' }, streams: [{ codec_type: 'video' }, { codec_type: 'audio' }] }),
+          stderr: '',
+        };
+      }
+      const audio = args[args.indexOf('-c:a') + 1];
+      if (audio === 'copy') return { code: 1, stdout: '', stderr: 'pcm_s16le is not supported in mp4' };
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    const result = await stabilizeToFile({ inputPath: '/tmp/in.mov', outputPath: '/tmp/out.mp4', args: {}, run });
+    expect(result.method).toBe('vidstab');
+    const audioCodecs = calls.filter(args => args.includes('-c:a')).map(args => args[args.indexOf('-c:a') + 1]);
+    expect(audioCodecs).toEqual(['copy', 'aac']);
   });
 
   it('defaults shakiness to 5 and rejects values outside 1..10', () => {

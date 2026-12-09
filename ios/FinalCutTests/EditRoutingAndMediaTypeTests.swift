@@ -40,7 +40,10 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
             XCTAssertEqual(HeavyEditRoute.route(phrase), .removeSilences, phrase)
             XCTAssertEqual(HeavyEditRoute.route(phrase)?.tool, "remove_silences", phrase)
         }
-        for phrase in ["Mute the audio.", "silence the audio", "add silence at the start", "Make it red", "Show the transcript."] {
+        for phrase in [
+            "Mute the audio.", "silence the audio", "add silence at the start", "Make it red", "Show the transcript.",
+            "how's the stability?", "remove the shaky part",
+        ] {
             XCTAssertNil(HeavyEditRoute.route(phrase), phrase)
         }
         XCTAssertFalse(NativeToolParser.isSupported("stabilize_video"))

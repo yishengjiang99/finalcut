@@ -74,14 +74,29 @@ export function resetStabilizeFilterCache() {
 }
 
 const ENCODE = ['-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-f', 'mp4'];
+const AAC = ['-c:a', 'aac', '-b:a', '160k'];
 
-function audioOut(hasAudio) {
-  return hasAudio ? ['-c:a', 'copy'] : ['-an'];
+/**
+ * Re-encode the picture and keep the audio. Copy the audio when the codec can
+ * live in mp4. PCM in a .mov cannot, so a failed copy is retried as AAC.
+ * The video filter runs again on that retry.
+ */
+async function encodeStabilized(inputPath, videoFilter, hasAudio, outputPath, run) {
+  const base = ['-i', inputPath, '-vf', videoFilter];
+  if (!hasAudio) {
+    await ffmpeg([...base, '-an', ...ENCODE, outputPath], run);
+    return;
+  }
+  try {
+    await ffmpeg([...base, '-c:a', 'copy', ...ENCODE, outputPath], run);
+  } catch {
+    await ffmpeg([...base, ...AAC, ...ENCODE, outputPath], run);
+  }
 }
 
 /**
  * Stabilize. Two-pass vidstab when the binary has it, otherwise deshake.
- * Audio is copied. The picture is re-encoded.
+ * The picture is re-encoded. Audio is copied, or encoded to AAC when copy cannot.
  */
 export async function stabilizeToFile({ inputPath, outputPath, args, run, probe = probeClip } = {}) {
   const options = stabilizeOptions(args);
@@ -92,24 +107,12 @@ export async function stabilizeToFile({ inputPath, outputPath, args, run, probe 
     const trf = path.join(os.tmpdir(), `fc-stab-${randomUUID()}.trf`);
     try {
       await ffmpeg(['-i', inputPath, '-vf', vidstabDetectFilter(trf, options), '-an', '-f', 'null', '-'], run);
-      await ffmpeg([
-        '-i', inputPath,
-        '-vf', vidstabTransformFilter(trf),
-        ...audioOut(clip.hasAudio),
-        ...ENCODE,
-        outputPath,
-      ], run);
+      await encodeStabilized(inputPath, vidstabTransformFilter(trf), clip.hasAudio, outputPath, run);
     } finally {
       fs.unlink(trf).catch(() => {});
     }
   } else {
-    await ffmpeg([
-      '-i', inputPath,
-      '-vf', deshakeFilter(options),
-      ...audioOut(clip.hasAudio),
-      ...ENCODE,
-      outputPath,
-    ], run);
+    await encodeStabilized(inputPath, deshakeFilter(options), clip.hasAudio, outputPath, run);
   }
   return { ...MP4, method: choice.method };
 }
