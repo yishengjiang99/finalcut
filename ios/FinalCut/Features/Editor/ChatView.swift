@@ -8,10 +8,10 @@ struct ChatView: View {
     var queuedIDs: Set<UUID> = []
     /// Shows a small working indicator under the last message.
     var isWorking: Bool = false
-    /// Seek the preview when the user taps a transcript timestamp.
-    var onJump: ((Double) -> Void)? = nil
     /// Stage of a long tool run, shown beside the indicator with elapsed seconds.
     var workingProgress: ToolProgress? = nil
+    /// Seek the preview when the user taps a transcript timestamp.
+    var onJump: ((Double) -> Void)? = nil
 
     var body: some View {
         ScrollViewReader { proxy in
