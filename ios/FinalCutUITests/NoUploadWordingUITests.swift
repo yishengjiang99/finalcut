@@ -64,13 +64,13 @@ final class NoUploadWordingUITests: XCTestCase {
         XCTAssertTrue(export.waitForExistence(timeout: 20))
 
         // Apply an edit (a suggestion pill sends its prompt; the edit runs on device).
-        // "Speed up 2×" avoids the Captions pill's speech-permission prompt.
-        // The pill row scrolls horizontally, so the pill may start off-screen: scroll it into view.
-        let pillID = "suggestion-v-speed-2x"
+        // The sample clip is ~28s and silent, so "Speed up 1.5×" is on the row and does not
+        // ask for speech permission. The row scrolls sideways; the pill may start off-screen.
+        let pillID = "suggestion-v-speed-15"
         let pill = app.buttons[pillID]
-        XCTAssertTrue(pill.waitForExistence(timeout: 10), "Speed up 2× suggestion pill exists")
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "Speed up 1.5× suggestion pill exists")
         scrollIntoView(pill, identifier: pillID)
-        XCTAssertTrue(pill.isHittable, "Speed up 2× pill scrolled into view")
+        XCTAssertTrue(pill.isHittable, "Speed up 1.5× pill scrolled into view")
         pill.tap()
         watch("edit", seconds: 6)
 

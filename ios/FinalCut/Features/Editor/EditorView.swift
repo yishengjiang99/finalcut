@@ -27,7 +27,7 @@ struct EditorView: View {
         editorColumn
             .background(AppTheme.background.ignoresSafeArea())
             .background(KeyboardDismissInstaller().frame(width: 0, height: 0))
-        .accessibilityIdentifier("Editor")
+            .accessibilityIdentifier("Editor")
         .sheet(isPresented: $showExport) {
             ExportSheet(videoURL: model.localVideoURL, state: model.state, stack: model.editStack)
         }
@@ -68,7 +68,6 @@ struct EditorView: View {
             // No project is auto-restored on launch: every relaunch starts a
             // new project (issue #125 owner decision, 2026-10-27); past
             // projects live in the library behind the top bar's Projects button.
-            model.refreshSuggestions()
             model.undoManager = undoManager
             model.apiClient = appModel.apiClient
             model.onOpenSettings = { showSettings = true }
@@ -87,7 +86,6 @@ struct EditorView: View {
         }
         .onDisappear { dictation.stop() }
         .onChange(of: undoManager) { _, manager in model.undoManager = manager }
-        .onChange(of: model.isPhoto) { _, _ in model.refreshSuggestions() }
         .onChange(of: model.showTimeline) { _, shown in
             if !shown { chatExpanded = false }
         }
@@ -182,7 +180,7 @@ struct EditorView: View {
                 .frame(maxHeight: (timelineExpandedActive && !chatExpanded) ? 132 : .infinity)
 
             if model.showSampleChips && model.localVideoURL != nil {
-                SampleChipsView(pills: model.suggestions) { pill in
+                SampleChipsView(pills: model.clipSuggestions) { pill in
                     model.applySuggestion(pill)
                 }
             }
@@ -442,24 +440,19 @@ final class EditorViewModel: ObservableObject {
     /// Sample chips (photo-safe set for photos). Each maps to a correct tool with complete args.
     var sampleChips: [String] { EditorRoute.chips(isPhoto: isPhoto) }
 
-    // MARK: Suggestion pills (server-driven, cached, bundled fallback)
+    // MARK: Suggestion chips
+    //
+    // Chosen on device from the open clip (SuggestionSelection). The same clip keeps one
+    // row for this editor session; another clip or the next launch rotates the tail.
+    // A server list cannot see duration, frame size, speech, or music, so it is not used here.
 
-    var suggestionService = SuggestionService()
-    @Published private(set) var suggestions: [SuggestionPill] = SuggestionService.bundledVideo
-    private var suggestionsMedia: SuggestionMedia?
+    let chipSessionSeed = UUID().uuidString
 
-    /// On launch and whenever the media type changes: show cache/bundled now, then refresh.
-    func refreshSuggestions() {
-        let media: SuggestionMedia = isPhoto ? .photo : .video
-        guard media != suggestionsMedia else { return }
-        suggestionsMedia = media
-        let service = suggestionService
-        suggestions = service.immediate(for: media)
-        Task { [weak self] in
-            let pills = await service.suggestions(for: media)
-            guard let self, self.suggestionsMedia == media, !pills.isEmpty else { return }
-            self.suggestions = pills
-        }
+    var clipSuggestions: [SuggestionPill] {
+        SuggestionSelection.select(
+            context: SuggestionSelection.context(stack: editStack, isPhoto: isPhoto),
+            seed: SuggestionSelection.seed(session: chipSessionSeed, stack: editStack)
+        )
     }
 
     /// A pill sends its full prompt (the label is only what the pill shows).

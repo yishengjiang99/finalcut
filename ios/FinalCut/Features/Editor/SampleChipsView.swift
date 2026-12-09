@@ -7,6 +7,7 @@ struct SampleChipsView: View {
     var onSelect: (SuggestionPill) -> Void
 
     var body: some View {
+        // The row is wider than the phone: swipe sideways for the rest of the chips.
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(pills) { pill in
@@ -38,6 +39,7 @@ struct SampleChipsView: View {
             .padding(.vertical, 8)
         }
         .scrollDismissesKeyboard(.interactively)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppTheme.surface)
         .accessibilityIdentifier("SampleChips")
     }
