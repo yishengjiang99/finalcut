@@ -243,10 +243,12 @@ enum SpeechQuestion {
             || lower.contains("put ") || lower.contains("caption the") || lower.contains("subtitle the")
         if exporting && !adding { return false }
         if adding { return true }
-        if lower.contains("chinese caption") || lower.contains("captions in") || lower.contains("subtitles in") { return true }
-        let bare = lower.trimmingCharacters(in: .punctuationCharacters)
-        if bare == "captions" || bare == "subtitles" || bare == "generate captions" || bare == "chinese captions" { return true }
-        return false
+        // "what do the captions say" is a question about the words, not a burn.
+        let asking = lower.contains("what") || lower.contains("transcript") || lower.contains("print ")
+            || lower.contains("show the words") || lower.contains("summar")
+        if asking { return false }
+        // "Chinese subtitles", "captions", and the same without a verb still burn.
+        return true
     }
 
     private static func exportRequest(_ lower: String) -> (format: SpeechExportFormat, copy: Bool)? {
