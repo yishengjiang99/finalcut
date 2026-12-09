@@ -58,6 +58,8 @@
 		5CCA836F4EF77DE8F68AA45E /* UndoRedoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFC51573DB1076A0CEFDB3D3 /* UndoRedoTests.swift */; };
 		62D49576725A4D2B9BB476F0 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A734703E6A0A411DA9D86458 /* APIModels.swift */; };
 		63140D2471FF1CAB65DAA5AB /* SuggestionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80F3720919CCA0248B6BE5B /* SuggestionService.swift */; };
+		C4E5F60718293A4B5C6D7E02 /* SuggestionSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4E5F60718293A4B5C6D7E01 /* SuggestionSelection.swift */; };
+		C4E5F60718293A4B5C6D7E04 /* SuggestionSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4E5F60718293A4B5C6D7E03 /* SuggestionSelectionTests.swift */; };
 		6D90E1DDAD3249CB9C78899D /* ChatMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9115AF75087B40C59011297D /* ChatMessage.swift */; };
 		707D2D2D1D88009FCF19F067 /* NativeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 575568583615C85654CD56E5 /* NativeSettings.swift */; };
 		79D5A1BE0373C14BAFA8C2B8 /* StreamingCaptionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB9B8AA0861BD58C00B5ACDA /* StreamingCaptionsTests.swift */; };
@@ -183,6 +185,8 @@
 		697C9B433CDD481962E9C53A /* NoUploadAndHeadersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoUploadAndHeadersTests.swift; sourceTree = "<group>"; };
 		69DD349B02EA9B4A707B4C46 /* ExportController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportController.swift; sourceTree = "<group>"; };
 		6A4BD9E125BC712EE84A3615 /* SuggestionServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionServiceTests.swift; sourceTree = "<group>"; };
+		C4E5F60718293A4B5C6D7E01 /* SuggestionSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionSelection.swift; sourceTree = "<group>"; };
+		C4E5F60718293A4B5C6D7E03 /* SuggestionSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionSelectionTests.swift; sourceTree = "<group>"; };
 		70760B1919EAF7E6F1ACA373 /* NativeComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeComposer.swift; sourceTree = "<group>"; };
 		751EBD51C12C4CAA92EE20F6 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorView.swift; sourceTree = "<group>"; };
 		7664D9CDF6E20B31BBF9EACC /* ProjectHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectHistory.swift; sourceTree = "<group>"; };
@@ -334,6 +338,7 @@
 				F38E20C55929B8E08218E292 /* ProjectCommandTests.swift */,
 				8CE1BCE87258C8FF7FF2C1D1 /* ProjectModelTests.swift */,
 				6A4BD9E125BC712EE84A3615 /* SuggestionServiceTests.swift */,
+				C4E5F60718293A4B5C6D7E03 /* SuggestionSelectionTests.swift */,
 				DFC51573DB1076A0CEFDB3D3 /* UndoRedoTests.swift */,
 				9C5E696A011F606B3C761265 /* ExportTests.swift */,
 				E1B7CC300E884817E3927F56 /* ComposerMicTests.swift */,
@@ -449,6 +454,7 @@
 			isa = PBXGroup;
 			children = (
 				E80F3720919CCA0248B6BE5B /* SuggestionService.swift */,
+				C4E5F60718293A4B5C6D7E01 /* SuggestionSelection.swift */,
 				A430886E967E8C735A5982D4 /* ClientChat.swift */,
 				F289A8CF318A0AF8DEF57D06 /* JSONValue.swift */,
 				D05CA31ECA924EC3A6FF8EC5 /* APIConfig.swift */,
@@ -675,6 +681,7 @@
 				F100000000000000000000A1 /* ReviewPromptGate.swift in Sources */,
 				A82630A64F0E068F4A149637 /* CameraPicker.swift in Sources */,
 				63140D2471FF1CAB65DAA5AB /* SuggestionService.swift in Sources */,
+				C4E5F60718293A4B5C6D7E02 /* SuggestionSelection.swift in Sources */,
 				E771E9AE7A12D921CF1172CF /* KeyboardDismiss.swift in Sources */,
 				CC08D05CFDF3ACE561E2143F /* OnDeviceCaptioner.swift in Sources */,
 				BED9FBA643CE4FCBE7016260 /* StreamingCaptions.swift in Sources */,
@@ -744,6 +751,7 @@
 				2D84149D68038A94A5A1DEEA /* ProjectCommandTests.swift in Sources */,
 				2C1E877A18984C8C442B4ABE /* ProjectModelTests.swift in Sources */,
 				DCDDFB3797A5B85C02D6B68A /* SuggestionServiceTests.swift in Sources */,
+				C4E5F60718293A4B5C6D7E04 /* SuggestionSelectionTests.swift in Sources */,
 				5CCA836F4EF77DE8F68AA45E /* UndoRedoTests.swift in Sources */,
 				B54E2B173160D3E92D4F9C37 /* ExportTests.swift in Sources */,
 				956F0715A88A64099000EB31 /* ComposerMicTests.swift in Sources */,
