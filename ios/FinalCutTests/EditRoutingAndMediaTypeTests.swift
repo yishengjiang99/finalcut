@@ -28,6 +28,30 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
         XCTAssertEqual(EditorRoute.route(for: "Burn in"), .captions(.burnIn))
     }
 
+    func testStabilizeAndRemoveSilencesRouteToTheCloudTools() {
+        // EditorRoute still sends free text to chat. HeavyEditRoute then picks the tool
+        // before the model, for the phrases the chips and a typed request use.
+        for phrase in ["stabilize this", "Stabilize this video.", "make it less shaky", "deshake the clip", "fix the camera shake"] {
+            XCTAssertEqual(EditorRoute.route(for: phrase), .chat(phrase.trimmingCharacters(in: .whitespacesAndNewlines)), phrase)
+            XCTAssertEqual(HeavyEditRoute.route(phrase), .stabilize, phrase)
+            XCTAssertEqual(HeavyEditRoute.route(phrase)?.tool, "stabilize_video", phrase)
+        }
+        for phrase in ["remove the silences", "Remove the silences.", "cut the pauses", "Trim silence", "cut the dead air", "remove the quiet parts"] {
+            XCTAssertEqual(HeavyEditRoute.route(phrase), .removeSilences, phrase)
+            XCTAssertEqual(HeavyEditRoute.route(phrase)?.tool, "remove_silences", phrase)
+        }
+        for phrase in [
+            "Mute the audio.", "silence the audio", "add silence at the start", "Make it red", "Show the transcript.",
+            "how's the stability?", "remove the shaky part",
+        ] {
+            XCTAssertNil(HeavyEditRoute.route(phrase), phrase)
+        }
+        XCTAssertFalse(NativeToolParser.isSupported("stabilize_video"))
+        XCTAssertFalse(NativeToolParser.isSupported("remove_silences"))
+        XCTAssertTrue(ToolCatalog.isKnown("stabilize_video"))
+        XCTAssertTrue(ToolCatalog.isKnown("remove_silences"))
+    }
+
     func testVideoChipsMatchDesignAndAllRunOnDevice() {
         XCTAssertEqual(EditorRoute.designVideoChips,
                        ["Generate captions", "Red filter", "Speed up 2×", "Add a title", "Fade out audio"])
@@ -122,6 +146,22 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
             ToolCatalog.plan(tool: "audio_fade", arguments: ["type": .string("out"), "duration": .number(2)], mediaDuration: 6),
             .serverJob(operation: "audio_fade", args: ["type": .string("out"), "duration": .number(2), "start": .number(4)])
         )
+        XCTAssertEqual(
+            ToolCatalog.plan(tool: "stabilize_video", arguments: [:]),
+            .serverJob(operation: "stabilize_video", args: [:])
+        )
+        XCTAssertEqual(
+            ToolCatalog.plan(tool: "remove_silences", arguments: ["threshold_db": .number(-35)]),
+            .serverJob(operation: "remove_silences", args: ["threshold_db": .number(-35)])
+        )
+        XCTAssertEqual(
+            ToolCatalog.plan(tool: "stabilize_video", arguments: [:], isPhoto: true),
+            .reject(error: ServerErrorCode.unsupportedForPhoto)
+        )
+        XCTAssertEqual(
+            ToolCatalog.plan(tool: "remove_silences", arguments: [:], isPhoto: true),
+            .reject(error: ServerErrorCode.unsupportedForPhoto)
+        )
         XCTAssertEqual(ToolCatalog.plan(tool: "get_video_dimensions", arguments: [:]), .localQuery(tool: "get_video_dimensions"))
         XCTAssertEqual(ToolCatalog.plan(tool: "not_a_tool", arguments: [:]), .reject(error: "unknown_tool"))
         XCTAssertEqual(
@@ -135,7 +175,7 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
     }
 
     func testCatalogCoversAllSchemaV1Tools() {
-        XCTAssertEqual(ToolCatalog.requiredArgs.count, 91)  // + 32 timeline tools + add_soundtrack + read_speech + 9 grouped effects
+        XCTAssertEqual(ToolCatalog.requiredArgs.count, 93)  // + 32 timeline tools + add_soundtrack + read_speech + stabilize_video + remove_silences + 9 grouped effects
         XCTAssertEqual(ToolCatalog.requiredArgs["crop_video"], ["x", "y", "width", "height"])
         XCTAssertEqual(ToolCatalog.requiredArgs["adjust_contrast"], ["contrast"])
     }

@@ -17,6 +17,28 @@ final class SuggestionSelectionTests: XCTestCase {
 
     // MARK: Heuristics
 
+    func testStabilizeRotatesForAnyVideoAndRemoveSilencesNeedsAudio() {
+        let silent = video(duration: 28, width: 1920, height: 1080)
+        let talking = video(duration: 40, width: 1920, height: 1080, audio: true, speech: true)
+        let audioOnly = video(duration: 12, width: 1080, height: 1920, audio: true)
+        let voiceOnly = video(duration: 18, width: 1080, height: 1920, speech: true)
+        XCTAssertTrue(ids(silent).contains("v-stabilize"))
+        XCTAssertFalse(ids(silent).contains("v-silence"))
+        XCTAssertTrue(ids(talking).contains("v-stabilize"))
+        XCTAssertTrue(ids(talking).contains("v-silence"))
+        XCTAssertTrue(ids(audioOnly).contains("v-silence"))
+        XCTAssertTrue(ids(voiceOnly).contains("v-silence"))
+        // Not pinned. Captions and Vertical stay first on a long landscape clip with speech.
+        XCTAssertEqual(Array(ids(talking, limit: SuggestionSelection.rowLimit).prefix(2)), ["v-captions", "v-vertical"])
+        let rows = (0..<32).map { ids(talking, seed: "stab-\($0)", limit: SuggestionSelection.rowLimit) }
+        XCTAssertTrue(rows.contains { $0.contains("v-stabilize") })
+        XCTAssertTrue(rows.contains { $0.contains("v-silence") })
+        let photo = ClipChipContext(isPhoto: true, duration: 0, width: 1920, height: 1080,
+                                    hasAudio: false, hasSpeech: false, hasCaptions: false, hasMusic: false)
+        XCTAssertFalse(ids(photo).contains("v-stabilize"))
+        XCTAssertFalse(ids(photo).contains("v-silence"))
+    }
+
     func testSpeechChipsRequireSpeech() {
         let silent = video(duration: 40, width: 1920, height: 1080)
         let talking = video(duration: 40, width: 1920, height: 1080, audio: true, speech: true)
@@ -111,8 +133,10 @@ final class SuggestionSelectionTests: XCTestCase {
         XCTAssertEqual(prompts["v-vertical"], "Make the video vertical (9:16) for Reels and TikTok.")
         XCTAssertEqual(prompts["v-grade"], "Give the video a cinematic color grade.")
         XCTAssertEqual(prompts["v-reverse"], "Reverse the video, picture and audio.")
-        XCTAssertFalse(prompts.values.contains { $0.localizedCaseInsensitiveContains("stabilize") })
-        XCTAssertFalse(prompts.values.contains { $0.localizedCaseInsensitiveContains("silence") })
+        XCTAssertEqual(prompts["v-stabilize"], "Stabilize this video.")
+        XCTAssertEqual(prompts["v-silence"], "Remove the silences.")
+        XCTAssertEqual(HeavyEditRoute.route(prompts["v-stabilize"] ?? ""), .stabilize)
+        XCTAssertEqual(HeavyEditRoute.route(prompts["v-silence"] ?? ""), .removeSilences)
     }
 
     // MARK: Rotation
@@ -170,7 +194,7 @@ final class SuggestionSelectionTests: XCTestCase {
         XCTAssertTrue(seen.isSuperset(of: [
             "v-captions", "v-captions-zh", "v-transcript", "v-summarize", "v-translate-zh",
             "v-trim-15", "v-speed-15", "v-slowmo", "v-vertical", "v-square", "v-music", "v-duck",
-            "v-brighten", "v-grade", "v-warm", "v-title", "v-mute", "v-reverse",
+            "v-brighten", "v-grade", "v-warm", "v-title", "v-mute", "v-reverse", "v-stabilize", "v-silence",
             "p-bw", "p-brighten", "p-vivid", "p-warm", "p-square", "p-text", "p-vertical",
         ]))
     }

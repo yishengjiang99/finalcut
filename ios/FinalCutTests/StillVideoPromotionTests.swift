@@ -46,6 +46,8 @@ final class StillVideoPromotionTests: XCTestCase {
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "crop_video"))
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "ffmpeg_cli"))
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "read_speech"))
+        XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "stabilize_video"))
+        XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "remove_silences"))
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "get_video_dimensions"))
     }
 

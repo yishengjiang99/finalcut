@@ -47,6 +47,7 @@ import { CAPTION_STYLE_GUIDANCE } from '../lyricShared.js';
 import { issueTurnToken, turnIdFor } from './turnToken.js';
 import { filterToolsForUserAgent, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
+import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 
 const router = express.Router();
@@ -511,6 +512,9 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   // (see FFMPEG_CLI_MIN_BUILD): last resort when no on-device tool can handle the request.
   if (offeredTools.some(t => t.function.name === FFMPEG_CLI_TOOL_NAME)) {
     contextLines.push(FFMPEG_FALLBACK_GUIDANCE_IOS);
+  }
+  if (offeredTools.some(t => HEAVY_EDIT_TOOL_NAMES.includes(t.function.name))) {
+    contextLines.push(CLOUD_MEDIA_EDIT_GUIDANCE);
   }
   // Timeline context + agent rules, only when the client sent a project AND
   // this build is actually offered timeline tools (never advertise tools the
