@@ -1,4 +1,5 @@
 import express from 'express';
+import { timingSafeEqual } from 'crypto';
 import passport from 'passport';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import session from 'express-session';
@@ -439,6 +440,49 @@ router.get('/auth/google/callback',
     }
   }
 );
+
+// Sandbox login for automated E2E tests. The route only exists while FINALCAP_SANDBOX_TOKEN is
+// set on the server: unset/empty (or a wrong/absent token) → 404, indistinguishable from an
+// unknown route. On a match it signs in one dedicated sandbox user through the normal Passport
+// session (req.login → serializeUser), so the test drives the real editor with real session
+// auth. The sandbox user is created with no google_id, so Google sign-in can never resolve to
+// it, and it carries no subscription or Stripe state. The token is never logged.
+export const SANDBOX_USER_EMAIL = 'sandbox@muse.test';
+
+router.get('/sandbox-login', apiLimiter, async (req, res) => {
+  const expected = process.env.FINALCAP_SANDBOX_TOKEN || '';
+  const presented = typeof req.query.token === 'string' ? req.query.token : '';
+  const presentedBuf = Buffer.from(presented);
+  const expectedBuf = Buffer.from(expected);
+  if (!expected || presentedBuf.length !== expectedBuf.length || !timingSafeEqual(presentedBuf, expectedBuf)) {
+    return res.status(404).json({ error: 'Not found' });
+  }
+
+  try {
+    let user = await findUserByEmail(SANDBOX_USER_EMAIL);
+    if (!user) {
+      user = await createUser({
+        email: SANDBOX_USER_EMAIL,
+        name: 'Sandbox (E2E test)',
+        has_subscription: false,
+      });
+    }
+    if (!user || !user.id) {
+      return res.status(500).json({ error: 'Sandbox login failed' });
+    }
+    user.has_subscription = Boolean(user.has_subscription);
+    return req.login(user, (err) => {
+      if (err) {
+        console.error('Sandbox login error:', err);
+        return res.status(500).json({ error: 'Sandbox login failed' });
+      }
+      return res.redirect(appUrl('/'));
+    });
+  } catch (error) {
+    console.error('Sandbox login error:', error);
+    return res.status(500).json({ error: 'Sandbox login failed' });
+  }
+});
 
 router.get('/auth/logout', (req, res) => {
   req.logout((err) => {
