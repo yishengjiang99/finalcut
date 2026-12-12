@@ -116,10 +116,27 @@ await check('GET /api/tools/schema (iOS UA)', () => call('GET', '/api/tools/sche
 // The web editor must keep every SHARED tool. iOS-only offerings (the
 // ffmpeg_cli client fallback since build 11, the timeline tools since app
 // 1.2 / build 14) are offered to iOS builds only, so a raw count comparison
-// (web >= iOS) is wrong by design. The oldest supported build's tool list
-// (FinalCap-iOS/10) is exactly the shared set: web must contain all of it,
-// and newer iOS builds must be a superset of it (iOS only ever gains tools).
+// (web >= iOS) is wrong by design. FinalCap-iOS/10 is that shared set, except
+// the single-purpose effect tools the effect registry retired: web and
+// FinalCap-iOS builds >= 65 offer apply_effect, clear_effect, and list_effects
+// instead. Builds <= 64 still receive the legacy tools (color adjust_* only
+// through build 42, the last build before the grouped color tools).
 const LEGACY_IOS_UA = 'FinalCap-iOS/10';
+const EFFECT_REGISTRY_MIN_BUILD = 65;
+const COLOR_ADJUST_MAX_BUILD = 42;
+const EFFECT_REGISTRY_TOOLS = ['apply_effect', 'clear_effect', 'list_effects'];
+const LEGACY_EFFECT_TOOLS = [
+  'adjust_audio_volume', 'audio_fade', 'apply_color_filter',
+  'adjust_brightness', 'adjust_contrast', 'adjust_saturation', 'adjust_hue',
+];
+const COLOR_ADJUST_TOOLS = new Set(['adjust_brightness', 'adjust_contrast', 'adjust_saturation', 'adjust_hue']);
+const RETIRED_EFFECT_TOOLS = new Set(LEGACY_EFFECT_TOOLS);
+// True when this FinalCap-iOS build is still offered that retired effect tool.
+function iosBuildStillHasLegacyEffect(name, build) {
+  if (!RETIRED_EFFECT_TOOLS.has(name) || !(build < EFFECT_REGISTRY_MIN_BUILD)) return false;
+  if (COLOR_ADJUST_TOOLS.has(name) && build > COLOR_ADJUST_MAX_BUILD) return false;
+  return true;
+}
 await check('GET /api/tools/schema (web UA)', async () => {
   const web = await call('GET', '/api/tools/schema', { headers: { 'User-Agent': WEB_UA } });
   const legacy = await call('GET', '/api/tools/schema', { headers: { 'User-Agent': LEGACY_IOS_UA } });
@@ -128,10 +145,27 @@ await check('GET /api/tools/schema (web UA)', async () => {
   assert(r.status === 200, `status ${r.status}`);
   assert(r.json.schemaVersion === '1', 'schemaVersion');
   assert(Array.isArray(r.legacyNames) && r.legacyNames.length > 0, 'legacy iOS tool list readable');
+  for (const name of LEGACY_EFFECT_TOOLS) assert(r.legacyNames.includes(name), `legacy iOS schema is missing effect tool ${name}`);
   const webNames = new Set(r.json.tools.map((t) => t.function.name));
-  for (const name of r.legacyNames) assert(webNames.has(name), `web schema is missing shared tool ${name}`);
+  for (const name of r.legacyNames) {
+    if (RETIRED_EFFECT_TOOLS.has(name)) continue;
+    assert(webNames.has(name), `web schema is missing shared tool ${name}`);
+  }
+  for (const name of EFFECT_REGISTRY_TOOLS) assert(webNames.has(name), `web schema is missing shared tool ${name}`);
+  for (const name of LEGACY_EFFECT_TOOLS) assert(!webNames.has(name), `web schema still offers retired effect tool ${name}`);
+  const iosBuild = Number(IOS_BUILD);
   const iosNames = new Set(iosToolNames);
-  for (const name of r.legacyNames) assert(iosNames.has(name), `current iOS schema lost legacy tool ${name}`);
+  const registryBuild = iosBuild >= EFFECT_REGISTRY_MIN_BUILD;
+  for (const name of r.legacyNames) {
+    if (RETIRED_EFFECT_TOOLS.has(name) && !iosBuildStillHasLegacyEffect(name, iosBuild)) continue;
+    assert(iosNames.has(name), `current iOS schema lost legacy tool ${name}`);
+  }
+  if (registryBuild) {
+    for (const name of EFFECT_REGISTRY_TOOLS) assert(iosNames.has(name), `build ${iosBuild} schema is missing shared tool ${name}`);
+    for (const name of LEGACY_EFFECT_TOOLS) assert(!iosNames.has(name), `build ${iosBuild} schema still offers retired effect tool ${name}`);
+  } else {
+    for (const name of EFFECT_REGISTRY_TOOLS) assert(!iosNames.has(name), `build ${iosBuild} schema offers effect-registry tool ${name}`);
+  }
 }, { deterministic: true });
 
 await check('GET /api/auth/status (no auth)', () => call('GET', '/api/auth/status'), (r) => {
