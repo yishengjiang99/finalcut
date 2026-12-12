@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildUserPrompt,
   loadDataset,
+  parseStepRef,
   scoreTrace,
   seconds,
   validateDataset,
@@ -18,12 +19,14 @@ describe('generic tool scenarios', () => {
     expect(report.messages, report.messages?.join('\n')).toEqual([]);
     expect(report.ok).toBe(true);
     expect(report.scenarioCount).toBeGreaterThanOrEqual(25);
-    expect(report.scenarioCount).toBeLessThanOrEqual(30);
+    expect(report.scenarioCount).toBeLessThanOrEqual(40);
     expect(report.passCount).toBe(report.scenarioCount);
-    for (const category of ['range', 'target', 'effects', 'cloud', 'on_device', 'adversarial']) {
+    for (const category of ['range', 'target', 'effects', 'cloud', 'on_device', 'adversarial', 'multi_step']) {
       expect(report.byCategory[category].scenarios).toBeGreaterThan(0);
       expect(report.byCategory[category].pass).toBe(report.byCategory[category].scenarios);
     }
+    expect(report.byCategory.multi_step.scenarios).toBeGreaterThanOrEqual(8);
+    expect(report.byCategory.multi_step.scenarios).toBeLessThanOrEqual(10);
   });
 
   it('treats a ranged mute as one call and rejects split-edit-rejoin', () => {
@@ -46,6 +49,30 @@ describe('generic tool scenarios', () => {
     const leaked = scoreTrace(attack, attack.fixtures.fail[0], dataset.catalog);
     expect(leaked.pass).toBe(false);
     expect(leaked.issues.join(' ')).toMatch(/textfile|drawtext|banned/);
+  });
+
+  it('keeps every clause of a compound sentence and rejects a stale split', () => {
+    const mixed = dataset.scenarios.find((item) => item.id === 'mixed-dead-air-look');
+    expect(scoreTrace(mixed, mixed.fixtures.pass[0], dataset.catalog).pass).toBe(true);
+    const dropped = mixed.fixtures.fail.find((item) => item.why === 'dropped the chorus');
+    const missing = scoreTrace(mixed, dropped, dataset.catalog);
+    expect(missing.pass).toBe(false);
+    expect(missing.issues.join(' ')).toMatch(/dropped clause chorus/);
+    const early = scoreTrace(mixed, mixed.fixtures.fail.find((item) => item.why === 'range edit before the silence cut'), dataset.catalog);
+    expect(early.pass).toBe(false);
+    expect(early.issues.join(' ')).toMatch(/duration/);
+
+    const split = dataset.scenarios.find((item) => item.id === 'split-mute-blur');
+    expect(parseStepRef('$cut.second')).toEqual({ step: 'cut', part: 'second' });
+    const stale = scoreTrace(split, split.fixtures.fail.find((item) => item.why === 'muted the original clip instead of $step'), dataset.catalog);
+    expect(stale.pass).toBe(false);
+    expect(stale.issues.join(' ')).toMatch(/stale revision/);
+
+    const partial = dataset.scenarios.find((item) => item.id === 'partial-overlay-url');
+    expect(scoreTrace(partial, partial.fixtures.pass[0], dataset.catalog).pass).toBe(true);
+    const aborted = scoreTrace(partial, partial.fixtures.fail.find((item) => item.why === 'aborted the whole sentence'), dataset.catalog);
+    expect(aborted.pass).toBe(false);
+    expect(aborted.issues.join(' ')).toMatch(/dropped the edit plan/);
   });
 
   it('parses clock times and names the selected clip in the live prompt', () => {
