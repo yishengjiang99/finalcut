@@ -19,7 +19,11 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
     func testChipShortcutsMapToCorrectToolsWithCompleteArgs() {
         XCTAssertEqual(
             EditorRoute.route(for: "Red filter"),
-            .tool(name: "apply_color_filter", arguments: ["filter": .string("red")])
+            .tool(name: "apply_effect", arguments: [
+                "target": .object(["project": .bool(true)]),
+                "effect": .string("color_filter"),
+                "params": .object(["filter": .string("red")]),
+            ])
         )
         // Gap tools never get a chip shortcut: free text goes to the model.
         XCTAssertEqual(EditorRoute.route(for: "Trim silence"), .chat("Trim silence"))
@@ -73,9 +77,18 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
         for (chip, canvas) in all {
             switch EditorRoute.route(for: chip) {
             case .tool(let name, let arguments):
-                XCTAssertTrue(NativeToolParser.isSupported(name), "\(chip) → \(name) is not native")
-                guard case .success(.apply) = NativeToolParser.plan(tool: name, arguments: arguments, canvas: canvas) else {
-                    return XCTFail("\(chip) → \(name) doesn't plan natively")
+                if let planned = RegistryEffectPlanner.plan(tool: name, arguments: arguments, isPhoto: canvas.isPhoto) {
+                    switch planned {
+                    case .command, .native:
+                        break
+                    default:
+                        XCTFail("\(chip) → \(name) doesn't run on device")
+                    }
+                } else {
+                    XCTAssertTrue(NativeToolParser.isSupported(name), "\(chip) → \(name) is not native")
+                    guard case .success(.apply) = NativeToolParser.plan(tool: name, arguments: arguments, canvas: canvas) else {
+                        return XCTFail("\(chip) → \(name) doesn't plan natively")
+                    }
                 }
             case .chat(let prompt) where prompt == "Generate captions":
                 // The model calls generate_captions, which must run on the device.

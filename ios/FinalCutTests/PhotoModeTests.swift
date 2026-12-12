@@ -176,17 +176,31 @@ final class PhotoModeTests: XCTestCase {
 
     func testPhotoChipsMapToCompleteToolCalls() {
         XCTAssertEqual(EditorRoute.route(for: "Make it warm"),
-                       .tool(name: "apply_color_filter", arguments: ["filter": .string("warm")]))
+                       .tool(name: "apply_effect", arguments: [
+                           "target": .object(["project": .bool(true)]),
+                           "effect": .string("color_filter"),
+                           "params": .object(["filter": .string("warm")]),
+                       ]))
         XCTAssertEqual(EditorRoute.route(for: "Black and white"),
-                       .tool(name: "apply_color_filter", arguments: ["filter": .string("grayscale")]))
+                       .tool(name: "apply_effect", arguments: [
+                           "target": .object(["project": .bool(true)]),
+                           "effect": .string("color_filter"),
+                           "params": .object(["filter": .string("grayscale")]),
+                       ]))
         XCTAssertEqual(EditorRoute.route(for: "More contrast"),
-                       .tool(name: "adjust_contrast", arguments: ["contrast": .number(1.3)]))
+                       .tool(name: "apply_effect", arguments: [
+                           "target": .object(["project": .bool(true)]),
+                           "effect": .string("contrast"),
+                           "params": .object(["contrast": .number(1.3)]),
+                       ]))
         for chip in EditorRoute.photoChips {
             guard case .tool(let name, let args) = EditorRoute.route(for: chip) else {
                 return XCTFail("\(chip) should be a tool shortcut")
             }
             XCTAssertTrue(ToolCatalog.missingRequiredArgs(tool: name, arguments: args).isEmpty, chip)
-            if case .reject = ToolCatalog.plan(tool: name, arguments: args, isPhoto: true) {
+            if let planned = RegistryEffectPlanner.plan(tool: name, arguments: args, isPhoto: true) {
+                if case .failure = planned { XCTFail("\(chip) must be allowed on photos") }
+            } else if case .reject = ToolCatalog.plan(tool: name, arguments: args, isPhoto: true) {
                 XCTFail("\(chip) must be allowed on photos")
             }
         }
