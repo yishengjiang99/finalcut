@@ -277,6 +277,53 @@ final class EditTargetTests: XCTestCase {
         XCTAssertTrue(before.allSatisfy { abs($0.gain - 1) < 0.001 })
     }
 
+    func testSecondRangedEditOnALoopingClipKeepsTheFirst() throws {
+        var fixture = makeFixture()
+        let long = MediaAsset(
+            id: UUID(), relativePath: "Media/long.mp4", name: "long.mp4", mediaType: .video,
+            duration: .seconds(60), naturalSize: CodableSize(width: 1920, height: 1080),
+            preferredTransform: .identity, nominalFrameRate: 30, hasAudio: true)
+        fixture.session.project.assets.append(long)
+        _ = try fixture.session.perform(.appendVideoClip(assetID: long.id, sourceStart: nil, sourceEnd: nil))
+        let track = try fixture.session.perform(.createAudioTrack(name: "Music", kind: .music)).createdID!
+        let audio = try fixture.session.perform(.insertAudioClip(
+            trackID: track, assetID: fixture.music.id, timelineStart: 0,
+            sourceStart: 0, sourceDuration: 4, gain: 1, loop: true, repeatUntil: nil)).createdID!
+        _ = try fixture.session.perform(.editAudioClipRange(
+            clipIDs: [audio], range: EditRange(start: 10, end: 20), change: .gain(0.2)))
+        _ = try fixture.session.perform(.editAudioClipRange(
+            clipIDs: [audio], range: EditRange(start: 40, end: 50), change: .muted(true)))
+        let automation = try XCTUnwrap(fixture.project.audioClip(audio)?.clip.automation)
+        XCTAssertEqual(fixture.project.audioTrack(track)?.clips.count, 1)
+        XCTAssertEqual(RangeEdit.multiplier(at: 15, automation: automation), 0.2, accuracy: 0.01)
+        XCTAssertEqual(RangeEdit.multiplier(at: 45, automation: automation), 0, accuracy: 0.01)
+        XCTAssertEqual(RangeEdit.multiplier(at: 5, automation: automation), 1, accuracy: 0.01)
+        XCTAssertEqual(RangeEdit.multiplier(at: 30, automation: automation), 1, accuracy: 0.01)
+        XCTAssertEqual(RangeEdit.multiplier(at: 55, automation: automation), 1, accuracy: 0.01)
+    }
+
+    func testRangedUnmuteRestoresOnlyThatWindowOnALoopingClip() throws {
+        var fixture = makeFixture()
+        _ = try videoClip(&fixture)
+        let track = try fixture.session.perform(.createAudioTrack(name: "Music", kind: .music)).createdID!
+        let audio = try fixture.session.perform(.insertAudioClip(
+            trackID: track, assetID: fixture.music.id, timelineStart: 0,
+            sourceStart: 0, sourceDuration: 4, gain: 1, loop: true, repeatUntil: nil)).createdID!
+        _ = try fixture.session.perform(.editAudioClipRange(
+            clipIDs: [audio], range: EditRange(start: 2, end: 6), change: .muted(true)))
+        _ = try fixture.session.perform(.editAudioClipRange(
+            clipIDs: [audio], range: EditRange(start: 3, end: 5), change: .muted(false)))
+        let clip = try XCTUnwrap(fixture.project.audioClip(audio)?.clip)
+        XCTAssertFalse(clip.muted)
+        XCTAssertEqual(fixture.project.audioTrack(track)?.clips.count, 1)
+        let automation = clip.automation
+        XCTAssertEqual(RangeEdit.multiplier(at: 1, automation: automation), 1, accuracy: 0.01)
+        XCTAssertEqual(RangeEdit.multiplier(at: 2.5, automation: automation), 0, accuracy: 0.01)
+        XCTAssertEqual(RangeEdit.multiplier(at: 4, automation: automation), 1, accuracy: 0.01)
+        XCTAssertEqual(RangeEdit.multiplier(at: 5.5, automation: automation), 0, accuracy: 0.01)
+        XCTAssertEqual(RangeEdit.multiplier(at: 8, automation: automation), 1, accuracy: 0.01)
+    }
+
     func testEditStackUndoRestoresTheUnsplitClip() throws {
         let url = URL(fileURLWithPath: "/tmp/range-base.mov")
         var stack = EditStack(base: url, baseCanvas: NativeCanvas(width: 1280, height: 720, duration: 10, isPhoto: false, hasAudio: true))

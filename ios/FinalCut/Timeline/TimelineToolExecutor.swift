@@ -663,6 +663,11 @@ extension EditorViewModel {
     /// are translated by `ProjectCommandExecutor.projectTrimCommands`.
     func executeLegacyToolOnProject(_ call: ClientToolCall) async -> ClientToolResult? {
         let wantsScope = EditTargetParsing.hasScope(call.arguments)
+        // A single imported clip is still an EditStack mirror (`isTimelineProject`
+        // is false). A grouped edit with target or range cannot live on that flat
+        // stack, so materialize the project first. The command then clears the
+        // mirror, the same handoff every other timeline mutation uses. Calls
+        // without an edit scope stay on the selected-clip path.
         if wantsScope { _ = await ensureTimelineProject() }
         guard let project = timelineProject else { return nil }
         guard editStack?.isTimelineProject == true || wantsScope else { return nil }

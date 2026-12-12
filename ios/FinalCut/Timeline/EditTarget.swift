@@ -382,7 +382,9 @@ enum RangeEdit {
     }
 
     /// A looping clip is one placed span, so a window is an automation hold
-    /// instead of a split. The envelope replaces any previous automation on that clip.
+    /// instead of a split. Each window is written on top of the current envelope:
+    /// points outside it stay, and the hold inside it replaces whatever was there
+    /// (including an earlier mute stored as a zero hold while `muted` is still false).
     private static func applyLooping(_ id: UUID, window: (start: Double, end: Double), placed: Double, change: AudioClipRangeChange, to project: inout EditorProject) throws {
         guard let found = project.audioClip(id) else { throw ProjectCommandError.invalid("audio_clip_not_found") }
         let coversAll = abs(window.start - found.clip.timelineStart.seconds) < 0.001
@@ -397,43 +399,88 @@ enum RangeEdit {
             switch change {
             case .gain(let gain):
                 let inside: Double
-                let outside: Double
+                let base: [GainPoint]
                 if clip.gain == 0 {
-                    clip.gain = gain == 0 ? 0 : gain
-                    inside = gain == 0 ? 0 : 1
-                    outside = 0
+                    // A zero base makes every multiplier silent. Raise the base to the
+                    // requested gain and treat the previous audible shape as silence.
+                    guard gain > 0 else { return }
+                    clip.gain = gain
+                    inside = 1
+                    base = [GainPoint(time: .seconds(0), gain: 0)]
                 } else {
                     inside = gain / clip.gain
-                    outside = 1
+                    base = clip.automation
                 }
-                clip.automation = RangeEdit.envelope(localStart: localStart, localEnd: localEnd, placed: placed, inside: inside, outside: outside)
+                clip.automation = RangeEdit.overlay(existing: base, localStart: localStart, localEnd: localEnd, placed: placed, inside: inside)
             case .muted(let muted):
                 if muted {
                     guard !clip.muted else { return }
-                    clip.automation = RangeEdit.envelope(localStart: localStart, localEnd: localEnd, placed: placed, inside: 0, outside: 1)
+                    clip.automation = RangeEdit.overlay(existing: clip.automation, localStart: localStart, localEnd: localEnd, placed: placed, inside: 0)
                 } else if clip.muted {
+                    // The boolean mute silenced the whole clip. Clearing it would
+                    // bring every region back, so the outside of this window stays at 0.
                     clip.muted = false
-                    clip.automation = RangeEdit.envelope(localStart: localStart, localEnd: localEnd, placed: placed, inside: 1, outside: 0)
+                    clip.automation = RangeEdit.overlay(
+                        existing: [GainPoint(time: .seconds(0), gain: 0)],
+                        localStart: localStart, localEnd: localEnd, placed: placed, inside: 1)
+                } else {
+                    // The mute was an automation hold. Restore full clip gain in the
+                    // window and leave every other hold alone.
+                    clip.automation = RangeEdit.overlay(existing: clip.automation, localStart: localStart, localEnd: localEnd, placed: placed, inside: 1)
                 }
             }
         }
     }
 
-    /// Flat hold of `inside` on `[localStart, localEnd)` and `outside` everywhere else.
-    static func envelope(localStart: Double, localEnd: Double, placed: Double, inside: Double, outside: Double) -> [GainPoint] {
+    /// Multiplier at `time` (clip-local seconds). Empty automation is a flat 1,
+    /// which is what the mixer plays before the first point. Between points the
+    /// value ramps, matching `ProjectComposer`. At and after the last point it holds.
+    static func multiplier(at time: Double, automation: [GainPoint]) -> Double {
+        let points = automation.sorted { $0.time.seconds < $1.time.seconds }
+        guard let first = points.first else { return 1 }
+        if time < first.time.seconds - 1e-6 { return 1 }
+        var previous = first
+        if time <= first.time.seconds + 1e-9 { return first.gain }
+        for point in points.dropFirst() {
+            if time < point.time.seconds - 1e-9 {
+                let span = point.time.seconds - previous.time.seconds
+                if span <= 1e-9 { return point.gain }
+                let u = (time - previous.time.seconds) / span
+                return previous.gain + (point.gain - previous.gain) * u
+            }
+            previous = point
+        }
+        return previous.gain
+    }
+
+    /// Write a flat hold of `inside` on `[localStart, localEnd)` over `existing`.
+    /// Keyframes outside the window are kept. The value just outside each edge is
+    /// sampled from the old curve so a later edit does not erase an earlier one.
+    static func overlay(existing: [GainPoint], localStart: Double, localEnd: Double, placed: Double, inside: Double) -> [GainPoint] {
         let eps = 0.001
-        var points: [GainPoint] = []
+        guard localEnd > localStart + 1e-4 else { return existing }
+        let before = multiplier(at: max(0, localStart - eps), automation: existing)
+        let after = multiplier(at: min(placed, localEnd), automation: existing)
+        var points = existing.filter { point in
+            let t = point.time.seconds
+            return t < localStart - eps || t >= localEnd
+        }
+        var written: [GainPoint] = []
         if localStart > eps {
-            points.append(GainPoint(time: .seconds(0), gain: outside))
-            points.append(GainPoint(time: .seconds(max(0, localStart - eps)), gain: outside))
+            written.append(GainPoint(time: .seconds(localStart - eps), gain: before))
         }
-        points.append(GainPoint(time: .seconds(localStart), gain: inside))
-        points.append(GainPoint(time: .seconds(max(localStart, localEnd - eps)), gain: inside))
+        written.append(GainPoint(time: .seconds(localStart), gain: inside))
+        let holdEnd = max(localStart, localEnd - eps)
+        if holdEnd > localStart + 1e-6 {
+            written.append(GainPoint(time: .seconds(holdEnd), gain: inside))
+        }
         if localEnd < placed - eps {
-            points.append(GainPoint(time: .seconds(localEnd), gain: outside))
-            points.append(GainPoint(time: .seconds(placed), gain: outside))
+            written.append(GainPoint(time: .seconds(localEnd), gain: after))
         }
-        return dedupe(points)
+        points.removeAll { point in
+            written.contains { abs($0.time.seconds - point.time.seconds) < 0.0008 }
+        }
+        return dedupe(points + written)
     }
 
     private static func dedupe(_ points: [GainPoint]) -> [GainPoint] {
