@@ -28,6 +28,8 @@ enum APIEndpoints {
 
     /// FFmpeg CLI fallback: JSON-only discover/plan (no media).
     static let ffmpegCli = "/api/ffmpeg-cli"
+    /// run_filter_graph plan/discover. Run is the process-video job.
+    static let filterGraph = "/api/filter-graph"
     /// FFmpeg CLI fallback: multipart video + args JSON → processed media bytes.
     static let ffmpegCliRun = "/api/ffmpeg-cli/run"
 

@@ -50,6 +50,29 @@ final class UndoRedoTests: XCTestCase {
         XCTAssertEqual(stack.canvas.duration, 2, accuracy: 0.001)
     }
 
+    func testFilterGraphRecipeRebaseIsUndoable() throws {
+        // A stabilize or remove_silences recipe finishes as a server job. The client
+        // rebases that file onto the stack, and Undo restores the previous base.
+        let planned: [String: JSONValue] = [
+            "action": .string("run"), "recipe": .string("stabilize"), "plan_id": .string("planned"),
+        ]
+        guard case .serverJob(let operation, _) = ToolCatalog.plan(tool: "run_filter_graph", arguments: planned) else {
+            return XCTFail("recipe run must be a server job")
+        }
+        XCTAssertEqual(operation, "run_filter_graph")
+        let url = try clip()
+        var stack = EditStack(base: url, baseCanvas: videoCanvas)
+        stack.push(red)
+        let cloud = URL(fileURLWithPath: "/tmp/stabilize-recipe.mp4")
+        stack.rebase(onto: cloud, canvas: videoCanvas)
+        XCTAssertEqual(stack.base, cloud)
+        XCTAssertTrue(stack.undo())
+        XCTAssertEqual(stack.base, url)
+        XCTAssertEqual(stack.entries, [red])
+        XCTAssertTrue(stack.redo())
+        XCTAssertEqual(stack.base, cloud)
+    }
+
     func testRedoReappliesACloudRebase() throws {
         let url = try clip()
         var stack = EditStack(base: url, baseCanvas: videoCanvas)

@@ -6,6 +6,7 @@ import { IMAGE_FORMATS, MEDIA_TYPE_IMAGE, MEDIA_TYPE_VIDEO } from './mediaType.j
 import { IOS_GROUPED_TOOL_MEDIA_TYPES, isIosGroupedTool } from './iosGroupedTools.js';
 import { silenceCutOptions } from './silenceCut.js';
 import { stabilizeOptions } from './stabilize.js';
+import { assertPlanPresent, runFilterGraphToFile } from './filterGraphJob.js';
 
 const AUDIO_CONTENT_TYPES = {
   mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac',
@@ -590,6 +591,11 @@ export function validateVideoOperation(operation, args = {}) {
   if (operation === 'remove_silences') {
     try { silenceCutOptions(parsedArgs); } catch (error) { throw new OpValidationError(error.message); }
   }
+  if (operation === 'run_filter_graph') {
+    try { assertPlanPresent(parsedArgs); } catch (error) {
+      throw new OpValidationError(error.message, 400, { code: error.code || ERROR_CODES.INVALID_ARGUMENTS });
+    }
+  }
 }
 
 /**
@@ -877,6 +883,18 @@ export async function processVideoToFile({ inputPath, inputMime, operation, args
   const mediaDuration = operation === 'audio_fade' && audioFadeNeedsDuration(parsedArgs)
     ? await probeMediaDuration(inputPath)
     : undefined;
+
+  if (operation === 'run_filter_graph') {
+    try {
+      const result = await runFilterGraphToFile({ inputPath, outputPath, args: parsedArgs });
+      return { outputExt: result.outputExt || outputExt, contentType: result.contentType || contentType, mediaType: MEDIA_TYPE_VIDEO, ...result };
+    } catch (error) {
+      if (error instanceof OpValidationError) throw error;
+      if (error?.code === 'invalid_arguments') throw new OpValidationError(error.message);
+      if (typeof error?.code === 'string') throw new OpValidationError(error.message, 400, { code: error.code });
+      throw error;
+    }
+  }
 
   if (operation === 'stabilize_video' || operation === 'remove_silences') {
     const { stabilizeToFile, removeSilencesToFile } = await import('./cloudMediaEdits.js');

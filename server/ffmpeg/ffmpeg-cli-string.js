@@ -1,6 +1,6 @@
 // Turns a model-written FFmpeg CLI string into a validated args array (never executed through a shell).
 import { discovery as defaultDiscovery } from './ffmpeg-discovery.js';
-import { validateFilterChain, CommandValidationError } from './ffmpeg-commander.js';
+import { validateFilterChain, rewriteDrawtextChain, CommandValidationError } from './ffmpeg-commander.js';
 
 const MAX_COMMAND_LEN = 4000;
 export const INPUT_PLACEHOLDER = 'input';
@@ -131,7 +131,7 @@ export async function parseCliString(command, { inputPath, outputPathFor }, disc
     } else if (value.length > 200 || /[\0\n\r]/.test(value) || (name !== 'metadata' && FORBIDDEN_VALUE.test(value))) {
       errors.push(`Value "${value.slice(0, 40)}" of "${token}" is not allowed`);
     }
-    args.push(token, value);
+    args.push(token, kind === FILTER ? rewriteDrawtextChain(value) : value);
   }
 
   if (!inputs) errors.push(`The command must read "-i ${INPUT_PLACEHOLDER}"`);
@@ -153,7 +153,8 @@ export const CLI_STRING_SYSTEM_PROMPT =
   'You translate a media-editing request into ONE FFmpeg command for the file the user is editing. ' +
   `The only input file is named "${INPUT_PLACEHOLDER}" (pass it to -i more than once if the command needs it twice, e.g. to grab a frame from it). ` +
   `Write exactly one output, named output.<ext>, as the last argument; <ext> is one of ${[...CLI_OUTPUT_FORMATS].join(', ')}. ` +
-  'No other files, URLs, fonts or devices exist, and no shell syntax (pipes, &&, redirects, variables) is available. ' +
+  'No other files, URLs, or devices exist, and no shell syntax (pipes, &&, redirects, variables) is available. ' +
+  'drawtext may name a bundled font (font=Inter, font=NotoSansSC, or font=NotoSansJP) and must not pass fontfile. ' +
   'Reply with only the command on a single line: no explanation and no code fence. ' +
   'If the message is not a request to edit or convert the media, or it cannot be done with FFmpeg and this one file, reply with exactly NONE.';
 
