@@ -24,6 +24,7 @@
     "ios:build": "./scripts/xcode-ios.sh build",
     "ios:test": "./scripts/xcode-ios.sh test",
     "schema:tools": "node scripts/generate-tools-schema.js",
+    "schema:effects": "node scripts/generate-effect-catalog.js",
     "test:e2e:v2": "playwright test -c tests/e2e/playwright.config.mjs",
     "test:contract:ios": "node tests/contract/ios-endpoints.mjs",
     "source:verify": "node scripts/fetch-ffmpeg-source.mjs --verify",

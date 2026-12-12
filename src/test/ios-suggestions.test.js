@@ -124,7 +124,7 @@ describe('default config (config/ios-suggestions.json, FinalCut Design set)', ()
     expect(atCutoff.has('adjust_saturation')).toBe(false);
     expect(atCutoff.has('color_adjust')).toBe(true);
     const at12 = iosToolNamesFor(12, 'photo');
-    expect(at12.has('adjust_brightness') && at12.has('adjust_saturation') && !at12.has('color_adjust')).toBe(true);
+    expect(at12.has('adjust_brightness') && at12.has('adjust_saturation') && !at12.has('color_adjust') && !at12.has('apply_effect')).toBe(true);
     for (const build of [12, CUTOFF]) {
       const got = ids(await getJson(`?build=${build}&media=photo`));
       expect(got).toContain('p-brighten');
@@ -155,9 +155,9 @@ describe('default config (config/ios-suggestions.json, FinalCut Design set)', ()
     expect(config.video.map(e => e.id)).toEqual([...VIDEO_IDS_19, 'v-combine-clips', 'v-montage', 'v-bg-music', 'v-balance-audio', 'v-trim-each']);
     expect(config.photo.map(e => e.id)).toEqual(PHOTO_IDS);
     const prop = (tool, param) => tools.find(t => t.function.name === tool).function.parameters.properties[param];
-    expect(prop('apply_color_filter', 'filter').enum).toEqual(expect.arrayContaining(['warm', 'grayscale', 'black_and_white']));
+    expect(prop('apply_effect', 'effect').type).toBe('string');
     expect(prop('resize_video_preset', 'preset').enum).toEqual(expect.arrayContaining(['9:16', '1:1']));
-    expect(prop('adjust_audio_volume', 'volume').type).toBe('number');
+    expect(prop('apply_effect', 'target').type).toBe('object');
     expect(prop('adjust_speed', 'speed').type).toBe('number');
     expect(prop('trim_video', 'end')).toBeDefined();
   });

@@ -1584,6 +1584,35 @@ final class EditorViewModel: ObservableObject {
         if FilterGraphPlanner.handles(tool) {
             return await runFilterGraphTool(call: call)
         }
+        if let planned = RegistryEffectPlanner.plan(tool: tool, arguments: call.arguments, isPhoto: stack.isPhoto) {
+            switch planned {
+            case .unsupported:
+                break
+            case .failure(let code):
+                if code == ServerErrorCode.unsupportedForPhoto {
+                    messages.append(.failure(EditFailureCard(kind: .photoUnsupported)))
+                    return record(.failure(code, on: .device), kind: .photoUnsupported)
+                }
+                return record(.failure(code, on: .device), kind: .invalidArguments)
+            case .list(let output):
+                return record(.success(on: .device, output: output), kind: nil)
+            case .native(let op, _):
+                stack.push(EditEntry(tool: tool, op: op, toolCallId: call.id))
+                commitEdit(stack)
+                await refreshPreview()
+                return record(.success(on: .device, output: [:]), kind: nil)
+            case .command(let command):
+                guard await ensureTimelineProject() != nil else {
+                    return record(.failure("no_media", on: .device), kind: .generic)
+                }
+                guard let performed = await performTimelineCommand(command) else {
+                    return record(.failure(lastError ?? "invalid_arguments", on: .device), kind: .invalidArguments)
+                }
+                return record(.success(on: .device, output: [
+                    "affected": .number(Double(performed.affectedIDs.count)),
+                ]), kind: nil)
+            }
+        }
         // Multi-clip timeline tools dispatch to the shared ProjectCommand layer.
         if TimelineTools.names.contains(tool) {
             let result = await executeTimelineTool(call)

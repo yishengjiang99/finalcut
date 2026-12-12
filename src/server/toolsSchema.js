@@ -6,6 +6,7 @@ import { parseFinalCapIosUserAgent } from './clientInfo.js';
 import { IOS_GROUPED_TOOLS, IOS_GROUPED_TOOL_MEDIA_TYPES } from './iosGroupedTools.js';
 import { withEditScope } from './editTarget.js';
 import { IOS_TIMELINE_TOOLS, IOS_TIMELINE_TOOL_MEDIA_TYPES } from './iosTimelineTools.js';
+import { IOS_LEGACY_EFFECT_TOOLS } from './iosLegacyEffectTools.js';
 import { IOS_SPEECH_TOOLS, READ_SPEECH_TOOL_NAME } from './iosSpeechTools.js';
 import { HEAVY_EDIT_TOOL_NAMES, IOS_HEAVY_EDIT_TOOLS } from './iosHeavyEdits.js';
 import { filterToolsForUserAgent, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
@@ -34,10 +35,14 @@ const PHOTO_AND_VIDEO_TOOLS = new Set([
 
 const PHOTO_ONLY_TOOLS = new Set(['convert_image_format']);
 
+/** One tool for every effect, on every media type. The effect itself rejects a mismatch. */
+const EFFECT_TOOLS = new Set(['apply_effect', 'clear_effect', 'list_effects']);
+
 /** Which media types each tool accepts. */
 export function mediaTypesForTool(name) {
   if (Object.prototype.hasOwnProperty.call(IOS_TIMELINE_TOOL_MEDIA_TYPES, name)) return [...IOS_TIMELINE_TOOL_MEDIA_TYPES[name]];
   if (Object.prototype.hasOwnProperty.call(IOS_GROUPED_TOOL_MEDIA_TYPES, name)) return [...IOS_GROUPED_TOOL_MEDIA_TYPES[name]];
+  if (EFFECT_TOOLS.has(name)) return ['video', 'image', 'audio'];
   if (PHOTO_ONLY_TOOLS.has(name)) return ['image'];
   if (PHOTO_AND_VIDEO_TOOLS.has(name)) return ['video', 'image'];
   return ['video'];
@@ -68,7 +73,7 @@ export const STILL_VIDEO_PHOTO_CLAUSE =
 const VIDEOS_ONLY_SUFFIX = /(?: Videos only — not supported for photos\.| Videos only\.| Videos only \(not photos\)\.)$/;
 
 function isStillVideoAnnotatable(name) {
-  if (!name || PHOTO_AND_VIDEO_TOOLS.has(name) || PHOTO_ONLY_TOOLS.has(name)) return false;
+  if (!name || PHOTO_AND_VIDEO_TOOLS.has(name) || PHOTO_ONLY_TOOLS.has(name) || EFFECT_TOOLS.has(name)) return false;
   if (name === FFMPEG_CLI_TOOL_NAME || name === RUN_FILTER_GRAPH_TOOL_NAME || name === READ_SPEECH_TOOL_NAME) return false;
   if (HEAVY_EDIT_TOOL_NAMES.includes(name)) return false;
   if (Object.prototype.hasOwnProperty.call(IOS_TIMELINE_TOOL_MEDIA_TYPES, name)) return false;
@@ -96,7 +101,7 @@ export function offeredToolsFor({ userAgent, mediaType } = {}) {
   // Grouped effect tools gain optional target + range on the copy the model
   // sees. The source definitions stay equal to the build-11 proposal.
   const candidates = isIos
-    ? [...shared, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
+    ? [...shared, ...IOS_LEGACY_EFFECT_TOOLS, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
     : shared;
   if (supportsStillVideoFromPhotos(userAgent) && mediaType === 'image') {
     const timeline = new Set(IOS_TIMELINE_TOOLS.map(t => t.function.name));

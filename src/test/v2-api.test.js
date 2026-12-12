@@ -111,7 +111,7 @@ describe('web toolset', () => {
     const names = webToolsFor({ mediaType: 'video' }).map(t => t.function.name);
     const videoTools = tools.map(t => t.function.name).filter(n => n !== 'convert_image_format'); // photo-only
     expect(names).toEqual([...videoTools, 'apply_edits', 'concat_videos', SEARCH_CAPABILITIES_TOOL_NAME, RUN_FFMPEG_TOOL_NAME]);
-    expect(tools).toHaveLength(50);
+    expect(tools).toHaveLength(25);
   });
 
   it('offers only single-frame tools, and no FFmpeg fallback, for a photo', () => {
@@ -191,7 +191,7 @@ describe('POST /api/v2/chat', () => {
     expect(body).toMatchObject({ status: 'tool_calls', toolCalls: [{ id: 'c1', name: 'trim_video', arguments: { start: 1, end: 3 } }] });
     const offered = xaiCalls[0].tools.map(t => t.function.name);
     expect(offered).toContain(RUN_FFMPEG_TOOL_NAME);
-    expect(offered).toContain('audio_chorus');
+    expect(offered).toContain('apply_effect');
     expect(xaiCalls[0].messages[0].content).toMatch(/run in the user's browser/);
     expect(ffmpegSpy).not.toHaveBeenCalled();
   });

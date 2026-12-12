@@ -8,6 +8,8 @@ import UIKit
 /// thumbnails and export always match.
 struct FrameRenderer: @unchecked Sendable {
     let ops: [NativeOp]
+    /// Active window per op, aligned with `ops`. Nil covers the whole clip.
+    let windows: [Range<Double>?]
     let sourceSize: CGSize
     /// Pre-rendered text overlays keyed by op index (Core Text, rendered once per edit).
     private let textImages: [Int: CIImage]
@@ -20,9 +22,16 @@ struct FrameRenderer: @unchecked Sendable {
     /// Reused Vision requests for `segment` (temporal smoothing on video).
     private let segmentSession: SegmentSession
 
-    init(ops: [NativeOp], sourceSize: CGSize, captions: [CaptionCue] = [], lyric: LyricCaptionTrack? = nil) {
-        let frameOps = ops.filter(\.isFrame)
+    init(ops: [NativeOp], sourceSize: CGSize, captions: [CaptionCue] = [], lyric: LyricCaptionTrack? = nil, windows: [Range<Double>?]? = nil) {
+        let sourceWindows = windows ?? []
+        var frameOps: [NativeOp] = []
+        var frameWindows: [Range<Double>?] = []
+        for (index, op) in ops.enumerated() where op.isFrame {
+            frameOps.append(op)
+            frameWindows.append(index < sourceWindows.count ? sourceWindows[index] : nil)
+        }
         self.ops = frameOps
+        self.windows = frameWindows
         self.sourceSize = sourceSize
         var texts: [Int: CIImage] = [:]
         for (index, op) in frameOps.enumerated() {
@@ -87,6 +96,7 @@ struct FrameRenderer: @unchecked Sendable {
         var image = input.transformed(by: CGAffineTransform(translationX: -input.extent.origin.x, y: -input.extent.origin.y))
         var size = sourceSize
         for (index, op) in ops.enumerated() {
+            if index < windows.count, let window = windows[index], !window.contains(time) { continue }
             image = Self.apply(op, to: image, size: size, text: textImages[index], time: time, session: segmentSession)
             size = Self.size(after: op, from: size)
             image = image.cropped(to: CGRect(origin: .zero, size: size))

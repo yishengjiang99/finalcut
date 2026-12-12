@@ -7,6 +7,12 @@ import { IOS_GROUPED_TOOL_MEDIA_TYPES, isIosGroupedTool } from './iosGroupedTool
 import { silenceCutOptions } from './silenceCut.js';
 import { stabilizeOptions } from './stabilize.js';
 import { assertPlanPresent, runFilterGraphToFile } from './filterGraphJob.js';
+import {
+  EffectArgError,
+  fillFfmpegTemplate,
+  resolveApplyEffect,
+  withTimeRange,
+} from '../effects/effectModel.js';
 
 const AUDIO_CONTENT_TYPES = {
   mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac',
@@ -359,11 +365,56 @@ export function buildVisualFilter(operation, parsedArgs = {}, mediaType = MEDIA_
       return `eq=saturation=${requireFiniteNumber(parsedArgs.saturation, 'saturation', { min: 0, max: 3 })}`;
     case 'apply_color_filter':
       return buildColorFilter(parsedArgs);
+    case 'color_controls':
+      return `eq=brightness=${requireFiniteNumber(parsedArgs.brightness, 'brightness', { min: -1, max: 1 })}:contrast=${requireFiniteNumber(parsedArgs.contrast, 'contrast', { min: 0, max: 2 })}:saturation=${requireFiniteNumber(parsedArgs.saturation, 'saturation', { min: 0, max: 2 })}`;
+    case 'apply_effect':
+      return effectVideoFilter(parsedArgs, mediaType);
     case 'convert_image_format':
       return 'null';
     default:
       throw new OpValidationError(`Unknown operation: ${operation}`);
   }
+}
+
+function asOpError(error) {
+  if (error instanceof OpValidationError) throw error;
+  if (error instanceof EffectArgError || error?.code === 'invalid_arguments') {
+    throw new OpValidationError(error.message);
+  }
+  throw error;
+}
+
+/** Video or audio filter for apply_effect, or null when the operation must be delegated. */
+export function applyEffectFilters(args, { mediaDuration, mediaType = MEDIA_TYPE_VIDEO } = {}) {
+  let resolved;
+  try {
+    resolved = resolveApplyEffect(args);
+  } catch (error) {
+    asOpError(error);
+  }
+  if (mediaType === MEDIA_TYPE_IMAGE && !resolved.media.includes('image')) {
+    throw unsupportedForPhotoError('apply_effect', `Effect "${resolved.effect}" is not supported for photos.`);
+  }
+  try {
+    let filter = resolved.ffmpeg ? fillFfmpegTemplate(resolved.ffmpeg, resolved.args) : null;
+    if (!filter && resolved.operation === 'apply_color_filter') filter = buildColorFilter(resolved.args);
+    if (!filter && resolved.operation === 'audio_fade') filter = buildAudioFadeFilter(resolved.args, { mediaDuration });
+    if (!filter && resolved.channel === 'video' && resolved.operation !== 'apply_effect') {
+      filter = buildVisualFilter(resolved.operation, resolved.args, mediaType);
+    }
+    return { resolved, filter: filter ? withTimeRange(filter, resolved.range) : null };
+  } catch (error) {
+    asOpError(error);
+  }
+}
+
+function effectVideoFilter(args, mediaType) {
+  const { resolved, filter } = applyEffectFilters(args, { mediaType });
+  if (resolved.channel !== 'video') {
+    throw unsupportedForPhotoError('apply_effect', `Effect "${resolved.effect}" is not supported for photos.`);
+  }
+  if (filter) return filter;
+  return buildVisualFilter(resolved.operation, resolved.args, mediaType);
 }
 
 // ─── Photo pipeline ──────────────────────────────────────────────────────────
@@ -372,7 +423,7 @@ export function buildVisualFilter(operation, parsedArgs = {}, mediaType = MEDIA_
 export const PHOTO_SUPPORTED_OPS = [
   'resize_video', 'crop_video', 'rotate_video', 'flip_video_horizontal', 'flip_video_vertical',
   'add_text', 'adjust_brightness', 'adjust_contrast', 'adjust_hue', 'adjust_saturation',
-  'apply_color_filter', 'convert_image_format', 'apply_edits',
+  'apply_color_filter', 'convert_image_format', 'apply_edits', 'apply_effect',
 ];
 
 export const PHOTO_OUTPUT_FORMATS = ['jpg', 'jpeg', 'png', 'webp'];
@@ -584,6 +635,9 @@ export function validateVideoOperation(operation, args = {}) {
   }
   if (operation === 'audio_fade') {
     validateAudioFadeArgs(parsedArgs);
+  }
+  if (operation === 'apply_effect') {
+    applyEffectFilters(parsedArgs, { mediaType: MEDIA_TYPE_VIDEO });
   }
   if (operation === 'stabilize_video') {
     try { stabilizeOptions(parsedArgs); } catch (error) { throw new OpValidationError(error.message); }
@@ -858,6 +912,15 @@ export function applyOperation(command, operation, parsedArgs = {}, { mediaDurat
     case 'flip_video_vertical':
     case 'apply_edits':
       return command.videoFilters(buildVisualFilter(operation, parsedArgs, MEDIA_TYPE_VIDEO)).audioCodec('copy');
+    case 'color_controls':
+      return command.videoFilters(buildVisualFilter('color_controls', parsedArgs, MEDIA_TYPE_VIDEO)).audioCodec('copy');
+    case 'apply_effect': {
+      const { resolved, filter } = applyEffectFilters(parsedArgs, { mediaDuration, mediaType: MEDIA_TYPE_VIDEO });
+      if (!filter) return applyOperation(command, resolved.operation, resolved.args, { mediaDuration });
+      return resolved.channel === 'audio'
+        ? command.audioFilters(filter).videoCodec('copy')
+        : command.videoFilters(filter).audioCodec('copy');
+    }
     case 'convert_image_format':
       throw new OpValidationError('convert_image_format only applies to photos — use convert_video_format for videos');
     case 'crossfade_transition':
@@ -880,7 +943,9 @@ export async function processVideoToFile({ inputPath, inputMime, operation, args
   const { outputExt, contentType } = resolveOutputMeta(operation, parsedArgs);
   const inputFormat = getMimeTypeToFormat(inputMime || 'video/mp4');
   // A fade-out without `start` is placed so it ends at the end of the clip.
-  const mediaDuration = operation === 'audio_fade' && audioFadeNeedsDuration(parsedArgs)
+  const fadeArgs = operation === 'apply_effect' ? (parsedArgs.params || {}) : parsedArgs;
+  const fadeOperation = operation === 'apply_effect' && parsedArgs.effect === 'fade';
+  const mediaDuration = (operation === 'audio_fade' || fadeOperation) && audioFadeNeedsDuration(fadeArgs) && !parsedArgs.range
     ? await probeMediaDuration(inputPath)
     : undefined;
 

@@ -31,7 +31,9 @@ import { chatRouter } from '../server/chat.js';
 import { issueSampleAccessToken } from '../server/middleware.js';
 import { buildToolsSchema, offeredToolsFor, toolsForMediaType } from '../server/toolsSchema.js';
 import { tools } from '../tools.js';
+import { findEffect } from '../effects/effectModel.js';
 import {
+  EFFECT_REGISTRY_MIN_BUILD,
   GROUPED_EFFECTS_MIN_BUILD,
   STILL_VIDEO_PHOTOS_MIN_BUILD,
   IOS_TOOL_ALLOWLIST,
@@ -116,10 +118,10 @@ describe('snapshots: existing clients are byte-identical to main before the chan
     });
   }
 
-  it('counts: iOS/10 = 22 tools (21 + lyric_captions), web and FinalCap/11 CFNetwork = 50 (with style_captions, youtube_soundtrack and add_soundtrack)', () => {
+  it('counts: iOS/10 = 22 tools, web and FinalCap/11 CFNetwork = 25', () => {
     expect(JSON.parse(snapshotFile('ios-build10')).schema.tools).toHaveLength(22);
-    expect(JSON.parse(snapshotFile('web-no-ua')).schema.tools).toHaveLength(50);
-    expect(JSON.parse(snapshotFile('cfnetwork-build11')).schema.tools).toHaveLength(50);
+    expect(JSON.parse(snapshotFile('web-no-ua')).schema.tools).toHaveLength(25);
+    expect(JSON.parse(snapshotFile('cfnetwork-build11')).schema.tools).toHaveLength(25);
   });
 
   it('build cutoff-1 is the build-10 list plus youtube_soundtrack and the ffmpeg_cli fallback (no grouped tools leak)', () => {
@@ -159,14 +161,15 @@ describe('the cutoff build (computed from GROUPED_EFFECTS_MIN_BUILD)', () => {
     expect(CUTOFF).toBeGreaterThan(10);
     for (const g of GROUPED) expect(IOS_TOOL_ALLOWLIST[g]).toBe(CUTOFF);
     for (const r of RETIRED) expect(iosBuildRange(IOS_TOOL_ALLOWLIST[r])).toEqual({ minBuild: 10, maxBuild: CUTOFF - 1 });
-    expect(IOS_TOOL_ALLOWLIST.apply_color_filter).toBe(10); // kept
+    expect(iosBuildRange(IOS_TOOL_ALLOWLIST.apply_color_filter).maxBuild).toBe(EFFECT_REGISTRY_MIN_BUILD - 1);
+    expect(IOS_TOOL_ALLOWLIST.apply_effect).toBe(EFFECT_REGISTRY_MIN_BUILD);
   });
 
-  it('gets 61 tools: the 22 minus the four adjust_* plus the 9 grouped plus youtube_soundtrack plus the 32 timeline tools (CUTOFF >= TIMELINE_TOOLS_MIN_BUILD) plus ffmpeg_cli', () => {
+  it('gets the build-10 list without the retired adjust_* tools, plus add_soundtrack, grouped tools, timeline tools, and ffmpeg_cli', () => {
     const offered = names(offeredToolsFor({ userAgent: ios(CUTOFF) }));
     expect(build10).toHaveLength(22);
     expect(offered).toEqual([...withYouTube(build10.filter(n => !RETIRED.includes(n))), ...GROUPED, ...IOS_TIMELINE_TOOL_NAMES, 'ffmpeg_cli']);
-    expect(offered).toHaveLength(61);
+    expect(offered).not.toContain('apply_effect');
     expect(names(offeredToolsFor({ userAgent: ios(CUTOFF + 5) }))).toEqual(offered);
   });
 
@@ -199,19 +202,18 @@ describe('the cutoff build (computed from GROUPED_EFFECTS_MIN_BUILD)', () => {
     for (const r of RETIRED) expect(video).not.toContain(r);
   });
 
-  it('apply_color_filter gets the sharper description only from the cutoff', () => {
-    const desc = (b) => offeredToolsFor({ userAgent: ios(b) }).find(t => t.function.name === 'apply_color_filter').function.description;
-    const shared = tools.find(t => t.function.name === 'apply_color_filter').function.description;
-    expect(desc(CUTOFF)).toBe(APPLY_COLOR_FILTER_GROUPED_DESCRIPTION);
-    expect(desc(CUTOFF - 1)).toBe(shared);
-    expect(desc(10)).toBe(shared);
-    expect(tools.find(t => t.function.name === 'apply_color_filter').function.description).toBe(shared); // not mutated
+  it('apply_effect is absent before EFFECT_REGISTRY_MIN_BUILD and uses the shared definition from then on', () => {
+    const shared = tools.find(t => t.function.name === 'apply_effect').function.description;
+    expect(offeredToolsFor({ userAgent: ios(10) }).find(t => t.function.name === 'apply_effect')).toBeUndefined();
+    expect(offeredToolsFor({ userAgent: ios(EFFECT_REGISTRY_MIN_BUILD - 1) }).find(t => t.function.name === 'apply_effect')).toBeUndefined();
+    expect(offeredToolsFor({ userAgent: ios(EFFECT_REGISTRY_MIN_BUILD) }).find(t => t.function.name === 'apply_effect').function.description).toBe(shared);
+    expect(offeredToolsFor({ userAgent: ios(CUTOFF) }).find(t => t.function.name === 'apply_color_filter').function.description).toBe(APPLY_COLOR_FILTER_GROUPED_DESCRIPTION);
   });
 
   it('non-iOS UAs never get grouped tools, whatever build they claim', () => {
     for (const ua of [undefined, 'Mozilla/5.0', `FinalCap/${CUTOFF} CFNetwork/1.0`, `finalcap-ios/${CUTOFF}`]) {
       const offered = names(offeredToolsFor({ userAgent: ua }));
-      expect(offered).toHaveLength(50);
+      expect(offered).toHaveLength(25);
       for (const g of GROUPED) expect(offered).not.toContain(g);
     }
   });
@@ -405,7 +407,8 @@ describe('grouped tool definitions', () => {
       const ours = byName[p.function.name];
       expect(JSON.parse(JSON.stringify(ours.parameters)), p.function.name).toEqual(p.function.parameters);
       // Descriptions: the proposal's text (+ "cartoon" for stylize), then the intensity sentence.
-      const base = ours.description.replace(' (cartoon)', '').replace(" or 'cartoon'", '');
+      const base = ours.description.replace(' (cartoon)', '').replace(" or 'cartoon'", '')
+        .replaceAll('apply_effect with effect color_filter', 'apply_color_filter');
       expect(base.startsWith(p.function.description), p.function.name).toBe(true);
     }
     expect(JSON.parse(JSON.stringify(IOS_GROUPED_TOOL_MEDIA_TYPES))).toEqual(proposal.mediaTypes);
@@ -438,9 +441,9 @@ describe('grouped tool definitions', () => {
   });
 
   it('each look word belongs to exactly one tool', () => {
-    const colorFilter = tools.find(t => t.function.name === 'apply_color_filter').function.parameters.properties.filter.enum;
+    const colorFilter = findEffect('color_filter').params.find(param => param.name === 'filter').enum;
     const owners = {
-      apply_color_filter: colorFilter,
+      color_filter: colorFilter,
       lut: byName.lut.parameters.properties.preset.enum,
       stylize: byName.stylize.parameters.properties.preset.enum,
       apply_filter: byName.apply_filter.parameters.properties.name.enum,
@@ -458,7 +461,7 @@ describe('grouped tool definitions', () => {
       }
     }
     for (const w of ['noir', 'chrome', 'fade', 'instant', 'process', 'tonal', 'mono']) expect(seen[w]).toBe('lut');
-    for (const w of ['sepia', 'vintage']) expect(seen[w]).toBe('apply_color_filter');
+    for (const w of ['sepia', 'vintage']) expect(seen[w]).toBe('color_filter');
   });
 
   it('descriptions route plain phrasing to the right tool', () => {
@@ -468,7 +471,7 @@ describe('grouped tool definitions', () => {
     expect(d('segment')).toContain("'blur the background'");
     expect(d('blur_sharpen')).toContain('To blur only the background behind a person use segment');
     expect(d('audio_effect')).toContain("'add reverb'");
-    expect(d('lut')).toMatch(/'sepia'.*apply_color_filter, not this tool/);
+    expect(d('lut')).toMatch(/'sepia'.*apply_effect with effect color_filter, not this tool/);
     expect(d('stylize')).toMatch(/noir, chrome, fade, instant, cinematic\) use lut/);
   });
 });

@@ -118,7 +118,7 @@ extension NativeComposer {
             }
             visuals[clip.id] = ProjectSegmentVisual(
                 trackID: track.trackID,
-                renderer: FrameRenderer(ops: clip.effects.map(\.nativeOp), sourceSize: orientedSize),
+                renderer: FrameRenderer(ops: clip.effects.map(\.nativeOp), sourceSize: orientedSize, windows: clip.effectWindows),
                 naturalSize: naturalSize, transform: transform, orientedSize: orientedSize)
 
             // Original camera audio follows the clip (same range, same scaling).

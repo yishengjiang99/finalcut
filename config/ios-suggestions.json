@@ -71,6 +71,7 @@
       "prompt": "Give the video warmer tones.",
       "icon": "thermometer.sun",
       "tools": [
+        "apply_effect",
         "apply_color_filter"
       ]
     },
@@ -80,6 +81,7 @@
       "prompt": "Mute the audio.",
       "icon": "speaker.slash",
       "tools": [
+        "apply_effect",
         "adjust_audio_volume"
       ]
     },
@@ -145,6 +147,7 @@
       "prompt": "Make the photo black and white.",
       "icon": "circle.lefthalf.filled",
       "tools": [
+        "apply_effect",
         "apply_color_filter"
       ]
     },
@@ -154,6 +157,7 @@
       "prompt": "Make the photo a little brighter.",
       "icon": "sun.max",
       "tools": [
+        "apply_effect",
         "adjust_brightness",
         "color_adjust"
       ]
@@ -164,6 +168,7 @@
       "prompt": "Make the colors a little more vivid.",
       "icon": "paintpalette",
       "tools": [
+        "apply_effect",
         "adjust_saturation",
         "color_adjust"
       ]
@@ -174,6 +179,7 @@
       "prompt": "Give the photo warmer tones.",
       "icon": "thermometer.sun",
       "tools": [
+        "apply_effect",
         "apply_color_filter"
       ]
     },

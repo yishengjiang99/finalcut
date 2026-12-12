@@ -179,7 +179,7 @@ describe('validation (PUT body)', () => {
     await bad(body({ video: [entry({ tools: [1] })] }), 'video[0].tools', 'unknown tool names');
     await bad(body({ video: [entry({ tools: ['trim_video', 'trim_video'] })] }), 'video[0].tools', 'duplicate');
     // iOS-only grouped tool names are known.
-    expect((await put(body({ photo: [entry({ id: 'p-x', tools: ['adjust_brightness', 'color_adjust'] })] }), '?dryRun=1')).status).toBe(200);
+    expect((await put(body({ photo: [entry({ id: 'p-x', tools: ['apply_effect', 'color_adjust'] })] }), '?dryRun=1')).status).toBe(200);
   });
 
   it('minBuild / maxBuild: integers >= 0; minBuild must not exceed maxBuild', async () => {

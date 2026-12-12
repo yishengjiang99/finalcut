@@ -79,6 +79,13 @@ struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
     var hasAudio: Bool
 }
 
+/// Registry id plus an optional project-time window (end exclusive). Empty `id` is a legacy untagged effect.
+struct EffectTag: Codable, Equatable, Sendable {
+    var id: String
+    var start: Double?
+    var end: Double?
+}
+
 /// A frame effect that can be attached to ONE video clip (or, via a command, to all clips).
 /// Mirrors the frame subset of `NativeOp` so a per-clip chain can be replayed by
 /// `FrameRenderer` without touching other clips.
@@ -178,6 +185,9 @@ struct VideoClip: Codable, Equatable, Sendable, Identifiable {
     var audioFadeIn: Double = 0
     var audioFadeOut: Double = 0
     var effects: [ClipEffect] = []
+    /// Parallel to `effects`. Missing on older projects. `id` is the registry effect id;
+    /// start/end are the optional active window in project seconds (end exclusive).
+    var effectTags: [EffectTag]? = nil
     /// Stacked `audio_effect` ops on this clip's original audio. Optional so older
     /// project.json files (no key) still decode.
     var audioEffects: [AudioEffectOp]? = nil
@@ -185,6 +195,15 @@ struct VideoClip: Codable, Equatable, Sendable, Identifiable {
     /// Captions in SOURCE time, attached to the asset range (they follow trim/split/speed
     /// through the explicit mapping in `EditorProject.projectCaptions()`).
     var captions: [CaptionCue] = []
+
+    /// Windows aligned with `effects`. Nil means the effect covers the whole clip.
+    var effectWindows: [Range<Double>?] {
+        effects.indices.map { index in
+            guard let tags = effectTags, index < tags.count,
+                  let start = tags[index].start, let end = tags[index].end, end > start else { return nil }
+            return start..<end
+        }
+    }
 
     var sourceDuration: CMTime { CMTimeSubtract(sourceEnd.cmTime, sourceStart.cmTime) }
     /// Duration on the project timeline (source duration / speed).

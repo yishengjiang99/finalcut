@@ -55,147 +55,14 @@ describe('Tools Module', () => {
     expect(speedTool.function.parameters.required).toContain('speed');
   });
 
-  it('has adjust_audio_volume tool', () => {
-    const volumeTool = tools.find(t => t.function.name === 'adjust_audio_volume');
-    expect(volumeTool).toBeDefined();
-    expect(volumeTool.function.parameters.required).toContain('volume');
-  });
-
-  it('has audio_fade tool', () => {
-    const fadeTool = tools.find(t => t.function.name === 'audio_fade');
-    expect(fadeTool).toBeDefined();
-    expect(fadeTool.function.parameters.required).toContain('type');
-    expect(fadeTool.function.parameters.required).toContain('duration');
-  });
-
-  it('has audio_highpass tool', () => {
-    const highpassTool = tools.find(t => t.function.name === 'audio_highpass');
-    expect(highpassTool).toBeDefined();
-    expect(highpassTool.function.parameters.required).toContain('frequency');
-  });
-
-  it('has audio_lowpass tool', () => {
-    const lowpassTool = tools.find(t => t.function.name === 'audio_lowpass');
-    expect(lowpassTool).toBeDefined();
-    expect(lowpassTool.function.parameters.required).toContain('frequency');
-  });
-
-  it('has audio_echo tool', () => {
-    const echoTool = tools.find(t => t.function.name === 'audio_echo');
-    expect(echoTool).toBeDefined();
-    expect(echoTool.function.parameters.required).toContain('delay');
-    expect(echoTool.function.parameters.required).toContain('decay');
-  });
-
-  it('has adjust_bass tool', () => {
-    const bassTool = tools.find(t => t.function.name === 'adjust_bass');
-    expect(bassTool).toBeDefined();
-    expect(bassTool.function.parameters.required).toContain('gain');
-  });
-
-  it('has adjust_treble tool', () => {
-    const trebleTool = tools.find(t => t.function.name === 'adjust_treble');
-    expect(trebleTool).toBeDefined();
-    expect(trebleTool.function.parameters.required).toContain('gain');
-  });
-
-  it('has audio_equalizer tool', () => {
-    const equalizerTool = tools.find(t => t.function.name === 'audio_equalizer');
-    expect(equalizerTool).toBeDefined();
-    expect(equalizerTool.function.parameters.required).toContain('frequency');
-    expect(equalizerTool.function.parameters.required).toContain('gain');
-  });
-
-  it('has normalize_audio tool', () => {
-    const normalizeTool = tools.find(t => t.function.name === 'normalize_audio');
-    expect(normalizeTool).toBeDefined();
-    expect(normalizeTool.function.parameters.required).toContain('target');
-  });
-
-  it('has audio_delay tool', () => {
-    const delayTool = tools.find(t => t.function.name === 'audio_delay');
-    expect(delayTool).toBeDefined();
-    expect(delayTool.function.parameters.required).toContain('delay');
-  });
-
-  it('has audio_chorus tool', () => {
-    const chorusTool = tools.find(t => t.function.name === 'audio_chorus');
-    expect(chorusTool).toBeDefined();
-    expect(chorusTool.function.description).toContain('chorus');
-  });
-
-  it('has audio_flanger tool', () => {
-    const flangerTool = tools.find(t => t.function.name === 'audio_flanger');
-    expect(flangerTool).toBeDefined();
-    expect(flangerTool.function.description).toContain('flanger');
-  });
-
-  it('has audio_phaser tool', () => {
-    const phaserTool = tools.find(t => t.function.name === 'audio_phaser');
-    expect(phaserTool).toBeDefined();
-    expect(phaserTool.function.description).toContain('phaser');
-  });
-
-  it('has audio_vibrato tool', () => {
-    const vibratoTool = tools.find(t => t.function.name === 'audio_vibrato');
-    expect(vibratoTool).toBeDefined();
-    expect(vibratoTool.function.description).toContain('vibrato');
-  });
-
-  it('has audio_tremolo tool', () => {
-    const tremoloTool = tools.find(t => t.function.name === 'audio_tremolo');
-    expect(tremoloTool).toBeDefined();
-    expect(tremoloTool.function.description).toContain('tremolo');
-  });
-
-  it('has audio_compressor tool', () => {
-    const compressorTool = tools.find(t => t.function.name === 'audio_compressor');
-    expect(compressorTool).toBeDefined();
-    expect(compressorTool.function.description).toContain('compression');
-  });
-
-  it('has audio_dynamic_normalize tool', () => {
-    const dynamicNormalizeTool = tools.find(t => t.function.name === 'audio_dynamic_normalize');
-    expect(dynamicNormalizeTool).toBeDefined();
-    expect(dynamicNormalizeTool.function.description).toContain('classical');
-    expect(dynamicNormalizeTool.function.parameters.properties.mode.enum).toEqual(['dynaudnorm', 'compand']);
-  });
-
-  it('has audio_gate tool', () => {
-    const gateTool = tools.find(t => t.function.name === 'audio_gate');
-    expect(gateTool).toBeDefined();
-    expect(gateTool.function.description).toContain('gate');
-  });
-
-  it('has audio_stereo_widen tool', () => {
-    const stereoTool = tools.find(t => t.function.name === 'audio_stereo_widen');
-    expect(stereoTool).toBeDefined();
-    expect(stereoTool.function.description).toContain('stereo');
-  });
-
-  it('has audio_reverse tool', () => {
-    const reverseTool = tools.find(t => t.function.name === 'audio_reverse');
-    expect(reverseTool).toBeDefined();
-    expect(reverseTool.function.description.toLowerCase()).toContain('reverse');
-  });
-
-  it('has audio_limiter tool', () => {
-    const limiterTool = tools.find(t => t.function.name === 'audio_limiter');
-    expect(limiterTool).toBeDefined();
-    expect(limiterTool.function.description).toContain('limiter');
-  });
-
-  it('has audio_silence_remove tool', () => {
-    const silenceTool = tools.find(t => t.function.name === 'audio_silence_remove');
-    expect(silenceTool).toBeDefined();
-    expect(silenceTool.function.description).toContain('silence');
-  });
-
-  it('has audio_pan tool', () => {
-    const panTool = tools.find(t => t.function.name === 'audio_pan');
-    expect(panTool).toBeDefined();
-    expect(panTool.function.parameters.required).toContain('pan');
-    expect(panTool.function.description.toLowerCase()).toContain('pan');
+  it('collapsed the single-purpose audio and color tools into apply_effect', () => {
+    const names = tools.map(t => t.function.name);
+    for (const legacy of ['adjust_audio_volume', 'audio_fade', 'audio_highpass', 'audio_echo', 'adjust_bass', 'adjust_brightness', 'adjust_hue', 'adjust_saturation', 'apply_color_filter', 'adjust_contrast']) {
+      expect(names).not.toContain(legacy);
+    }
+    expect(names).toEqual(expect.arrayContaining(['apply_effect', 'clear_effect', 'list_effects']));
+    const apply = tools.find(t => t.function.name === 'apply_effect');
+    expect(apply.function.parameters.required).toEqual(['target', 'effect']);
   });
 
   it('has resize_video_preset tool', () => {
@@ -205,27 +72,6 @@ describe('Tools Module', () => {
     expect(presetTool.function.parameters.properties.preset.enum).toEqual([
       '9:16', '16:9', '1:1', '2:3', '3:2'
     ]);
-  });
-
-  it('has adjust_brightness tool', () => {
-    const brightnessTool = tools.find(t => t.function.name === 'adjust_brightness');
-    expect(brightnessTool).toBeDefined();
-    expect(brightnessTool.function.parameters.required).toContain('brightness');
-    expect(brightnessTool.function.description).toContain('brightness');
-  });
-
-  it('has adjust_hue tool', () => {
-    const hueTool = tools.find(t => t.function.name === 'adjust_hue');
-    expect(hueTool).toBeDefined();
-    expect(hueTool.function.parameters.required).toContain('degrees');
-    expect(hueTool.function.description).toContain('hue');
-  });
-
-  it('has adjust_saturation tool', () => {
-    const saturationTool = tools.find(t => t.function.name === 'adjust_saturation');
-    expect(saturationTool).toBeDefined();
-    expect(saturationTool.function.parameters.required).toContain('saturation');
-    expect(saturationTool.function.description).toContain('saturation');
   });
 
   it('has get_video_dimensions tool', () => {

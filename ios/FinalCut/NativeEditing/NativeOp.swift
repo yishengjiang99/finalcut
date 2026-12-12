@@ -198,6 +198,7 @@ enum NativeToolParser {
         "crop_video", "rotate_video", "flip_video_horizontal", "flip_video_vertical", "resize_video",
         "resize_video_preset", "adjust_brightness", "adjust_contrast", "adjust_saturation", "adjust_hue",
         "apply_color_filter", "add_text", "convert_image_format", "get_video_dimensions", "get_supported_formats",
+        "apply_effect", "clear_effect", "list_effects",
         "channel_mixer", "color_adjust", "apply_filter", "stylize", "blur_sharpen",
         "lut", "vignette_grain", "segment",
     ]

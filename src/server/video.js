@@ -21,6 +21,7 @@ import {
   applyTrim,
   assertOperationSupported,
   buildVisualFilter,
+  applyEffectFilters,
   resizeFilter,
   processImageToFile,
   audioFadeNeedsDuration,
@@ -616,10 +617,29 @@ router.post('/api/process-video', videoProcessLimiter, requireAuthenticatedUser,
 
     case 'apply_color_filter':
     case 'adjust_contrast':
+    case 'color_controls':
     case 'flip_video_vertical':
     case 'apply_edits':
       try {
         command = command.videoFilters(buildVisualFilter(operation, parsedArgs, 'video')).audioCodec('copy');
+      } catch (error) {
+        fs.unlink(tmpStreamInputPath).catch(() => {});
+        return res.status(error.statusCode || 400).json(
+          error instanceof OpValidationError ? error.toJSON() : { error: error.message, code: 'invalid_arguments' }
+        );
+      }
+      break;
+
+    case 'apply_effect':
+      try {
+        const { resolved, filter } = applyEffectFilters(parsedArgs, { mediaType: 'video' });
+        if (!filter) {
+          fs.unlink(tmpStreamInputPath).catch(() => {});
+          return res.status(400).json({ error: `Effect "${resolved.effect}" is not available on this path`, code: 'invalid_arguments' });
+        }
+        command = resolved.channel === 'audio'
+          ? command.audioFilters(filter).videoCodec('copy')
+          : command.videoFilters(filter).audioCodec('copy');
       } catch (error) {
         fs.unlink(tmpStreamInputPath).catch(() => {});
         return res.status(error.statusCode || 400).json(
