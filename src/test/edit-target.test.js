@@ -76,10 +76,6 @@ describe('timeline edit scope', () => {
       range: { start: 1, end: 4 },
       speed: 0.5,
     })).toBeNull();
-    expect(validateTimelineToolArguments('set_clip_effect', {
-      target: { project: true },
-      effect: { kind: 'flip_horizontal' },
-    })).toBeNull();
     expect(validateTimelineToolArguments('set_audio_clip_volume', {
       target: { trackId: track },
       volume: 0.2,
@@ -114,10 +110,10 @@ describe('timeline edit scope', () => {
     expect(validateTimelineToolArguments('set_clip_speed', {
       clipId: clip, target: { project: true }, speed: 2,
     })).toMatch(/conflicts with target/);
-    expect(validateTimelineToolArguments('set_clip_effect', {
+    expect(validateTimelineToolArguments('set_clip_speed', {
       target: { clipId: clip },
       range: { start: 3, end: 3 },
-      effect: { kind: 'flip_horizontal' },
+      speed: 2,
     })).toMatch(/greater than/);
     expect(validateEditScope('set_clip_effect', {})).toBeNull();
     expect(validateEditScope('trim_video_clip', {})).toBeNull();
@@ -165,11 +161,11 @@ describe('catalog counts and snapshots stay compatible', () => {
   it('does not add or remove tools', () => {
     expect(IOS_TIMELINE_TOOL_NAMES).toHaveLength(32);
     expect(IOS_GROUPED_TOOLS).toHaveLength(9);
-    expect(tools).toHaveLength(50);
+    expect(tools).toHaveLength(25);
     const web = JSON.parse(snapshot('web-no-ua'));
-    expect(web.schema.tools).toHaveLength(50);
+    expect(web.schema.tools).toHaveLength(25);
     expect(JSON.parse(snapshot('ios-build10')).schema.tools).toHaveLength(22);
-    expect(JSON.parse(snapshot('cfnetwork-build11')).schema.tools).toHaveLength(50);
+    expect(JSON.parse(snapshot('cfnetwork-build11')).schema.tools).toHaveLength(25);
   });
 
   it('leaves the web and pre-timeline snapshots byte-identical', () => {
@@ -189,10 +185,14 @@ describe('catalog counts and snapshots stay compatible', () => {
     // Web tools keep their own parameters. `normalize_audio.target` is a loudness
     // number, not the edit-scope object.
     for (const tool of tools) {
+      if (tool.function.name === 'apply_effect' || tool.function.name === 'clear_effect') continue;
       const target = tool.function.parameters.properties?.target;
       expect(target?.properties?.clipId, tool.function.name).toBeUndefined();
       expect(target?.properties?.project, tool.function.name).toBeUndefined();
     }
+    const apply = tools.find(t => t.function.name === 'apply_effect');
+    expect(apply.function.parameters.properties.target).toBe(EDIT_TARGET_SCHEMA);
+    expect(apply.function.parameters.properties.range).toBe(EDIT_RANGE_SCHEMA);
     const timeline = buildToolsSchema({ userAgent: 'FinalCap-iOS/14' });
     const speed = timeline.tools.find(t => t.function.name === 'set_clip_speed');
     expect(speed.function.parameters.properties.target.properties).toHaveProperty('project');

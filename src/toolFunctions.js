@@ -20,6 +20,7 @@ import { SUPPORTED_VIDEO_CODECS, SUPPORTED_AUDIO_BITRATES, PHOTO_OUTPUT_FORMATS 
 import { CLI_MIME_TYPES } from './wasm/ops/multi.js';
 import { requestUploadConsent, UploadDeclinedError, getCloudCaptions } from './engineMode.js';
 import { dedupeSrtCues, translatedTrackWithoutDuplicates, parseSrtCues } from './server/captionHelpers.js';
+import { listEffects, resolveApplyEffect, resolveClearEffect } from './effects/effectModel.js';
 
 // Aspect ratio presets for social media platforms
 const ASPECT_RATIO_PRESETS = {
@@ -1591,6 +1592,44 @@ export const toolFunctions = {
     } catch (error) {
       addMessage({ text: 'Error running FFmpeg: ' + error.message });
       return 'Failed to run FFmpeg: ' + error.message;
+    }
+  },
+
+  apply_effect: async (args, videoFileData, setVideoFileData, addMessage) => {
+    try {
+      const resolved = resolveApplyEffect(args || {});
+      const callArgs = { ...resolved.args };
+      if (resolved.range) callArgs.range = resolved.range;
+      const note = Object.keys(resolved.clamped).length
+        ? ` (clamped ${Object.entries(resolved.clamped).map(([name, span]) => `${name} ${span.from}→${span.to}`).join(', ')})`
+        : '';
+      return await runVisualEdit(resolved.operation, callArgs, videoFileData, setVideoFileData, addMessage, `${resolved.summary}${note}`);
+    } catch (error) {
+      addMessage({ text: 'Error applying effect: ' + error.message });
+      return 'Failed to apply effect: ' + error.message;
+    }
+  },
+
+  clear_effect: async (args, _videoFileData, _setVideoFileData, addMessage) => {
+    try {
+      const resolved = resolveClearEffect(args || {});
+      const text = resolved.effect ? `Cleared ${resolved.effect}.` : 'Cleared effects.';
+      addMessage({ text });
+      return text;
+    } catch (error) {
+      addMessage({ text: 'Error clearing effect: ' + error.message });
+      return 'Failed to clear effect: ' + error.message;
+    }
+  },
+
+  list_effects: async (args, _videoFileData, _setVideoFileData, addMessage) => {
+    try {
+      const effects = listEffects({ category: args?.category });
+      addMessage({ text: `Effects: ${effects.map(effect => effect.id).join(', ')}` });
+      return JSON.stringify({ effects });
+    } catch (error) {
+      addMessage({ text: 'Error listing effects: ' + error.message });
+      return 'Failed to list effects: ' + error.message;
     }
   },
 

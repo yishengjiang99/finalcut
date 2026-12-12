@@ -8,7 +8,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
-import { tools } from '../tools.js';
+import { loadEffectRegistry } from '../../scripts/generate-effect-catalog.js';
 import {
   OpValidationError,
   applyOperation,
@@ -42,31 +42,29 @@ function codeOf(fn) {
   return null;
 }
 
-describe('audio_fade tool definition', () => {
-  const fade = () => tools.find(t => t.function.name === 'audio_fade').function.parameters;
+describe('fade effect definition', () => {
+  const fade = () => loadEffectRegistry().effects.find(effect => effect.id === 'fade');
 
   it('declares start as an optional non-negative number with a description', () => {
-    const { properties, required } = fade();
-    expect(properties.start).toMatchObject({ type: 'number', minimum: 0 });
-    expect(properties.start.description).toMatch(/seconds/);
-    expect(properties.start.description).toMatch(/clip length - duration/);
-    expect(required).toEqual(['type', 'duration']);
-    expect(required).not.toContain('start');
+    const params = Object.fromEntries(fade().params.map(param => [param.name, param]));
+    expect(params.start).toMatchObject({ type: 'number', min: 0, required: false });
+    expect(params.start.description).toMatch(/seconds/);
+    expect(params.start.description).toMatch(/clip length - duration/);
+    expect(params.type.required).toBe(true);
+    expect(params.duration.required).toBe(true);
   });
 
-  it('only adds start (type/duration unchanged)', () => {
-    const { properties } = fade();
-    expect(Object.keys(properties)).toEqual(['type', 'duration', 'start']);
-    expect(properties.type.enum).toEqual(['in', 'out']);
-    expect(properties.duration).toEqual({ type: 'number', description: 'Duration of the fade effect in seconds.', default: 3 });
+  it('keeps type, duration, and start', () => {
+    expect(fade().params.map(param => param.name)).toEqual(['type', 'duration', 'start']);
+    expect(fade().params.find(param => param.name === 'type').enum).toEqual(['in', 'out']);
+    expect(fade().params.find(param => param.name === 'duration').default).toBe(3);
   });
 
-  it('the committed v1 schema documents start and stays schemaVersion "1"', () => {
+  it('the committed schema stays schemaVersion "1" and fade is an effect, not a tool', () => {
     const schema = JSON.parse(readFileSync(schemaFile, 'utf8'));
     expect(schema.schemaVersion).toBe('1');
-    const fadeTool = schema.tools.find(t => t.function.name === 'audio_fade');
-    expect(fadeTool.function.parameters.properties.start).toEqual(fade().properties.start);
-    expect(fadeTool.function.parameters.required).not.toContain('start');
+    expect(schema.tools.find(tool => tool.function.name === 'audio_fade')).toBeUndefined();
+    expect(schema.tools.find(tool => tool.function.name === 'apply_effect')).toBeDefined();
   });
 });
 

@@ -1,0 +1,197 @@
+{
+  "index": "Effect index (use apply_effect / clear_effect; call list_effects for parameters): audio: bass, chorus, compressor, delay, dynamic_normalize, echo, equalizer, fade, flanger, gate, highpass, limiter, lowpass, normalize, pan, phaser, reverse, silence_remove, stereo_widen, treble, tremolo, vibrato, volume | color: brightness, color_controls, color_filter, contrast, hue, saturation | visual: crop, flip_horizontal, flip_vertical, rotate",
+  "effectIds": [
+    "bass",
+    "brightness",
+    "chorus",
+    "color_controls",
+    "color_filter",
+    "compressor",
+    "contrast",
+    "crop",
+    "delay",
+    "dynamic_normalize",
+    "echo",
+    "equalizer",
+    "fade",
+    "flanger",
+    "flip_horizontal",
+    "flip_vertical",
+    "gate",
+    "highpass",
+    "hue",
+    "limiter",
+    "lowpass",
+    "normalize",
+    "pan",
+    "phaser",
+    "reverse",
+    "rotate",
+    "saturation",
+    "silence_remove",
+    "stereo_widen",
+    "treble",
+    "tremolo",
+    "vibrato",
+    "volume"
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "apply_effect",
+        "description": "Apply one audio, color, or visual effect from the shared effect index. Set target to a clipId, a trackId, or project: true. params are that effect's parameters (numbers outside min/max are clamped; unknown names are rejected). range is an optional { start, end } window in seconds. Call list_effects when you need parameter names or limits. Out of range values are clamped.",
+        "parameters": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "What this edit applies to. Set exactly one of clipId (one clip), trackId (every clip on that audio track), or project:true (the whole project). Video edits accept clipId or project, not trackId. Omit target to keep using the tool's own clipId or trackId.",
+              "properties": {
+                "clipId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Stable clip ID (video or audio, depending on the tool). Never invent an ID."
+                },
+                "trackId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Stable audio-track ID. Never invent an ID. Not valid on video-clip edits (speed, picture, original camera audio)."
+                },
+                "project": {
+                  "type": "boolean",
+                  "description": "true targets the entire project (every video clip for a picture/speed edit, every audio clip or track for an audio edit). false is invalid."
+                }
+              }
+            },
+            "effect": {
+              "type": "string",
+              "description": "Effect id from the effect index (for example volume, brightness, color_filter, fade)."
+            },
+            "params": {
+              "type": "object",
+              "description": "Parameters for that effect. Omitted keys use the effect default. Unknown keys are rejected.",
+              "additionalProperties": true
+            },
+            "range": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Optional project-timeline window in seconds. The edit applies only where the target overlaps [start, end). Omit to edit the whole target. A window past the end of the target is clamped; a window that misses the target is rejected. Do not split, edit, and rejoin to limit an edit to a time range — pass range on the edit.",
+              "properties": {
+                "start": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Window start in PROJECT-timeline seconds (inclusive)."
+                },
+                "end": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Window end in PROJECT-timeline seconds. Must be greater than start."
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ]
+            }
+          },
+          "required": [
+            "target",
+            "effect"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "clear_effect",
+        "description": "Remove effects from a clip, an audio track, or the whole project. Omit effect to clear every effect on the target. Pass effect to clear only that id. range limits the clear to effects whose window overlaps { start, end }; effects with no window stay.",
+        "parameters": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "What this edit applies to. Set exactly one of clipId (one clip), trackId (every clip on that audio track), or project:true (the whole project). Video edits accept clipId or project, not trackId. Omit target to keep using the tool's own clipId or trackId.",
+              "properties": {
+                "clipId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Stable clip ID (video or audio, depending on the tool). Never invent an ID."
+                },
+                "trackId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "Stable audio-track ID. Never invent an ID. Not valid on video-clip edits (speed, picture, original camera audio)."
+                },
+                "project": {
+                  "type": "boolean",
+                  "description": "true targets the entire project (every video clip for a picture/speed edit, every audio clip or track for an audio edit). false is invalid."
+                }
+              }
+            },
+            "effect": {
+              "type": "string",
+              "description": "Optional effect id. Omit to clear every effect on the target."
+            },
+            "range": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Optional project-timeline window in seconds. The edit applies only where the target overlaps [start, end). Omit to edit the whole target. A window past the end of the target is clamped; a window that misses the target is rejected. Do not split, edit, and rejoin to limit an edit to a time range — pass range on the edit.",
+              "properties": {
+                "start": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Window start in PROJECT-timeline seconds (inclusive)."
+                },
+                "end": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Window end in PROJECT-timeline seconds. Must be greater than start."
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ]
+            }
+          },
+          "required": [
+            "target"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_effects",
+        "description": "List effects the editor can apply, with parameter names, types, defaults, and min/max/enum limits. Optional category filters to audio, color, or visual. Names in the system prompt are exactly these ids.",
+        "parameters": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "category": {
+              "type": "string",
+              "enum": [
+                "audio",
+                "color",
+                "visual"
+              ],
+              "description": "Optional category filter."
+            }
+          },
+          "required": []
+        }
+      }
+    }
+  ]
+}

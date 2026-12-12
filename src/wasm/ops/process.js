@@ -230,6 +230,8 @@ export function buildVisualFilter(operation, args = {}, { isPhoto = false, fontF
       return `hue=h=${num(args.degrees, 'degrees', { min: -360, max: 360 })}`;
     case 'adjust_saturation':
       return `eq=saturation=${num(args.saturation, 'saturation', { min: 0, max: 3 })}`;
+    case 'color_controls':
+      return `eq=brightness=${num(args.brightness, 'brightness', { min: -1, max: 1 })}:contrast=${num(args.contrast, 'contrast', { min: 0, max: 2 })}:saturation=${num(args.saturation, 'saturation', { min: 0, max: 2 })}`;
     case 'apply_color_filter':
       return buildColorFilter(args);
     case 'convert_image_format':
@@ -380,7 +382,7 @@ export function buildProcessArgs(operation, args = {}, io = {}) {
 
   if (isPhoto) {
     const { imageTarget } = resolveOutput(operation, args, { isPhoto, imageFormat });
-    const filter = buildVisualFilter(operation, args, { isPhoto: true, fontFile });
+    const filter = withTimeRange(buildVisualFilter(operation, args, { isPhoto: true, fontFile }), args.range);
     return [
       ...head, '-i', input,
       ...(filter && filter !== 'null' ? ['-vf', filter] : []),
@@ -422,11 +424,18 @@ export function buildProcessArgs(operation, args = {}, io = {}) {
     return [...head, '-i', input, '-vn', '-c:a', AUDIO_ENCODERS[format], ...(lossless ? [] : ['-b:a', bitrate]), output];
   }
 
-  const audioFilter = buildAudioFilter(operation, args, { duration });
+  const audioFilter = withTimeRange(buildAudioFilter(operation, args, { duration }), args.range);
   if (audioFilter) return [...head, '-i', input, '-af', audioFilter, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', output];
 
-  const videoFilter = buildVisualFilter(operation, args, { fontFile });
+  const videoFilter = withTimeRange(buildVisualFilter(operation, args, { fontFile }), args.range);
   if (videoFilter) return [...head, '-i', input, '-vf', videoFilter, ...cap, ...X264, '-c:a', 'copy', '-movflags', '+faststart', output];
 
   throw new OpArgsError(`Unknown operation: ${operation}`, 'unknown_operation');
+}
+
+/** Optional apply_effect window. end is exclusive. */
+function withTimeRange(filter, range) {
+  if (!range || !filter || filter === 'null' || typeof range.start !== 'number' || typeof range.end !== 'number') return filter;
+  const enable = `enable='between(t,${range.start},${range.end})'`;
+  return filter.split(',').map(part => (part.includes('=') ? `${part}:${enable}` : `${part}=${enable}`)).join(',');
 }

@@ -54,7 +54,7 @@ export const EDIT_SCOPE_PROPERTIES = deepFreeze({
 /**
  * Timeline tools that accept target + range, and how a missing target is read.
  * `legacy` is the pre-existing id argument. `allowOmit` means "no id and no
- * target" still means every clip (set_clip_effect). `domain` rejects a target
+ * target" still means every clip. `domain` rejects a target
  * kind the tool cannot apply (a video edit has no track id).
  */
 export const RANGED_EDIT_TOOLS = deepFreeze({

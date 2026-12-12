@@ -11,6 +11,7 @@ import {
 import { enqueueChatInteraction } from '../db.js';
 import { PHOTO_SUPPORTED_OPS, PHOTO_OUTPUT_FORMATS, COLOR_FILTER_PRESETS } from './ffmpegOps.js';
 import { buildToolsSchema, mediaTypesForTool, offeredToolsFor, toolsForMediaType } from './toolsSchema.js';
+import { EFFECT_INDEX_PROMPT } from '../effects/effectModel.js';
 import {
   CLIENT_SCHEMA_VERSION,
   CLIENT_EXECUTION_INSTRUCTIONS,
@@ -45,7 +46,7 @@ import {
 import { isIosClient, parseFinalCapIosUserAgent } from './clientInfo.js';
 import { CAPTION_STYLE_GUIDANCE } from '../lyricShared.js';
 import { issueTurnToken, turnIdFor } from './turnToken.js';
-import { filterToolsForUserAgent, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
+import { filterToolsForUserAgent, EFFECT_REGISTRY_MIN_BUILD, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
@@ -162,21 +163,27 @@ const ROLE =
   'You cannot undo or redo: no tool does it, and calling other tools to rebuild an earlier version is not an undo. ' +
   'When the user asks to undo, redo or go back to an earlier version, tell them to tap the Undo button in the editor, and say nothing was changed.';
 
-const PHOTO_TOOL_HINTS =
-  'Tools with "video" in their name, such as crop_video and rotate_video, edit a photo the same way. ' +
-  'Color looks such as "red filter", "sepia" or "black and white" use apply_color_filter. ' +
-  `To change the file format of a photo use convert_image_format (${PHOTO_OUTPUT_FORMATS.join(', ')}), never convert_video_format.`;
+function photoToolHints(effectIndex) {
+  const color = effectIndex
+    ? 'Color looks such as "red filter", "sepia" or "black and white" use apply_effect with effect color_filter. '
+    : 'Color looks such as "red filter", "sepia" or "black and white" use apply_color_filter. ';
+  return 'Tools with "video" in their name, such as crop_video and rotate_video, edit a photo the same way. ' +
+    color +
+    `To change the file format of a photo use convert_image_format (${PHOTO_OUTPUT_FORMATS.join(', ')}), never convert_video_format.`;
+}
 
-const PHOTO_STILL_VIDEO_HINTS =
-  PHOTO_TOOL_HINTS + ' ' +
-  'If the user asks for a caption (text overlay or lyric captions), a soundtrack, a trim, a speed change, or any other edit that needs a timeline, call that tool: ' +
-  'the client first turns the photo into a still video. Duration is what they asked for, else the soundtrack length, else 10 seconds, and export is a video. ' +
-  'Do not say captions or soundtracks are unavailable for photos.';
+function photoStillVideoHints(effectIndex) {
+  return photoToolHints(effectIndex) + ' ' +
+    'If the user asks for a caption (text overlay or lyric captions), a soundtrack, a trim, a speed change, or any other edit that needs a timeline, call that tool: ' +
+    'the client first turns the photo into a still video. Duration is what they asked for, else the soundtrack length, else 10 seconds, and export is a video. ' +
+    'Do not say captions or soundtracks are unavailable for photos.';
+}
 
-const PHOTO_REFUSE_TIMELINE_HINTS =
-  PHOTO_TOOL_HINTS + ' ' +
-  'Trimming, speed changes, audio edits, captions and transitions need a timeline or a soundtrack, so they do not exist for a photo: ' +
-  'say so briefly instead of calling a tool or looking for a workaround.';
+function photoRefuseTimelineHints(effectIndex) {
+  return photoToolHints(effectIndex) + ' ' +
+    'Trimming, speed changes, audio edits, captions and transitions need a timeline or a soundtrack, so they do not exist for a photo: ' +
+    'say so briefly instead of calling a tool or looking for a workaround.';
+}
 
 /** Media type a streaming client declared ("video" | "image" | "audio"), or null when absent or unknown. */
 export function streamingMediaType(media) {
@@ -188,8 +195,8 @@ export function streamingMediaType(media) {
  * What the model is told about the current media. `mediaType` is "video" | "image" | "audio",
  * "none" when nothing is attached, or null when the client did not say (older clients).
  */
-function mediaGuidance(mediaType, { ffmpegFallback = false, stillVideoFromPhotos = false } = {}) {
-  const photoHints = stillVideoFromPhotos ? PHOTO_STILL_VIDEO_HINTS : PHOTO_REFUSE_TIMELINE_HINTS;
+function mediaGuidance(mediaType, { ffmpegFallback = false, stillVideoFromPhotos = false, effectIndex = true } = {}) {
+  const photoHints = stillVideoFromPhotos ? photoStillVideoHints(effectIndex) : photoRefuseTimelineHints(effectIndex);
   if (mediaType === 'none') return '';
   if (mediaType === 'video') return 'Current media: a video.';
   if (mediaType === 'audio') return 'Current media: an audio file.';
@@ -207,7 +214,7 @@ function mediaGuidance(mediaType, { ffmpegFallback = false, stillVideoFromPhotos
       : ffmpegFallback ? ` These photo limits take priority over the routing rule below: never call ${FFMPEG_CLI_TOOL_NAME} on a photo.` : '');
 }
 
-export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, stillVideoFromPhotos = false, speechAnswers = false } = {}) {
+export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, stillVideoFromPhotos = false, speechAnswers = false, effectIndex = true } = {}) {
   // The FFmpeg fallback handles videos and audio only, so it is never described for a photo.
   const fallbackGuidance = mediaType === 'image' || mediaType === 'none' ? ''
     : ffmpegFallback === 'filter_graph' ? RUN_FILTER_GRAPH_GUIDANCE
@@ -219,8 +226,9 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     // Speech questions are not small talk: the audio is readable via read_speech.
     // Omitted unless that tool is offered, so web and older iOS builds are unchanged.
     speechAnswers ? SPEECH_ANSWER_GUIDANCE : '',
-    mediaGuidance(mediaType, { ffmpegFallback: fallbackGuidance ? ffmpegFallback : false, stillVideoFromPhotos }),
+    mediaGuidance(mediaType, { ffmpegFallback: fallbackGuidance ? ffmpegFallback : false, stillVideoFromPhotos, effectIndex }),
     fallbackGuidance,
+    effectIndex ? EFFECT_INDEX_PROMPT : '',
     'When a request needs several edits, emit one tool call per edit, in the order they should be applied. ' +
     'The calls run sequentially and each one operates on the output of the one before it, so work out the arguments of later calls ' +
     'from the result you expect from earlier ones: after a crop to 800x600 the frame is 800x600 and later coordinates are relative to it; ' +
@@ -548,7 +556,8 @@ export async function handleClientExecution(req, res, userId, profile = null) {
     contextLines.push(`Tool-call limit (${MAX_TOOL_ROUNDS} rounds) reached for this turn: do not call tools; give the final answer now.`);
   }
   const speechAnswers = offeredTools.some(t => t.function.name === READ_SPEECH_TOOL_NAME);
-  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos, speechAnswers });
+  const effectIndex = offeredTools.some(t => t.function.name === 'apply_effect');
+  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos, speechAnswers, effectIndex });
   const systemMessage = { role: 'system', content: `${baseSystem.content}\n\n${stableLines.join('\n')}` };
 
   const modelMessages = [systemMessage];
@@ -806,7 +815,8 @@ router.post('/api/chat', apiLimiter, requireAuthenticatedUser, requireInferenceA
     const hasTools = Array.isArray(clientBody.tools) && clientBody.tools.length > 0;
     const mediaType = hasTools ? streamingMediaType(clientMedia) : 'none';
     const speechAnswers = iosInfo.isFinalCapIos && iosInfo.build >= READ_SPEECH_MIN_BUILD && mediaType !== 'image' && mediaType !== 'none';
-    const systemMessage = buildSystemMessage({ ffmpegFallback: fallbackMode, mediaType, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos: iosInfo.isFinalCapIos && iosInfo.build >= STILL_VIDEO_PHOTOS_MIN_BUILD, speechAnswers });
+    const effectIndex = !iosInfo.isFinalCapIos || (Number.isSafeInteger(iosInfo.build) && iosInfo.build >= EFFECT_REGISTRY_MIN_BUILD);
+    const systemMessage = buildSystemMessage({ ffmpegFallback: fallbackMode, mediaType, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos: iosInfo.isFinalCapIos && iosInfo.build >= STILL_VIDEO_PHOTOS_MIN_BUILD, speechAnswers, effectIndex });
 
     debugChat('request', JSON.stringify({
       userId,

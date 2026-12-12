@@ -6,6 +6,26 @@ import Foundation
 /// engine for manual actions. Every command is validated against a copy first; a failed
 /// command leaves the project untouched (atomic), and a successful one returns the IDs it
 /// affected plus the new project duration for the tool result / UI.
+enum NamedAudioChange: Equatable, Sendable {
+    case volume(Double)
+    case fade(isIn: Bool, duration: Double)
+}
+
+/// Registry apply/clear. `target` and `range` are the shared edit-scope types.
+struct ApplyNamedEffect: Equatable, Sendable {
+    var target: EditTarget
+    var effectID: String
+    var clipEffect: ClipEffect?
+    var audio: NamedAudioChange?
+    var range: EditRange?
+}
+
+struct ClearNamedEffect: Equatable, Sendable {
+    var target: EditTarget
+    var effectID: String?
+    var range: EditRange?
+}
+
 enum ProjectCommand: Equatable, Sendable {
     // Assets / import
     case addAsset(MediaAsset)
@@ -21,6 +41,8 @@ enum ProjectCommand: Equatable, Sendable {
     case setVideoClipSpeed(clipID: UUID, speed: Double)
     case setVideoClipOriginalAudio(clipID: UUID, enabled: Bool, gain: Double?)
     case applyClipEffect(clipID: UUID?, effect: ClipEffect) // nil clipID = every clip
+    case applyNamedEffect(ApplyNamedEffect)
+    case clearNamedEffect(ClearNamedEffect)
     case applyAudioEffect(clipID: UUID, effect: AudioEffectOp)
     case setVideoClipTransition(clipID: UUID, transition: TransitionSpec)
     case setVideoClipFades(clipID: UUID, fadeIn: Double?, fadeOut: Double?)
@@ -164,12 +186,21 @@ enum ProjectCommandExecutor {
             if let clipID {
                 guard let index = p.clipIndex(clipID) else { throw bad("clip_not_found") }
                 p.videoClips[index].effects.removeAll()
+                p.videoClips[index].effectTags = []
                 result.affectedIDs = [clipID]
             } else {
-                for i in p.videoClips.indices { p.videoClips[i].effects.removeAll() }
+                for i in p.videoClips.indices {
+                    p.videoClips[i].effects.removeAll()
+                    p.videoClips[i].effectTags = []
+                }
                 result.affectedIDs = p.videoClips.map(\.id)
             }
             result.message = "effects cleared"
+
+        case .applyNamedEffect(let request):
+            result = try applyNamedEffect(request, to: &p)
+        case .clearNamedEffect(let request):
+            result = try clearNamedEffect(request, to: &p)
 
         case .reorderVideoClips(let orderedIDs):
             guard orderedIDs.count == p.videoClips.count, Set(orderedIDs) == Set(p.videoClips.map(\.id)) else {
@@ -459,6 +490,15 @@ enum ProjectCommandExecutor {
         return second.id
     }
 
+    private static func audioClipLocation(_ clipID: UUID, in project: EditorProject) -> (track: Int, clip: Int)? {
+        for track in project.audioTracks.indices {
+            if let clip = project.audioTracks[track].clips.firstIndex(where: { $0.id == clipID }) {
+                return (track, clip)
+            }
+        }
+        return nil
+    }
+
     static func mutateAudioClip(_ p: inout EditorProject, _ clipID: UUID, _ mutate: (inout AudioClip) -> Void) throws {
         for t in p.audioTracks.indices {
             if let c = p.audioTracks[t].clips.firstIndex(where: { $0.id == clipID }) {
@@ -467,5 +507,177 @@ enum ProjectCommandExecutor {
             }
         }
         throw bad("audio_clip_not_found")
+    }
+
+    private static func applyNamedEffect(_ request: ApplyNamedEffect, to p: inout EditorProject) throws -> ProjectCommandResult {
+        var result = ProjectCommandResult()
+        switch request.target.kind {
+        case .track(let trackID):
+            guard case .volume(let gain) = request.audio else { throw bad("invalid_arguments") }
+            guard (0...4).contains(gain) else { throw bad("gain 0-4") }
+            guard let index = p.audioTracks.firstIndex(where: { $0.id == trackID }) else { throw bad("audio_track_not_found") }
+            p.audioTracks[index].gain = gain
+            result.affectedIDs = [trackID]
+            result.message = "effect applied"
+        case .clip(let clipID):
+            if p.clip(clipID) != nil, let effect = request.clipEffect, request.range != nil {
+                let ids = try RangeEdit.applyVideo(clipIDs: [clipID], range: request.range, change: .effect(effect), to: &p)
+                tagEffects(ids, id: request.effectID, in: &p)
+                result.affectedIDs = ids
+            } else if p.clip(clipID) != nil, case .volume(let gain) = request.audio, request.range != nil {
+                result.affectedIDs = try RangeEdit.applyVideo(
+                    clipIDs: [clipID], range: request.range,
+                    change: .originalAudio(enabled: gain > 0, gain: gain), to: &p)
+            } else if let index = p.clipIndex(clipID) {
+                try applyNamedToVideo(&p.videoClips[index], request)
+                result.affectedIDs = [clipID]
+            } else if let located = audioClipLocation(clipID, in: p) {
+                try applyNamedAudio(&p.audioTracks[located.track].clips[located.clip], request)
+                result.affectedIDs = [clipID]
+            } else {
+                throw bad("clip_not_found")
+            }
+            result.message = "effect applied"
+        case .project:
+            if p.videoClips.isEmpty && p.audioTracks.allSatisfy(\.clips.isEmpty) { throw bad("invalid_arguments") }
+            for index in p.videoClips.indices { try applyNamedToVideo(&p.videoClips[index], request) }
+            if request.audio != nil {
+                for track in p.audioTracks.indices {
+                    for clip in p.audioTracks[track].clips.indices {
+                        try applyNamedAudio(&p.audioTracks[track].clips[clip], request)
+                    }
+                    if case .volume(let gain) = request.audio {
+                        guard (0...4).contains(gain) else { throw bad("gain 0-4") }
+                        p.audioTracks[track].gain = gain
+                    }
+                }
+            }
+            result.affectedIDs = p.videoClips.map(\.id)
+            result.message = "effect applied"
+        }
+        return result
+    }
+
+    /// The shared range splitter appends the effect. Record the registry id on that last effect.
+    private static func tagEffects(_ ids: [UUID], id: String, in project: inout EditorProject) {
+        for clipID in ids {
+            guard let index = project.clipIndex(clipID) else { continue }
+            var clip = project.videoClips[index]
+            if clip.effectTags == nil {
+                clip.effectTags = Array(repeating: EffectTag(id: ""), count: max(0, clip.effects.count - 1))
+            }
+            if (clip.effectTags?.count ?? 0) < clip.effects.count {
+                clip.effectTags?.append(EffectTag(id: id, start: nil, end: nil))
+            }
+            project.videoClips[index] = clip
+        }
+    }
+
+    private static func applyNamedToVideo(_ clip: inout VideoClip, _ request: ApplyNamedEffect) throws {
+        if let audio = request.audio {
+            switch audio {
+            case .volume(let gain):
+                guard (0...4).contains(gain) else { throw bad("gain 0-4") }
+                clip.audioGain = gain
+                clip.originalAudioEnabled = gain > 0
+            case .fade(let isIn, let duration):
+                guard duration >= 0 else { throw bad("fade_negative") }
+                if isIn { clip.audioFadeIn = duration } else { clip.audioFadeOut = duration }
+            }
+        }
+        if let effect = request.clipEffect {
+            if clip.effectTags == nil {
+                clip.effectTags = Array(repeating: EffectTag(id: ""), count: clip.effects.count)
+            }
+            clip.effects.append(effect)
+            clip.effectTags?.append(EffectTag(id: request.effectID, start: request.range?.start, end: request.range?.end))
+        }
+    }
+
+    private static func applyNamedAudio(_ clip: inout AudioClip, _ request: ApplyNamedEffect) throws {
+        switch request.audio {
+        case .volume(let gain):
+            guard (0...4).contains(gain) else { throw bad("gain 0-4") }
+            clip.gain = gain
+        case .fade(let isIn, let duration):
+            guard duration >= 0 else { throw bad("fade_negative") }
+            if isIn { clip.fadeIn = duration } else { clip.fadeOut = duration }
+        case nil:
+            throw bad("invalid_arguments")
+        }
+    }
+
+    private static func clearNamedEffect(_ request: ClearNamedEffect, to p: inout EditorProject) throws -> ProjectCommandResult {
+        var result = ProjectCommandResult()
+        switch request.target.kind {
+        case .track(let trackID):
+            guard let index = p.audioTracks.firstIndex(where: { $0.id == trackID }) else { throw bad("audio_track_not_found") }
+            if request.effectID == nil || request.effectID == "volume" { p.audioTracks[index].gain = 1 }
+            result.affectedIDs = [trackID]
+        case .clip(let clipID):
+            if let index = p.clipIndex(clipID) {
+                clearNamedVideo(&p.videoClips[index], request)
+            } else {
+                try mutateAudioClip(&p, clipID) { clip in
+                    if request.range == nil && (request.effectID == nil || request.effectID == "volume") { clip.gain = 1 }
+                    if request.range == nil && (request.effectID == nil || request.effectID == "fade") {
+                        clip.fadeIn = 0
+                        clip.fadeOut = 0
+                    }
+                }
+            }
+            result.affectedIDs = [clipID]
+        case .project:
+            for index in p.videoClips.indices { clearNamedVideo(&p.videoClips[index], request) }
+            if request.range == nil && (request.effectID == nil || request.effectID == "volume") {
+                for track in p.audioTracks.indices {
+                    p.audioTracks[track].gain = 1
+                    for clip in p.audioTracks[track].clips.indices { p.audioTracks[track].clips[clip].gain = 1 }
+                }
+            }
+            result.affectedIDs = p.videoClips.map(\.id)
+        }
+        result.message = "effects cleared"
+        return result
+    }
+
+    private static func clearNamedVideo(_ clip: inout VideoClip, _ request: ClearNamedEffect) {
+        let tags = clip.effectTags ?? clip.effects.map { _ in EffectTag(id: "") }
+        var effects: [ClipEffect] = []
+        var kept: [EffectTag] = []
+        for (index, effect) in clip.effects.enumerated() {
+            let tag = index < tags.count ? tags[index] : EffectTag(id: "")
+            if shouldClear(tag: tag, effect: effect, request: request) { continue }
+            effects.append(effect)
+            kept.append(tag)
+        }
+        clip.effects = effects
+        clip.effectTags = kept
+        if request.range == nil && (request.effectID == nil || request.effectID == "volume") {
+            clip.audioGain = 1
+        }
+        if request.range == nil && (request.effectID == nil || request.effectID == "fade") {
+            clip.audioFadeIn = 0
+            clip.audioFadeOut = 0
+        }
+    }
+
+    private static func shouldClear(tag: EffectTag, effect: ClipEffect, request: ClearNamedEffect) -> Bool {
+        if let range = request.range {
+            guard let start = tag.start, let end = tag.end, start < range.end, range.start < end else { return false }
+        }
+        guard let id = request.effectID else { return request.range == nil || tag.start != nil }
+        if tag.id == id { return true }
+        if !tag.id.isEmpty { return false }
+        switch (id, effect) {
+        case ("brightness", .colorControls), ("contrast", .colorControls), ("saturation", .colorControls), ("color_controls", .colorControls):
+            return true
+        case ("hue", .hue), ("color_filter", .colorFilter), ("crop", .crop), ("rotate", .rotate):
+            return true
+        case ("flip_horizontal", .flipHorizontal), ("flip_vertical", .flipVertical):
+            return true
+        default:
+            return false
+        }
     }
 }

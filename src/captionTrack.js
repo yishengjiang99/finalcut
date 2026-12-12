@@ -5,6 +5,7 @@
 // fingerprint of the video) so a crashed or reloaded tab does not lose the work.
 import { REFERENCE_SIZE, DEFAULT_POSITION_FROM_BOTTOM_PCT, LYRIC_FONT, CAPTION_FONTS, translationToShow, TOP_MARGIN_PCT } from './lyricShared.js';
 import { videoHasBurnedCaptions } from './captionLineage.js';
+import { findEffect } from './effects/effectModel.js';
 
 export const DEFAULT_CAPTION_STYLE = Object.freeze({ positionFromBottomPct: DEFAULT_POSITION_FROM_BOTTOM_PCT, sizeScale: 1, font: LYRIC_FONT, alignment: 2 });
 export const POSITION_RANGE = Object.freeze({ min: 0, max: 45 });
@@ -127,7 +128,11 @@ const SAME_TIMELINE = new Set([
   'adjust_audio_volume', 'convert_video_format', 'normalize_audio', 'adjust_bass', 'adjust_treble',
 ]);
 const TIMELINE_CHANGING_AUDIO = new Set(['audio_delay', 'audio_reverse', 'audio_silence_remove']);
-const keepsTimeline = (tool) => SAME_TIMELINE.has(tool) || (/^audio_/.test(tool) && !TIMELINE_CHANGING_AUDIO.has(tool));
+const keepsTimeline = (tool, args) => {
+  if (tool === 'list_effects' || tool === 'clear_effect') return true;
+  if (tool === 'apply_effect') return !findEffect(args?.effect)?.timelineChanging;
+  return SAME_TIMELINE.has(tool) || (/^audio_/.test(tool) && !TIMELINE_CHANGING_AUDIO.has(tool));
+};
 
 /** "90", "1:30", "00:01:30.5" → seconds, or null. */
 export function parseClock(value) {
@@ -154,7 +159,7 @@ export function carryTrackOnEdit(previous, next, tool, args = {}) {
   const track = getTrack(previous);
   if (!track || !isObject(next) || previous === next) return 'none';
   if (videoHasBurnedCaptions(next)) return 'cleared'; // a burn happened: never overlay on top of it
-  if (keepsTimeline(tool)) {
+  if (keepsTimeline(tool, args)) {
     setTrack(next, track);
     return 'kept';
   }

@@ -50,7 +50,7 @@ describe('read_speech tool offering', () => {
     expect(names(offeredToolsFor({ userAgent: 'Mozilla/5.0', mediaType: 'video' })))
       .not.toContain(READ_SPEECH_TOOL_NAME);
     expect(tools.find(t => t.function.name === READ_SPEECH_TOOL_NAME)).toBeUndefined();
-    expect(tools).toHaveLength(50);
+    expect(tools).toHaveLength(25);
   });
 
   it('tells caption tools to burn only once read_speech exists, and leaves older iOS copy alone', () => {

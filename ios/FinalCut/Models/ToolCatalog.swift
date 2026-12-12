@@ -89,6 +89,9 @@ enum ToolCatalog {
         "duplicate_video_clip": ["clipId"],
         "set_clip_speed": ["speed"],
         "set_clip_effect": ["effect"],
+        "apply_effect": ["target", "effect"],
+        "clear_effect": ["target"],
+        "list_effects": [],
         "set_clip_original_audio": [],
         "set_clip_transition": ["clipId", "kind"],
         "create_audio_track": [],
@@ -162,6 +165,7 @@ enum ToolCatalog {
         "resize_video", "crop_video", "rotate_video", "flip_video_horizontal", "flip_video_vertical",
         "add_text", "adjust_brightness", "adjust_contrast", "adjust_hue", "adjust_saturation",
         "apply_color_filter", "convert_image_format",
+        "apply_effect", "clear_effect", "list_effects",
         "channel_mixer", "color_adjust", "apply_filter", "stylize",
         "blur_sharpen", "lut", "vignette_grain", "segment",
     ]
@@ -265,6 +269,12 @@ enum ToolCatalog {
                 args["start"] = .number(start)
             }
             return .serverJob(operation: "audio_fade", args: args)
+        case "apply_effect":
+            return .serverJob(operation: "apply_effect", args: arguments)
+        case "list_effects":
+            return .localQuery(tool: "list_effects")
+        case "clear_effect":
+            return .reject(error: "unsupported_on_device")
         case "stabilize_video":
             return FilterGraphPlanner.plan(arguments: FilterGraphPlanner.arguments(recipe: "stabilize", extra: arguments))
         case "remove_silences":
@@ -324,11 +334,23 @@ enum EditorRoute: Equatable {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch trimmed.lowercased() {
         case "make it warm":
-            return .tool(name: "apply_color_filter", arguments: ["filter": .string("warm")])
+            return .tool(name: "apply_effect", arguments: [
+                "target": .object(["project": .bool(true)]),
+                "effect": .string("color_filter"),
+                "params": .object(["filter": .string("warm")]),
+            ])
         case "black and white":
-            return .tool(name: "apply_color_filter", arguments: ["filter": .string("grayscale")])
+            return .tool(name: "apply_effect", arguments: [
+                "target": .object(["project": .bool(true)]),
+                "effect": .string("color_filter"),
+                "params": .object(["filter": .string("grayscale")]),
+            ])
         case "more contrast":
-            return .tool(name: "adjust_contrast", arguments: ["contrast": .number(1.3)])
+            return .tool(name: "apply_effect", arguments: [
+                "target": .object(["project": .bool(true)]),
+                "effect": .string("contrast"),
+                "params": .object(["contrast": .number(1.3)]),
+            ])
         case "speed up 2×", "speed up 2x":
             return .tool(name: "adjust_speed", arguments: ["speed": .number(2)])
         case "add a title":
@@ -337,13 +359,21 @@ enum EditorRoute: Equatable {
                 "fontsize": .number(64), "color": .string("white"),
             ])
         case "fade out audio", "fade out":
-            return .tool(name: "audio_fade", arguments: ["type": .string("out"), "duration": .number(1)])
+            return .tool(name: "apply_effect", arguments: [
+                "target": .object(["project": .bool(true)]),
+                "effect": .string("fade"),
+                "params": .object(["type": .string("out"), "duration": .number(1)]),
+            ])
         case "translate to spanish":
             return .captions(.translate(language: "Spanish"))
         case "burn in":
             return .captions(.burnIn)
         case "red filter":
-            return .tool(name: "apply_color_filter", arguments: ["filter": .string("red")])
+            return .tool(name: "apply_effect", arguments: [
+                "target": .object(["project": .bool(true)]),
+                "effect": .string("color_filter"),
+                "params": .object(["filter": .string("red")]),
+            ])
         default:
             return .chat(trimmed)
         }

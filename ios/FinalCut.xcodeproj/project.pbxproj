@@ -84,6 +84,9 @@
 		AAB276A57F434CE499CC1C50 /* EditorState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8402916397845F3B4C09078 /* EditorState.swift */; };
 		B125B4C30989AEDBF53372EA /* EditorViewModel+Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65D61F1BC12D34868AAC03EA /* EditorViewModel+Timeline.swift */; };
 		B42389843D64748BA79F2A3C /* ToolCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9722BFEDE8268FC1384863A0 /* ToolCatalog.swift */; };
+		FC44E1000000000000000001 /* EffectApply.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC44E1000000000000000002 /* EffectApply.swift */; };
+		FC44E1000000000000000003 /* EffectRegistry.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC44E1000000000000000004 /* EffectRegistry.generated.swift */; };
+		FC44E1000000000000000005 /* EffectToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC44E1000000000000000006 /* EffectToolTests.swift */; };
 		B54A0EA3A79A4DDA8260986E /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30393A1FFA234AA49E7981C1 /* PaywallView.swift */; };
 		B54E2B173160D3E92D4F9C37 /* ExportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C5E696A011F606B3C761265 /* ExportTests.swift */; };
 		B8B3C73F378D1B1DB7BDB78D /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F47CDA6DBB772CFE1A895B79 /* SettingsView.swift */; };
@@ -201,6 +204,9 @@
 		8CE1BCE87258C8FF7FF2C1D1 /* ProjectModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectModelTests.swift; sourceTree = "<group>"; };
 		9115AF75087B40C59011297D /* ChatMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessage.swift; sourceTree = "<group>"; };
 		9722BFEDE8268FC1384863A0 /* ToolCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolCatalog.swift; sourceTree = "<group>"; };
+		FC44E1000000000000000002 /* EffectApply.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffectApply.swift; sourceTree = "<group>"; };
+		FC44E1000000000000000004 /* EffectRegistry.generated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffectRegistry.generated.swift; sourceTree = "<group>"; };
+		FC44E1000000000000000006 /* EffectToolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffectToolTests.swift; sourceTree = "<group>"; };
 		9C5E696A011F606B3C761265 /* ExportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportTests.swift; sourceTree = "<group>"; };
 		9F5E3892807B2986C6B3BE2F /* OnDeviceCaptioner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDeviceCaptioner.swift; sourceTree = "<group>"; };
 		A0046DC48A773DF8F5824962 /* PhotoLibrarySaver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibrarySaver.swift; sourceTree = "<group>"; };
@@ -324,6 +330,8 @@
 				DF2D87EEC6697B55F5CCC8A1 /* PhotoTranscoder.swift */,
 				1ABE293A9D0687724353316E /* EditErrorUX.swift */,
 				9722BFEDE8268FC1384863A0 /* ToolCatalog.swift */,
+				FC44E1000000000000000002 /* EffectApply.swift */,
+				FC44E1000000000000000004 /* EffectRegistry.generated.swift */,
 				617E9A5E82952DBB9B6A0061 /* MediaMIME.swift */,
 				E8402916397845F3B4C09078 /* EditorState.swift */,
 				F0583706C16045F3940B2A02 /* ImportedVideo.swift */,
@@ -355,6 +363,7 @@
 				F3F70B4C1048A11E132B7D1E /* NativeToolTests.swift */,
 				4E8C3EA03F6E7577F5BC9738 /* NativeToolParserTests.swift */,
 				FC43A1000000000000000042 /* GroupedToolsTests.swift */,
+				FC44E1000000000000000006 /* EffectToolTests.swift */,
 				5A1D3B0C0000000000000004 /* SlideshowBuilderTests.swift */,
 				5A1D3B0C0000000000000014 /* StillVideoPromotionTests.swift */,
 				789DFE9E7D256BE002F331A6 /* DictationEndpointerTests.swift */,
@@ -719,6 +728,8 @@
 				28C2D5C76EEF55CA22506028 /* PhotoTranscoder.swift in Sources */,
 				A21C3037F66A0718DA76217E /* EditErrorUX.swift in Sources */,
 				B42389843D64748BA79F2A3C /* ToolCatalog.swift in Sources */,
+				FC44E1000000000000000001 /* EffectApply.swift in Sources */,
+				FC44E1000000000000000003 /* EffectRegistry.generated.swift in Sources */,
 				15AC9EC9A6D6A05184D299B0 /* MediaMIME.swift in Sources */,
 				08B2347A4DD41246349469D9 /* ClientChat.swift in Sources */,
 				445E6D68E6E0C4C3A658D1B9 /* JSONValue.swift in Sources */,
@@ -771,6 +782,7 @@
 				C3E3CC33FE21D6291D0C91E1 /* NativeToolTests.swift in Sources */,
 				4F96A17ADA941170D4D4E555 /* NativeToolParserTests.swift in Sources */,
 				FC43A1000000000000000041 /* GroupedToolsTests.swift in Sources */,
+				FC44E1000000000000000005 /* EffectToolTests.swift in Sources */,
 				5A1D3B0C0000000000000003 /* SlideshowBuilderTests.swift in Sources */,
 				5A1D3B0C0000000000000013 /* StillVideoPromotionTests.swift in Sources */,
 				44AB0C1BEE785D20EA104041 /* DictationEndpointerTests.swift in Sources */,

@@ -89,14 +89,25 @@ export const STILL_VIDEO_PHOTOS_MIN_BUILD = 45;
  */
 export const READ_SPEECH_MIN_BUILD = 60;
 
+/**
+ * First FinalCap-iOS build whose chat executor runs apply_effect, clear_effect,
+ * and list_effects. Builds through 64 keep the single-purpose audio/color tools
+ * and set_clip_effect: 62 is live, 63 is PR #177, and 64 is PR #181
+ * (run_filter_graph). This PR's TestFlight build is 65.
+ */
+export const EFFECT_REGISTRY_MIN_BUILD = 65;
+
+/** Inclusive range that ends the build before the effect registry ships. */
+const untilEffectRegistry = (minBuild) => Object.freeze({ minBuild, maxBuild: EFFECT_REGISTRY_MIN_BUILD - 1 });
+
+/** adjust_* are replaced by color_adjust from GROUPED_EFFECTS_MIN_BUILD on. */
+const retiredAtGroupedEffects = () => Object.freeze({ minBuild: 10, maxBuild: GROUPED_EFFECTS_MIN_BUILD - 1 });
+
 /** True when this UA is FinalCap-iOS at or after STILL_VIDEO_PHOTOS_MIN_BUILD. */
 export function supportsStillVideoFromPhotos(userAgent) {
   const { isFinalCapIos, build } = parseFinalCapIosUserAgent(userAgent);
   return isFinalCapIos && Number.isSafeInteger(build) && build >= STILL_VIDEO_PHOTOS_MIN_BUILD;
 }
-
-/** adjust_* are replaced by color_adjust from GROUPED_EFFECTS_MIN_BUILD on. */
-const retiredAtGroupedEffects = () => Object.freeze({ minBuild: 10, maxBuild: GROUPED_EFFECTS_MIN_BUILD - 1 });
 
 /**
  * @type {Readonly<Record<string, number | Readonly<{ minBuild: number, maxBuild?: number }>>>}
@@ -111,14 +122,20 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   flip_video_vertical: 10,
   resize_video: 10,
   resize_video_preset: 10,
+  // Single-purpose color tools. adjust_* stop at the grouped-effects cutoff.
+  // apply_color_filter stays until the shared effect registry.
   adjust_brightness: retiredAtGroupedEffects(),
   adjust_contrast: retiredAtGroupedEffects(),
   adjust_saturation: retiredAtGroupedEffects(),
   adjust_hue: retiredAtGroupedEffects(),
-  apply_color_filter: 10,
+  apply_color_filter: untilEffectRegistry(10),
   add_text: 10,
-  adjust_audio_volume: 10,
-  audio_fade: 10,
+  adjust_audio_volume: untilEffectRegistry(10),
+  audio_fade: untilEffectRegistry(10),
+  // Shared effect registry. Not offered through build 64 (62 live, 63 is PR #177, 64 is run_filter_graph).
+  apply_effect: EFFECT_REGISTRY_MIN_BUILD,
+  clear_effect: EFFECT_REGISTRY_MIN_BUILD,
+  list_effects: EFFECT_REGISTRY_MIN_BUILD,
   get_video_dimensions: 10,
   get_supported_formats: 10,
   convert_video_format: 10, // mp4/mov only on device (narrowed below)
@@ -160,7 +177,7 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   remove_video_clip: TIMELINE_TOOLS_MIN_BUILD,
   duplicate_video_clip: TIMELINE_TOOLS_MIN_BUILD,
   set_clip_speed: TIMELINE_TOOLS_MIN_BUILD,
-  set_clip_effect: TIMELINE_TOOLS_MIN_BUILD,
+  set_clip_effect: untilEffectRegistry(TIMELINE_TOOLS_MIN_BUILD),
   set_clip_original_audio: TIMELINE_TOOLS_MIN_BUILD,
   set_clip_transition: TIMELINE_TOOLS_MIN_BUILD,
   create_audio_track: TIMELINE_TOOLS_MIN_BUILD,
@@ -321,6 +338,26 @@ function applyIosOverrides(tool, build) {
   return speechReadDescription(copy, build);
 }
 
+/**
+ * Grouped-tool descriptions name the colour-look and volume tools the build is
+ * actually offered. Through build 64 that is apply_color_filter, adjust_audio_volume,
+ * and audio_fade. From the effect registry on, those calls are apply_effect.
+ */
+function effectRegistryWording(tool, build) {
+  if (!(build >= EFFECT_REGISTRY_MIN_BUILD)) return tool;
+  const description = tool?.function?.description;
+  if (typeof description !== 'string') return tool;
+  let next = description;
+  if (next.includes('apply_color_filter')) next = next.replaceAll('apply_color_filter', 'apply_effect with effect color_filter');
+  if (next.includes('adjust_audio_volume and audio_fade')) {
+    next = next.replaceAll('adjust_audio_volume and audio_fade', 'apply_effect with effect volume or fade');
+  }
+  if (next === description) return tool;
+  const copy = JSON.parse(JSON.stringify(tool));
+  copy.function.description = next;
+  return copy;
+}
+
 /** Builds that can run read_speech learn that caption tools are for burns only. */
 function speechReadDescription(tool, build) {
   if (!(build >= READ_SPEECH_MIN_BUILD)) return tool;
@@ -366,5 +403,5 @@ export function filterToolsForUserAgent(tools, userAgent, allowlist = IOS_TOOL_A
   if (!Array.isArray(tools)) return [];
   return tools
     .filter(t => isToolAllowedForIosBuild(t?.function?.name, build, allowlist))
-    .map(t => applyIosOverrides(t, build));
+    .map(t => effectRegistryWording(applyIosOverrides(t, build), build));
 }

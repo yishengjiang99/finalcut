@@ -111,7 +111,7 @@ describe('client execution mode', () => {
   it('first turn returns tool_calls (parsed arguments) without running ffmpeg or needing a file', async () => {
     xaiResponder = () => jsonResponse(completion({
       content: null,
-      tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'apply_color_filter', arguments: '{"filter":"red","intensity":0.8}' } }],
+      tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'apply_effect', arguments: '{"target":{"project":true},"effect":"color_filter","params":{"filter":"red","intensity":0.8}}' } }],
     }));
     const res = await postChat({
       execution: 'client',
@@ -124,7 +124,7 @@ describe('client execution mode', () => {
     expect(body).toMatchObject({
       schemaVersion: '1',
       status: 'tool_calls',
-      toolCalls: [{ id: 'call_1', name: 'apply_color_filter', arguments: { filter: 'red', intensity: 0.8 } }],
+      toolCalls: [{ id: 'call_1', name: 'apply_effect', arguments: { target: { project: true }, effect: 'color_filter', params: { filter: 'red', intensity: 0.8 } } }],
       thumbnailsSentAsImages: false,
     });
     expect(body.messages.at(-1)).toMatchObject({ role: 'assistant', tool_calls: [{ id: 'call_1' }] });
@@ -142,7 +142,7 @@ describe('client execution mode', () => {
     expect(sent.messages.at(-1).content).toContain('type=image, resolution=4032x3024');
     // Photo → only photo-capable tools are offered.
     const offered = sent.tools.map(t => t.function.name);
-    expect(offered).toContain('apply_color_filter');
+    expect(offered).toContain('apply_effect');
     expect(offered).not.toContain('trim_video');
     // XAI_CLIENT_MODEL is not set → thumbnails not forwarded as images.
     expect(JSON.stringify(sent.messages)).not.toContain('image_url');
@@ -360,7 +360,7 @@ describe('tools schema contract', () => {
     expect(body.schemaVersion).toBe('1');
     expect(body.tools).toEqual(JSON.parse(JSON.stringify(tools)));
     expect(body.mediaTypes.trim_video).toEqual(['video']);
-    expect(body.mediaTypes.apply_color_filter).toEqual(['video', 'image']);
+    expect(body.mediaTypes.apply_effect).toEqual(['video', 'image', 'audio']);
     expect(body.mediaTypes.convert_image_format).toEqual(['image']);
     expect(Object.keys(body.mediaTypes).sort()).toEqual(tools.map(t => t.function.name).sort());
   });

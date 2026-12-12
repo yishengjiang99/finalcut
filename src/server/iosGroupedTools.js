@@ -698,7 +698,7 @@ export const IOS_GROUPED_TOOLS = deepFreeze([
   }
 ]);
 
-/** Sharper apply_color_filter description for builds that also have lut/stylize/color_adjust. */
+/** Sharper apply_color_filter description for grouped builds that still offer that tool. */
 export const APPLY_COLOR_FILTER_GROUPED_DESCRIPTION = "Apply a simple colour tint or classic named colour look: red, green, blue, yellow, cyan, magenta tint, sepia, grayscale, black and white (high contrast), invert, warm, cool, vintage. Use for 'apply a red filter', 'make it black and white', 'sepia', 'vintage', 'warm tones'. For film looks (noir, cinematic, fade) use lut; for artistic styles (comic, sketch, pixelate) use stylize; for adjusting warmth or saturation by an amount use color_adjust. Works on videos and photos.";
 
 /** True for a grouped-effect tool name (iOS-only; no server executor). */

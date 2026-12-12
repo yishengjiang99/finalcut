@@ -38,13 +38,14 @@ import { chatRouter, restrictStreamingBodyForIos } from '../server/chat.js';
 import { issueSampleAccessToken } from '../server/middleware.js';
 import { buildToolsSchema } from '../server/toolsSchema.js';
 import { tools } from '../tools.js';
+import { IOS_LEGACY_EFFECT_TOOL_NAMES } from '../server/iosLegacyEffectTools.js';
 import {
   annotateToolResult,
   isUnsupportedOnDevice,
   normalizeClientMessages,
   unsupportedToolsInTurn,
 } from '../server/clientExecution.js';
-import { toolsForMediaType } from '../server/toolsSchema.js';
+import { offeredToolsFor, toolsForMediaType } from '../server/toolsSchema.js';
 import {
   IOS_TOOL_ALLOWLIST,
   STILL_VIDEO_PHOTOS_MIN_BUILD,
@@ -164,7 +165,7 @@ describe('allowlist thresholds', () => {
     expect(filterToolsForUserAgent(tools, WEB_UA)).toBe(tools);
     expect(filterToolsForUserAgent(tools, OLD_IOS_UA)).toBe(tools);
     expect(filterToolsForUserAgent(tools, undefined)).toBe(tools);
-    expect(tools).toHaveLength(50);
+    expect(tools).toHaveLength(25);
   });
 
   it('seed: the "iOS allowlist (build 10)" block in docs/ios/native-tools.md matches minBuild 10', () => {
@@ -178,7 +179,7 @@ describe('allowlist thresholds', () => {
     expect(allowlisted).toHaveLength(22);
     for (const serverOnly of ['translate_captions', 'burn_subtitles']) expect(allowlisted).not.toContain(serverOnly);
     for (const name of allowlisted) {
-      expect(names(tools)).toContain(name);
+      expect(names(tools).includes(name) || IOS_LEGACY_EFFECT_TOOL_NAMES.includes(name), name).toBe(true);
       expect(iosBuildRange(IOS_TOOL_ALLOWLIST[name]).minBuild).toBe(10);
     }
     expect(Object.isFrozen(IOS_TOOL_ALLOWLIST)).toBe(true);
@@ -216,9 +217,11 @@ describe('POST /api/chat execution:"client" with a FinalCap-iOS UA', () => {
     const res = await chatAs(ios(10), { execution: 'client', media: { type: 'video' }, messages: [{ role: 'user', content: 'x' }] });
     expect(res.status).toBe(200);
     const offered = names(xaiCalls[0].tools);
-    expect(offered).toEqual(names(toolsForMediaType('video')).filter(n => allowlisted.includes(n)));
+    expect(offered).toEqual(names(offeredToolsFor({ userAgent: ios(10), mediaType: 'video' })));
     expect(offered).toContain('trim_video');
     expect(offered).toContain('audio_fade');
+    expect(offered).toContain('adjust_audio_volume');
+    expect(offered).not.toContain('apply_effect');
     expect(offered).toContain('convert_video_format');
     expect(offered).toContain('generate_captions');
     expect(offered).not.toContain('audio_highpass');
@@ -229,8 +232,9 @@ describe('POST /api/chat execution:"client" with a FinalCap-iOS UA', () => {
     xaiResponder = finalAnswer;
     await chatAs(ios(10), { execution: 'client', media: { type: 'image' }, messages: [{ role: 'user', content: 'x' }] });
     const offered = names(xaiCalls[0].tools);
-    expect(offered).toEqual(names(toolsForMediaType('image')).filter(n => allowlisted.includes(n)));
+    expect(offered).toEqual(names(offeredToolsFor({ userAgent: ios(10), mediaType: 'image' })));
     expect(offered).toContain('apply_color_filter');
+    expect(offered).not.toContain('apply_effect');
     expect(offered).not.toContain('trim_video');
     expect(offered).toContain('convert_image_format');
     expect(xaiCalls[0].tools.find(t => t.function.name === 'convert_image_format').function.parameters.properties.format.enum).toEqual(['jpg', 'png']);
@@ -254,6 +258,7 @@ describe('POST /api/chat execution:"client" with a FinalCap-iOS UA', () => {
     expect(names(xaiCalls[1].tools)).toContain('generate_captions');
     expect(names(xaiCalls[1].tools)).toContain('add_soundtrack');
     expect(names(xaiCalls[1].tools)).toContain('apply_color_filter');
+    expect(names(xaiCalls[1].tools)).not.toContain('apply_effect');
     const trim = xaiCalls[1].tools.find(t => t.function.name === 'trim_video');
     expect(trim.function.description).toMatch(/still video/);
     const atSys = xaiCalls[1].messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
@@ -275,7 +280,7 @@ describe('POST /api/chat execution:"client" with a FinalCap-iOS UA', () => {
   it('drops a model call to a non-allowlisted tool', async () => {
     xaiResponder = () => jsonResponse(completion({
       content: 'Answer:\nChorus is not available here.',
-      tool_calls: [{ id: 'c1', type: 'function', function: { name: 'audio_chorus', arguments: '{}' } }],
+      tool_calls: [{ id: 'c1', type: 'function', function: { name: 'add_soundtrack', arguments: '{}' } }],
     }));
     const res = await chatAs(ios(10), { execution: 'client', media: { type: 'video' }, messages: [{ role: 'user', content: 'add chorus' }] });
     expect(await res.json()).toMatchObject({ status: 'final', message: 'Chorus is not available here.' });
@@ -291,14 +296,14 @@ describe('POST /api/chat execution:"client" with a FinalCap-iOS UA', () => {
     xaiCalls.length = 0;
     xaiResponder = finalAnswer;
     await chatAs(WEB_UA, { execution: 'client', messages: [{ role: 'user', content: 'x' }] });
-    expect(xaiCalls[0].tools).toHaveLength(50);
+    expect(xaiCalls[0].tools).toHaveLength(25);
   });
 });
 
 describe('POST /api/chat streaming mode with a FinalCap-iOS UA', () => {
   const sse = () => new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
   const trim = tools.find(t => t.function.name === 'trim_video');
-  const chorus = tools.find(t => t.function.name === 'audio_chorus');
+  const chorus = tools.find(t => t.function.name === 'add_soundtrack');
 
   it('build 10: forwards only allowlisted client tools', async () => {
     xaiResponder = sse;
@@ -321,7 +326,7 @@ describe('POST /api/chat streaming mode with a FinalCap-iOS UA', () => {
   });
 
   it('drops a forced tool_choice that names a removed tool', () => {
-    const out = restrictStreamingBodyForIos({ tools: [trim, chorus], tool_choice: { type: 'function', function: { name: 'audio_chorus' } } }, ios(10));
+    const out = restrictStreamingBodyForIos({ tools: [trim, chorus], tool_choice: { type: 'function', function: { name: 'add_soundtrack' } } }, ios(10));
     expect(names(out.tools)).toEqual(['trim_video']);
     expect('tool_choice' in out).toBe(false);
   });
@@ -362,7 +367,7 @@ describe('GET /api/tools/schema by User-Agent', () => {
   it('web UA → all 50 tools, identical to the committed schema', async () => {
     const body = await (await getSchema(WEB_UA)).json();
     expect(body).toEqual(JSON.parse(JSON.stringify(buildToolsSchema())));
-    expect(body.tools).toHaveLength(50);
+    expect(body.tools).toHaveLength(25);
   });
 });
 
@@ -390,7 +395,7 @@ describe('unsupported_on_device tool results (safety net)', () => {
     // The unsupported-tools note is dynamic context: it rides in the trailing system message.
     expect(sent.messages.at(-1).content).toContain('not available on the phone yet: audio_reverse');
     expect(names(sent.tools)).not.toContain('audio_reverse');
-    expect(names(sent.tools)).toContain('adjust_brightness');
+    expect(names(sent.tools)).toContain('apply_effect');
   });
 
   it('accepts reason or error instead of code', () => {
