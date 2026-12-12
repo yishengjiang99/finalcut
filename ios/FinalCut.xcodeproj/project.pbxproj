@@ -55,6 +55,8 @@
 		58DF57BA5CED43BFA53F3018 /* PreviewPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D33353083EA42D7B3ED3397 /* PreviewPaneView.swift */; };
 		59D7A1267FF1C56A8C7DF7E8 /* ProjectPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A0D70F48FB6B7BA7AE5B12A /* ProjectPersistenceTests.swift */; };
 		5BA5C65EA516FB6EC6A06B59 /* TimelineToolExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AD0FCC901F56A539F420B07 /* TimelineToolExecutor.swift */; };
+		A1E07A26E711000000000002 /* EditTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E07A26E711000000000001 /* EditTarget.swift */; };
+		A1E07A26E711000000000004 /* EditTargetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E07A26E711000000000003 /* EditTargetTests.swift */; };
 		5CCA836F4EF77DE8F68AA45E /* UndoRedoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFC51573DB1076A0CEFDB3D3 /* UndoRedoTests.swift */; };
 		62D49576725A4D2B9BB476F0 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A734703E6A0A411DA9D86458 /* APIModels.swift */; };
 		63140D2471FF1CAB65DAA5AB /* SuggestionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80F3720919CCA0248B6BE5B /* SuggestionService.swift */; };
@@ -193,6 +195,8 @@
 		789DFE9E7D256BE002F331A6 /* DictationEndpointerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationEndpointerTests.swift; sourceTree = "<group>"; };
 		8A85C5D14F6E15DFBD86EB76 /* NoUploadWordingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoUploadWordingUITests.swift; sourceTree = "<group>"; };
 		8AD0FCC901F56A539F420B07 /* TimelineToolExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineToolExecutor.swift; sourceTree = "<group>"; };
+		A1E07A26E711000000000001 /* EditTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditTarget.swift; sourceTree = "<group>"; };
+		A1E07A26E711000000000003 /* EditTargetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditTargetTests.swift; sourceTree = "<group>"; };
 		8BA7A4FFE6850A2948201185 /* CameraPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPicker.swift; sourceTree = "<group>"; };
 		8CE1BCE87258C8FF7FF2C1D1 /* ProjectModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectModelTests.swift; sourceTree = "<group>"; };
 		9115AF75087B40C59011297D /* ChatMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessage.swift; sourceTree = "<group>"; };
@@ -336,6 +340,7 @@
 				57F218B1D17FDA1EB5CCB8D1 /* ProjectComposerTests.swift */,
 				3A0D70F48FB6B7BA7AE5B12A /* ProjectPersistenceTests.swift */,
 				F38E20C55929B8E08218E292 /* ProjectCommandTests.swift */,
+				A1E07A26E711000000000003 /* EditTargetTests.swift */,
 				8CE1BCE87258C8FF7FF2C1D1 /* ProjectModelTests.swift */,
 				6A4BD9E125BC712EE84A3615 /* SuggestionServiceTests.swift */,
 				C4E5F60718293A4B5C6D7E03 /* SuggestionSelectionTests.swift */,
@@ -414,6 +419,7 @@
 			isa = PBXGroup;
 			children = (
 				8AD0FCC901F56A539F420B07 /* TimelineToolExecutor.swift */,
+				A1E07A26E711000000000001 /* EditTarget.swift */,
 				65D61F1BC12D34868AAC03EA /* EditorViewModel+Timeline.swift */,
 				FE21E8673CABC1B000231B1F /* AudioDucking.swift */,
 				AF295D43045901A52F25A6CF /* ProjectVideoCompositor.swift */,
@@ -664,6 +670,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5BA5C65EA516FB6EC6A06B59 /* TimelineToolExecutor.swift in Sources */,
+				A1E07A26E711000000000002 /* EditTarget.swift in Sources */,
 				B125B4C30989AEDBF53372EA /* EditorViewModel+Timeline.swift in Sources */,
 				08EC33E5C6F30F54A008A325 /* TimelineView.swift in Sources */,
 				1FD1C413E1DB2E355F012DD6 /* AudioDucking.swift in Sources */,
@@ -749,6 +756,7 @@
 				099412012CC74F5A4BC9678F /* ProjectComposerTests.swift in Sources */,
 				59D7A1267FF1C56A8C7DF7E8 /* ProjectPersistenceTests.swift in Sources */,
 				2D84149D68038A94A5A1DEEA /* ProjectCommandTests.swift in Sources */,
+				A1E07A26E711000000000004 /* EditTargetTests.swift in Sources */,
 				2C1E877A18984C8C442B4ABE /* ProjectModelTests.swift in Sources */,
 				DCDDFB3797A5B85C02D6B68A /* SuggestionServiceTests.swift in Sources */,
 				C4E5F60718293A4B5C6D7E04 /* SuggestionSelectionTests.swift in Sources */,

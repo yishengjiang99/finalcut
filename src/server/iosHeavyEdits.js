@@ -1,22 +1,24 @@
-// iOS-only cloud edits: stabilize a shaky clip, and cut quiet gaps out of a clip.
-// Not in src/tools.js — the web editor runs its own tool list in the browser and
-// does not gain tools it cannot execute. The phone uploads the flattened clip to
-// the existing process-video jobs API (same path as other heavy edits) and rebases
-// the result onto the edit stack, so Undo restores the previous base.
-//
-// Offered from CLOUD_MEDIA_EDITS_MIN_BUILD. That build is the first app binary
-// whose ToolCatalog knows these names. Older binaries would answer unknown_tool.
-// It is not a switch: every FinalCap-iOS build at or above it is offered both tools.
+// Stabilize and remove-silences ship as their own tools on TestFlight builds 62 and 63.
+// Those binaries have no run_filter_graph executor. Build 64 is the first binary
+// that runs them as recipes of run_filter_graph. The phone uploads the flattened
+// clip to the process-video jobs API and rebases the result, so Undo restores
+// the previous base.
 
 export const STABILIZE_VIDEO_TOOL_NAME = 'stabilize_video';
 export const REMOVE_SILENCES_TOOL_NAME = 'remove_silences';
 
 /**
- * First FinalCap-iOS build that executes these jobs.
- * TestFlight run 61 (2026-12-09) is the suggestion-chip build and does not
- * contain the client. The next TestFlight run is 62.
+ * First FinalCap-iOS build that executes stabilize_video and remove_silences.
+ * TestFlight run 62 (2026-12-10) shipped this client. Build 63 is the in-flight
+ * TestFlight for universal target + range and also has these tools, not run_filter_graph.
  */
 export const CLOUD_MEDIA_EDITS_MIN_BUILD = 62;
+
+/**
+ * First FinalCap-iOS build that executes run_filter_graph. Bump this if another
+ * TestFlight build ships before this branch's binary.
+ */
+export const RUN_FILTER_GRAPH_MIN_BUILD = 64;
 
 export const CLOUD_MEDIA_EDIT_GUIDANCE =
   'Shaky footage and quiet gaps have their own tools. Do not use ffmpeg_cli for them. ' +

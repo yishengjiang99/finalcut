@@ -4,6 +4,7 @@ import { noteDerivedVideo } from './captionLineage.js';
 import { carryTrackOnEdit, CAPTIONS_CLEARED_NOTICE } from './captionTrack.js';
 import { toolFunctions, getCurrentFileMimeType, ffmpegCliStringFallback } from './toolFunctions.js';
 import { FFMPEG_CLI_TOOL_NAME } from './ffmpegFallback.js';
+import { RUN_FILTER_GRAPH_TOOL_NAME } from './runFilterGraph.js';
 import { runClientTurn } from './clientTurn.js';
 import { priorHistory } from './chatHistory.js';
 
@@ -61,7 +62,7 @@ export function needsFollowUp(toolCalls) {
   // (for example reading the frame size before centering text).
   if (toolCalls.length > 0 && toolCalls.every(call => INFO_ONLY_TOOL_NAMES.has(call?.function?.name))) return true;
   return toolCalls.some(call => {
-    if (call?.function?.name !== FFMPEG_CLI_TOOL_NAME) return false;
+    if (call?.function?.name !== FFMPEG_CLI_TOOL_NAME && call?.function?.name !== RUN_FILTER_GRAPH_TOOL_NAME) return false;
     try {
       return JSON.parse(call.function.arguments || '{}').action !== 'run';
     } catch {

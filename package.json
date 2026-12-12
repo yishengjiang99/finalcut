@@ -28,6 +28,7 @@
     "test:contract:ios": "node tests/contract/ios-endpoints.mjs",
     "source:verify": "node scripts/fetch-ffmpeg-source.mjs --verify",
     "eval:agentic": "node scripts/eval-agentic-prompts.mjs --ffmpeg",
+    "eval:generic-contract": "node evals/generic-tools-contract.eval.mjs",
     "eval:generic-scenarios": "node evals/run-generic-scenarios.mjs"
   },
   "dependencies": {

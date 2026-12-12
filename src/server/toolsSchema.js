@@ -4,11 +4,13 @@
 import { tools } from '../tools.js';
 import { parseFinalCapIosUserAgent } from './clientInfo.js';
 import { IOS_GROUPED_TOOLS, IOS_GROUPED_TOOL_MEDIA_TYPES } from './iosGroupedTools.js';
+import { withEditScope } from './editTarget.js';
 import { IOS_TIMELINE_TOOLS, IOS_TIMELINE_TOOL_MEDIA_TYPES } from './iosTimelineTools.js';
 import { IOS_SPEECH_TOOLS, READ_SPEECH_TOOL_NAME } from './iosSpeechTools.js';
 import { HEAVY_EDIT_TOOL_NAMES, IOS_HEAVY_EDIT_TOOLS } from './iosHeavyEdits.js';
 import { filterToolsForUserAgent, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
 import { ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
+import { runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
 
 export const TOOLS_SCHEMA_VERSION = '1';
 
@@ -67,7 +69,7 @@ const VIDEOS_ONLY_SUFFIX = /(?: Videos only — not supported for photos\.| Vide
 
 function isStillVideoAnnotatable(name) {
   if (!name || PHOTO_AND_VIDEO_TOOLS.has(name) || PHOTO_ONLY_TOOLS.has(name)) return false;
-  if (name === FFMPEG_CLI_TOOL_NAME || name === READ_SPEECH_TOOL_NAME) return false;
+  if (name === FFMPEG_CLI_TOOL_NAME || name === RUN_FILTER_GRAPH_TOOL_NAME || name === READ_SPEECH_TOOL_NAME) return false;
   if (HEAVY_EDIT_TOOL_NAMES.includes(name)) return false;
   if (Object.prototype.hasOwnProperty.call(IOS_TIMELINE_TOOL_MEDIA_TYPES, name)) return false;
   return true;
@@ -91,8 +93,10 @@ function annotateStillVideoPhotoDescriptions(list, userAgent) {
 export function offeredToolsFor({ userAgent, mediaType } = {}) {
   const isIos = parseFinalCapIosUserAgent(userAgent).isFinalCapIos;
   const shared = tools;
+  // Grouped effect tools gain optional target + range on the copy the model
+  // sees. The source definitions stay equal to the build-11 proposal.
   const candidates = isIos
-    ? [...shared, ...IOS_GROUPED_TOOLS, ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, ffmpegCliToolDefinition]
+    ? [...shared, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
     : shared;
   if (supportsStillVideoFromPhotos(userAgent) && mediaType === 'image') {
     const timeline = new Set(IOS_TIMELINE_TOOLS.map(t => t.function.name));
@@ -101,7 +105,7 @@ export function offeredToolsFor({ userAgent, mediaType } = {}) {
         candidates.filter(t => {
           const n = t?.function?.name;
           // A photo has no speech to read. Captions still promote it to a still video.
-          return n && n !== FFMPEG_CLI_TOOL_NAME && n !== READ_SPEECH_TOOL_NAME
+          return n && n !== FFMPEG_CLI_TOOL_NAME && n !== RUN_FILTER_GRAPH_TOOL_NAME && n !== READ_SPEECH_TOOL_NAME
             && !HEAVY_EDIT_TOOL_NAMES.includes(n) && !timeline.has(n);
         }),
         userAgent,

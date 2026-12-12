@@ -29,8 +29,13 @@ const MP4 = { outputExt: 'mp4', contentType: 'video/mp4', mediaType: MEDIA_TYPE_
 
 let filterNamesPromise = null;
 
-async function ffmpeg(args, run = runProcess) {
-  const result = await run(FFMPEG_BIN, ['-hide_banner', '-nostdin', '-y', ...args], { timeoutMs: 10 * 60 * 1000 });
+async function ffmpeg(args, run = runProcess, timeoutMs = 10 * 60 * 1000) {
+  const result = await run(FFMPEG_BIN, ['-hide_banner', '-nostdin', '-y', ...args], { timeoutMs });
+  if (result.timedOut) {
+    const error = new Error('ffmpeg timed out');
+    error.code = 'filter_graph_timeout';
+    throw error;
+  }
   if (result.code !== 0) {
     const tail = result.stderr.split('\n').map(line => line.trim()).filter(Boolean).slice(-6).join(' ');
     const error = new Error(tail || 'ffmpeg failed');
@@ -81,16 +86,17 @@ const AAC = ['-c:a', 'aac', '-b:a', '160k'];
  * live in mp4. PCM in a .mov cannot, so a failed copy is retried as AAC.
  * The video filter runs again on that retry.
  */
-async function encodeStabilized(inputPath, videoFilter, hasAudio, outputPath, run) {
+async function encodeStabilized(inputPath, videoFilter, hasAudio, outputPath, run, timeoutMs) {
   const base = ['-i', inputPath, '-vf', videoFilter];
   if (!hasAudio) {
-    await ffmpeg([...base, '-an', ...ENCODE, outputPath], run);
+    await ffmpeg([...base, '-an', ...ENCODE, outputPath], run, timeoutMs);
     return;
   }
   try {
-    await ffmpeg([...base, '-c:a', 'copy', ...ENCODE, outputPath], run);
-  } catch {
-    await ffmpeg([...base, ...AAC, ...ENCODE, outputPath], run);
+    await ffmpeg([...base, '-c:a', 'copy', ...ENCODE, outputPath], run, timeoutMs);
+  } catch (error) {
+    if (error?.code === 'filter_graph_timeout') throw error;
+    await ffmpeg([...base, ...AAC, ...ENCODE, outputPath], run, timeoutMs);
   }
 }
 
@@ -98,7 +104,7 @@ async function encodeStabilized(inputPath, videoFilter, hasAudio, outputPath, ru
  * Stabilize. Two-pass vidstab when the binary has it, otherwise deshake.
  * The picture is re-encoded. Audio is copied, or encoded to AAC when copy cannot.
  */
-export async function stabilizeToFile({ inputPath, outputPath, args, run, probe = probeClip } = {}) {
+export async function stabilizeToFile({ inputPath, outputPath, args, run, probe = probeClip, timeoutMs = 10 * 60 * 1000 } = {}) {
   const options = stabilizeOptions(args);
   const filters = await loadStabilizeFilters({ run });
   const choice = chooseStabilizeMethod(filters);
@@ -106,19 +112,19 @@ export async function stabilizeToFile({ inputPath, outputPath, args, run, probe 
   if (choice.method === 'vidstab') {
     const trf = path.join(os.tmpdir(), `fc-stab-${randomUUID()}.trf`);
     try {
-      await ffmpeg(['-i', inputPath, '-vf', vidstabDetectFilter(trf, options), '-an', '-f', 'null', '-'], run);
-      await encodeStabilized(inputPath, vidstabTransformFilter(trf), clip.hasAudio, outputPath, run);
+      await ffmpeg(['-i', inputPath, '-vf', vidstabDetectFilter(trf, options), '-an', '-f', 'null', '-'], run, timeoutMs);
+      await encodeStabilized(inputPath, vidstabTransformFilter(trf), clip.hasAudio, outputPath, run, timeoutMs);
     } finally {
       fs.unlink(trf).catch(() => {});
     }
   } else {
-    await encodeStabilized(inputPath, deshakeFilter(options), clip.hasAudio, outputPath, run);
+    await encodeStabilized(inputPath, deshakeFilter(options), clip.hasAudio, outputPath, run, timeoutMs);
   }
   return { ...MP4, method: choice.method };
 }
 
-async function remux(inputPath, outputPath, run) {
-  await ffmpeg(['-i', inputPath, '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', outputPath], run);
+async function remux(inputPath, outputPath, run, timeoutMs) {
+  await ffmpeg(['-i', inputPath, '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', outputPath], run, timeoutMs);
 }
 
 /**
@@ -126,24 +132,24 @@ async function remux(inputPath, outputPath, run) {
  * No gap long enough to cut: remux unchanged. Otherwise one filter graph
  * trims video and audio to the same keep ranges and concatenates them.
  */
-export async function removeSilencesToFile({ inputPath, outputPath, args, run, probe = probeClip } = {}) {
+export async function removeSilencesToFile({ inputPath, outputPath, args, run, probe = probeClip, timeoutMs = 10 * 60 * 1000 } = {}) {
   const options = silenceCutOptions(args);
   const clip = await probe(inputPath, { run });
   if (!clip.hasAudio || !clip.duration) {
-    await remux(inputPath, outputPath, run);
+    await remux(inputPath, outputPath, run, timeoutMs);
     return { ...MP4, removed: false, reason: clip.hasAudio ? 'unknown_duration' : 'no_audio' };
   }
   const detected = await ffmpeg([
     '-i', inputPath,
     '-af', silenceDetectFilter(options),
     '-vn', '-f', 'null', '-',
-  ], run);
+  ], run, timeoutMs);
   const parsed = parseSilenceDetectLog(detected.stderr);
   const silences = parsed.ranges.slice();
   if (parsed.openStart != null) silences.push({ start: parsed.openStart, end: clip.duration });
   const keep = silenceRangesToKeepRanges(silences, clip.duration, options);
   if (keepRangesAreWholeClip(keep, clip.duration)) {
-    await remux(inputPath, outputPath, run);
+    await remux(inputPath, outputPath, run, timeoutMs);
     return { ...MP4, removed: false, reason: 'no_gaps' };
   }
   const graph = buildSilenceCutGraph(keep, { hasAudio: true });
@@ -155,6 +161,6 @@ export async function removeSilencesToFile({ inputPath, outputPath, args, run, p
     '-c:a', 'aac', '-b:a', '160k',
     '-movflags', '+faststart', '-f', 'mp4',
     outputPath,
-  ], run);
+  ], run, timeoutMs);
   return { ...MP4, removed: true, segments: keep.length };
 }

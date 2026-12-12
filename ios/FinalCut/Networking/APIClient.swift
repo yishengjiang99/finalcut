@@ -76,6 +76,7 @@ final class APIClient {
     var youtubeAudioFetchURL: URL { url(for: APIEndpoints.youtubeAudioFetch) }
     var soundtrackGenerateURL: URL { url(for: APIEndpoints.soundtrackGenerate) }
     var ffmpegCliURL: URL { url(for: APIEndpoints.ffmpegCli) }
+    var filterGraphURL: URL { url(for: APIEndpoints.filterGraph) }
     var ffmpegCliRunURL: URL { url(for: APIEndpoints.ffmpegCliRun) }
     var authGoogleURL: URL { url(for: APIEndpoints.authGoogle) }
     var authLogoutURL: URL { url(for: APIEndpoints.authLogout) }
@@ -445,6 +446,35 @@ final class APIClient {
             }
         }
         throw APIError.message("The soundtrack stream ended without audio")
+    }
+
+    struct FilterGraphPlanResult {
+        var ok: Bool
+        var planId: String?
+        var code: String?
+        var message: String?
+        /// Full JSON body, returned to the model for discover and plan.
+        var raw: String
+    }
+
+    /// JSON plan/discover for `run_filter_graph`. A failed plan is `ok: false` (HTTP 200),
+    /// so the caller can show the stable code without uploading.
+    func filterGraphPlan(action: String, params: [String: Any]) async throws -> FilterGraphPlanResult {
+        var payload: [String: Any] = ["action": action]
+        for (key, value) in params where key != "action" && key != "plan_id" { payload[key] = value }
+        let body = try JSONSerialization.data(withJSONObject: payload, options: [])
+        let request = makeRequest(url: filterGraphURL, method: "POST", auth: .bearerPreferred, body: body)
+        let (data, response) = try await session.data(for: request)
+        try Self.throwIfNeeded(response: response, data: data)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let errors = object?["errors"] as? [String]
+        return FilterGraphPlanResult(
+            ok: object?["ok"] as? Bool ?? false,
+            planId: object?["plan_id"] as? String,
+            code: object?["code"] as? String,
+            message: object?["error"] as? String ?? errors?.first,
+            raw: String(data: data, encoding: .utf8) ?? "{}"
+        )
     }
 
     func ffmpegCliJSON(action: String, params: [String: Any]) async throws -> Data {
