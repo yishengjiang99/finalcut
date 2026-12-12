@@ -1,4 +1,5 @@
 import CoreImage
+import CoreMedia
 import XCTest
 @testable import FinalCut
 
@@ -97,7 +98,10 @@ final class EffectToolTests: XCTestCase {
             windows: [1..<2]
         )
         let before = sample(plain.apply(to: gray, time: 0))
-        XCTAssertEqual(sample(ranged.apply(to: gray, time: 0)), before)
+        let outside = sample(ranged.apply(to: gray, time: 0))
+        XCTAssertEqual(outside.0, before.0)
+        XCTAssertEqual(outside.1, before.1)
+        XCTAssertEqual(outside.2, before.2)
         XCTAssertGreaterThan(sample(ranged.apply(to: gray, time: 1.5)).0, before.0 + 20)
     }
 
