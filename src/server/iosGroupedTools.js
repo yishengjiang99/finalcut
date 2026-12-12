@@ -103,7 +103,7 @@ export const IOS_GROUPED_TOOLS = deepFreeze([
     "type": "function",
     "function": {
       "name": "channel_mixer",
-      "description": "Change individual RGB colour channels: remove, keep only, swap, invert, or show one channel as gray. Use for requests that name a channel, e.g. 'remove the red channel', 'only keep green', 'swap red and blue', 'invert the blue channel', 'show the red channel in black and white'. Not for tints or looks ('make it red' = apply_effect with effect color_filter) and not for warmth/saturation (color_adjust). Presets apply fully at the default intensity; use 0.25 for 'partly'. Works on videos and photos. Out-of-range values are clamped. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
+      "description": "Change individual RGB colour channels: remove, keep only, swap, invert, or show one channel as gray. Use for requests that name a channel, e.g. 'remove the red channel', 'only keep green', 'swap red and blue', 'invert the blue channel', 'show the red channel in black and white'. Not for tints or looks ('make it red' = apply_color_filter) and not for warmth/saturation (color_adjust). Presets apply fully at the default intensity; use 0.25 for 'partly'. Works on videos and photos. Out-of-range values are clamped. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -161,7 +161,7 @@ export const IOS_GROUPED_TOOLS = deepFreeze([
     "type": "function",
     "function": {
       "name": "color_adjust",
-      "description": "Basic colour and light corrections: brighter/darker, contrast, saturation, vibrance, warmer/cooler (white balance), green/magenta tint, shadows, highlights, midtones, hue shift. Use for 'make it warmer', 'a bit brighter', 'more contrast', 'less saturated', 'lift the shadows', 'recover the highlights'. One call can list several changes. For named looks (sepia, black and white, vintage) use apply_effect with effect color_filter; for film/cinematic looks use lut. Works on videos and photos. Out-of-range values are clamped. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
+      "description": "Basic colour and light corrections: brighter/darker, contrast, saturation, vibrance, warmer/cooler (white balance), green/magenta tint, shadows, highlights, midtones, hue shift. Use for 'make it warmer', 'a bit brighter', 'more contrast', 'less saturated', 'lift the shadows', 'recover the highlights'. One call can list several changes. For named looks (sepia, black and white, vintage) use apply_color_filter; for film/cinematic looks use lut. Works on videos and photos. Out-of-range values are clamped. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -287,7 +287,7 @@ export const IOS_GROUPED_TOOLS = deepFreeze([
     "type": "function",
     "function": {
       "name": "apply_filter",
-      "description": "Special effects that no other tool covers: distortions (twirl, bulge, pinch, vortex, lens), kaleidoscope and mirror tiles, print/halftone screens, one-colour tint with a chosen colour, duotone, two-tone threshold, light overlays (lens flare, sunbeams). Use only when the request names one of these effects. Colour corrections are color_adjust, named colour looks are apply_effect with effect color_filter, film looks are lut, artistic styles (comic, sketch, pixelate, glow) are stylize, blur/sharpen is blur_sharpen. Works on videos and photos. Out-of-range values are clamped. Some distortions are slow to preview on video. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
+      "description": "Special effects that no other tool covers: distortions (twirl, bulge, pinch, vortex, lens), kaleidoscope and mirror tiles, print/halftone screens, one-colour tint with a chosen colour, duotone, two-tone threshold, light overlays (lens flare, sunbeams). Use only when the request names one of these effects. Colour corrections are color_adjust, named colour looks are apply_color_filter, film looks are lut, artistic styles (comic, sketch, pixelate, glow) are stylize, blur/sharpen is blur_sharpen. Works on videos and photos. Out-of-range values are clamped. Some distortions are slow to preview on video. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -373,7 +373,7 @@ export const IOS_GROUPED_TOOLS = deepFreeze([
     "type": "function",
     "function": {
       "name": "stylize",
-      "description": "Artistic styles that change the picture's structure, not just its colours: comic book (cartoon), posterize, pixelate, hexagon pixels, crystallize, pointillism (dots), edges, woodcut, pencil sketch, thermal camera, x-ray, glow (dreamy bloom), gloom, colour splash (keep one colour, rest black and white). Use for 'make it look like a comic' or 'cartoon', 'pixelate it', 'make it look like a sketch', 'thermal vision', 'keep only the reds'. For colour tints and named colour looks (sepia, black and white, vintage) use apply_effect with effect color_filter; for film looks (noir, chrome, fade, instant, cinematic) use lut. Works on videos and photos. Out-of-range values are clamped. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
+      "description": "Artistic styles that change the picture's structure, not just its colours: comic book (cartoon), posterize, pixelate, hexagon pixels, crystallize, pointillism (dots), edges, woodcut, pencil sketch, thermal camera, x-ray, glow (dreamy bloom), gloom, colour splash (keep one colour, rest black and white). Use for 'make it look like a comic' or 'cartoon', 'pixelate it', 'make it look like a sketch', 'thermal vision', 'keep only the reds'. For colour tints and named colour looks (sepia, black and white, vintage) use apply_color_filter; for film looks (noir, chrome, fade, instant, cinematic) use lut. Works on videos and photos. Out-of-range values are clamped. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -476,7 +476,7 @@ export const IOS_GROUPED_TOOLS = deepFreeze([
     "type": "function",
     "function": {
       "name": "lut",
-      "description": "Apply a named photo or film look (colour grade): noir, chrome, fade, instant (Polaroid), mono, process (cross-process), tonal, cinematic (teal and orange), warm film, cool film, bleach bypass, golden hour, moody, matte, vivid, pastel. Use for 'make it cinematic', 'film look', 'noir', 'moody', 'golden hour look'. Plain 'black and white', 'grayscale', 'sepia', 'vintage', 'warm' or 'cool' tints are apply_effect with effect color_filter, not this tool. Works on videos and photos. Out-of-range values are clamped. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
+      "description": "Apply a named photo or film look (colour grade): noir, chrome, fade, instant (Polaroid), mono, process (cross-process), tonal, cinematic (teal and orange), warm film, cool film, bleach bypass, golden hour, moody, matte, vivid, pastel. Use for 'make it cinematic', 'film look', 'noir', 'moody', 'golden hour look'. Plain 'black and white', 'grayscale', 'sepia', 'vintage', 'warm' or 'cool' tints are apply_color_filter, not this tool. Works on videos and photos. Out-of-range values are clamped. Strength: intensity 0.25 for 'a bit'/'slightly', 0.5 when no strength is given, 0.8 for 'a lot'/'very'; explicit values override it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -698,7 +698,7 @@ export const IOS_GROUPED_TOOLS = deepFreeze([
   }
 ]);
 
-/** Sharper apply_effect with effect color_filter description for builds that also have lut/stylize/color_adjust. */
+/** Sharper apply_color_filter description for grouped builds that still offer that tool. */
 export const APPLY_COLOR_FILTER_GROUPED_DESCRIPTION = "Apply a simple colour tint or classic named colour look: red, green, blue, yellow, cyan, magenta tint, sepia, grayscale, black and white (high contrast), invert, warm, cool, vintage. Use for 'apply a red filter', 'make it black and white', 'sepia', 'vintage', 'warm tones'. For film looks (noir, cinematic, fade) use lut; for artistic styles (comic, sketch, pixelate) use stylize; for adjusting warmth or saturation by an amount use color_adjust. Works on videos and photos.";
 
 /** True for a grouped-effect tool name (iOS-only; no server executor). */

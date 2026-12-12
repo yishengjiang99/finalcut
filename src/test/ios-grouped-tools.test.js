@@ -210,6 +210,21 @@ describe('the cutoff build (computed from GROUPED_EFFECTS_MIN_BUILD)', () => {
     expect(offeredToolsFor({ userAgent: ios(CUTOFF) }).find(t => t.function.name === 'apply_color_filter').function.description).toBe(APPLY_COLOR_FILTER_GROUPED_DESCRIPTION);
   });
 
+  it('names the colour-look and volume tools the build is actually offered', () => {
+    const desc = (build, name) => offeredToolsFor({ userAgent: ios(build) }).find(t => t.function.name === name).function.description;
+    const legacy = EFFECT_REGISTRY_MIN_BUILD - 1;
+    expect(desc(legacy, 'lut')).toContain('apply_color_filter, not this tool');
+    expect(desc(legacy, 'channel_mixer')).toContain("'make it red' = apply_color_filter");
+    expect(desc(legacy, 'audio_effect')).toContain('adjust_audio_volume and audio_fade');
+    expect(desc(legacy, 'lut')).not.toContain('apply_effect');
+    expect(desc(EFFECT_REGISTRY_MIN_BUILD, 'lut')).toContain('apply_effect with effect color_filter, not this tool');
+    expect(desc(EFFECT_REGISTRY_MIN_BUILD, 'channel_mixer')).toContain("'make it red' = apply_effect with effect color_filter");
+    expect(desc(EFFECT_REGISTRY_MIN_BUILD, 'color_adjust')).toContain('use apply_effect with effect color_filter');
+    expect(desc(EFFECT_REGISTRY_MIN_BUILD, 'audio_effect')).toContain('apply_effect with effect volume or fade');
+    expect(desc(EFFECT_REGISTRY_MIN_BUILD, 'audio_effect')).not.toContain('adjust_audio_volume');
+    expect(IOS_GROUPED_TOOLS.find(t => t.function.name === 'lut').function.description).toContain('apply_color_filter, not this tool');
+  });
+
   it('non-iOS UAs never get grouped tools, whatever build they claim', () => {
     for (const ua of [undefined, 'Mozilla/5.0', `FinalCap/${CUTOFF} CFNetwork/1.0`, `finalcap-ios/${CUTOFF}`]) {
       const offered = names(offeredToolsFor({ userAgent: ua }));
@@ -407,8 +422,7 @@ describe('grouped tool definitions', () => {
       const ours = byName[p.function.name];
       expect(JSON.parse(JSON.stringify(ours.parameters)), p.function.name).toEqual(p.function.parameters);
       // Descriptions: the proposal's text (+ "cartoon" for stylize), then the intensity sentence.
-      const base = ours.description.replace(' (cartoon)', '').replace(" or 'cartoon'", '')
-        .replaceAll('apply_effect with effect color_filter', 'apply_color_filter');
+      const base = ours.description.replace(' (cartoon)', '').replace(" or 'cartoon'", '');
       expect(base.startsWith(p.function.description), p.function.name).toBe(true);
     }
     expect(JSON.parse(JSON.stringify(IOS_GROUPED_TOOL_MEDIA_TYPES))).toEqual(proposal.mediaTypes);
@@ -471,7 +485,7 @@ describe('grouped tool definitions', () => {
     expect(d('segment')).toContain("'blur the background'");
     expect(d('blur_sharpen')).toContain('To blur only the background behind a person use segment');
     expect(d('audio_effect')).toContain("'add reverb'");
-    expect(d('lut')).toMatch(/'sepia'.*apply_effect with effect color_filter, not this tool/);
+    expect(d('lut')).toMatch(/'sepia'.*apply_color_filter, not this tool/);
     expect(d('stylize')).toMatch(/noir, chrome, fade, instant, cinematic\) use lut/);
   });
 });

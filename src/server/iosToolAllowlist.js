@@ -338,6 +338,26 @@ function applyIosOverrides(tool, build) {
   return speechReadDescription(copy, build);
 }
 
+/**
+ * Grouped-tool descriptions name the colour-look and volume tools the build is
+ * actually offered. Through build 64 that is apply_color_filter, adjust_audio_volume,
+ * and audio_fade. From the effect registry on, those calls are apply_effect.
+ */
+function effectRegistryWording(tool, build) {
+  if (!(build >= EFFECT_REGISTRY_MIN_BUILD)) return tool;
+  const description = tool?.function?.description;
+  if (typeof description !== 'string') return tool;
+  let next = description;
+  if (next.includes('apply_color_filter')) next = next.replaceAll('apply_color_filter', 'apply_effect with effect color_filter');
+  if (next.includes('adjust_audio_volume and audio_fade')) {
+    next = next.replaceAll('adjust_audio_volume and audio_fade', 'apply_effect with effect volume or fade');
+  }
+  if (next === description) return tool;
+  const copy = JSON.parse(JSON.stringify(tool));
+  copy.function.description = next;
+  return copy;
+}
+
 /** Builds that can run read_speech learn that caption tools are for burns only. */
 function speechReadDescription(tool, build) {
   if (!(build >= READ_SPEECH_MIN_BUILD)) return tool;
@@ -383,5 +403,5 @@ export function filterToolsForUserAgent(tools, userAgent, allowlist = IOS_TOOL_A
   if (!Array.isArray(tools)) return [];
   return tools
     .filter(t => isToolAllowedForIosBuild(t?.function?.name, build, allowlist))
-    .map(t => applyIosOverrides(t, build));
+    .map(t => effectRegistryWording(applyIosOverrides(t, build), build));
 }
