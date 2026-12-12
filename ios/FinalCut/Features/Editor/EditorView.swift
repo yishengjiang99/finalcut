@@ -989,7 +989,7 @@ final class EditorViewModel: ObservableObject {
                     await runSpeechAnswer(task)
                 } else if !isPhoto, let edit = HeavyEditRoute.route(prompt) {
                     // Same execution path as a model tool call: cloud job, then rebase (undoable).
-                    let call = ClientToolCall(id: "route-\(UUID().uuidString.prefix(8))", name: edit.tool, arguments: [:])
+                    let call = ClientToolCall(id: "route-\(UUID().uuidString.prefix(8))", name: edit.tool, arguments: edit.arguments)
                     _ = await executeToolCall(call)
                     finishTurn()
                 } else {
@@ -1581,6 +1581,9 @@ final class EditorViewModel: ObservableObject {
                 stack = promoted
             }
         }
+        if FilterGraphPlanner.handles(tool) {
+            return await runFilterGraphTool(call: call)
+        }
         // Multi-clip timeline tools dispatch to the shared ProjectCommand layer.
         if TimelineTools.names.contains(tool) {
             let result = await executeTimelineTool(call)
@@ -1657,6 +1660,8 @@ final class EditorViewModel: ObservableObject {
             return await runServerJob(tool: tool, operation: operation, args: args)
         case .ffmpegCli(let args):
             return await runFfmpegCliTool(call: call, arguments: args)
+        case .filterGraph:
+            return await runFilterGraphTool(call: call)
         }
     }
 
@@ -2070,6 +2075,68 @@ final class EditorViewModel: ObservableObject {
             }
             // Sync error bodies (submit 400/415) carry the same stable codes.
             return serverFailure((error as? APIError)?.serverFailureKind ?? .generic)
+        }
+    }
+
+    /// `run_filter_graph` and its stabilize / remove_silences recipes.
+    /// Discover and plan are JSON-only. Run plans first when it has no plan_id, then
+    /// uploads through the jobs API. The result is rebased, so Undo restores the previous base.
+    private func runFilterGraphTool(call: ClientToolCall) async -> ClientToolResult {
+        let arguments = FilterGraphPlanner.handles(call.name) && call.name != FilterGraphPlanner.toolName
+            ? FilterGraphPlanner.arguments(
+                recipe: call.name == "stabilize_video" ? "stabilize" : "remove_silences",
+                extra: call.arguments
+            )
+            : call.arguments
+        if isPhoto {
+            messages.append(.failure(EditFailureCard(kind: .photoUnsupported)))
+            return record(.failure(ServerErrorCode.unsupportedForPhoto, on: .device), kind: .photoUnsupported)
+        }
+        guard cloudProcessingEnabled else {
+            messages.append(.failure(EditFailureCard(kind: .unavailable)))
+            return record(.failure("unsupported_on_device", on: .device), kind: .unavailable)
+        }
+        guard let client = apiClient else {
+            return record(.failure("no_media", on: .server), kind: .generic)
+        }
+        do {
+            try await prepareAuth(client)
+        } catch {
+            return record(.failure("auth_failed", on: .server), kind: .generic)
+        }
+        switch FilterGraphPlanner.step(arguments) {
+        case .reject(let error):
+            return record(.failure(error, on: .device), kind: .invalidArguments)
+        case .json(let action):
+            var params = arguments.mapValues { $0.foundationValue }
+            params.removeValue(forKey: "action")
+            do {
+                let planned = try await client.filterGraphPlan(action: action, params: params)
+                return record(.success(on: .server, output: ["result": .string(planned.raw)]), kind: nil)
+            } catch {
+                return serverFailure((error as? APIError)?.serverFailureKind ?? .generic)
+            }
+        case .job(let needsPlan, var args):
+            if needsPlan {
+                var params = args.mapValues { $0.foundationValue }
+                params.removeValue(forKey: "action")
+                let planned: APIClient.FilterGraphPlanResult
+                do {
+                    planned = try await client.filterGraphPlan(action: "plan", params: params)
+                } catch {
+                    return serverFailure((error as? APIError)?.serverFailureKind ?? .generic)
+                }
+                guard planned.ok, let planId = planned.planId, !planId.isEmpty else {
+                    return record(.failure(planned.code ?? "plan_required", on: .server), kind: .invalidArguments)
+                }
+                args["plan_id"] = .string(planId)
+                args["action"] = .string("run")
+            }
+            return await runServerJob(
+                tool: FilterGraphPlanner.labelTool(args),
+                operation: FilterGraphPlanner.toolName,
+                args: args
+            )
         }
     }
 

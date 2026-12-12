@@ -290,9 +290,16 @@ describe('ffmpeg filter allow-list', () => {
   it('only allow-listed filters pass, even when installed', async () => {
     const { ALLOWED_FILTERS } = await import('../../server/ffmpeg/ffmpeg-commander.js');
     const d = { hasFilter: async () => true, suggestFilters: async () => ['scale', 'movie'] };
-    for (const f of ['movie=x', 'amovie=x', 'drawtext=text=hi', 'subtitles=s.srt', 'lut3d=a.cube', 'sendcmd=c=x', 'zmq']) {
+    for (const f of ['movie=x', 'amovie=x', 'subtitles=s.srt', 'lut3d=a.cube', 'sendcmd=c=x', 'zmq']) {
       expect((await validateFilterChain(f, d)).errors[0]).toMatch(/not allowed/);
     }
+    expect((await validateFilterChain('drawtext=text=Hi', d)).errors).toEqual([]);
+    expect((await validateFilterChain('drawtext=fontfile=/tmp/Evil.ttf:text=Hi', d)).errors[0]).toMatch(/not allowed/);
+    expect((await validateFilterChain('silencedetect=noise=-35dB:d=0.5', d)).errors).toEqual([]);
+    expect((await validateFilterChain('loudnorm=I=-16:TP=-1.5:LRA=11', d)).errors).toEqual([]);
+    expect((await validateFilterChain('scdet=threshold=10', d)).errors).toEqual([]);
+    expect((await validateFilterChain('vidstabdetect=shakiness=5:accuracy=15', d)).errors).toEqual([]);
+    expect((await validateFilterChain('vidstabdetect=shakiness=5:result=/tmp/x.trf', d)).errors[0]).toMatch(/not allowed/);
     expect((await validateFilterChain('scale=iw/2:-1,hflip,eq=brightness=0.1', d)).errors).toEqual([]);
     expect((await validateFilterChain('atempo=1.5,volume=2', d)).errors).toEqual([]);
     expect(ALLOWED_FILTERS.has('movie')).toBe(false);

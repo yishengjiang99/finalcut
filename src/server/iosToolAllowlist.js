@@ -20,6 +20,7 @@
 import { parseFinalCapIosUserAgent } from './clientInfo.js';
 import { APPLY_COLOR_FILTER_GROUPED_DESCRIPTION } from './iosGroupedTools.js';
 import { CLOUD_MEDIA_EDITS_MIN_BUILD } from './iosHeavyEdits.js';
+import { RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
 
 /**
  * First FinalCap-iOS build that runs the grouped effect tools (channel_mixer, color_adjust, ...).
@@ -135,8 +136,10 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   vignette_grain: GROUPED_EFFECTS_MIN_BUILD,
   segment: GROUPED_EFFECTS_MIN_BUILD,
   audio_effect: GROUPED_EFFECTS_MIN_BUILD,
-  // Server-side last resort: no AVFoundation tool can do it → upload, process, download.
-  ffmpeg_cli: FFMPEG_CLI_MIN_BUILD,
+  // Server-side last resort through build 61. Build 62+ executes run_filter_graph instead.
+  // This is the first binary that contains that executor, not a rollout switch.
+  ffmpeg_cli: { minBuild: FFMPEG_CLI_MIN_BUILD, maxBuild: CLOUD_MEDIA_EDITS_MIN_BUILD - 1 },
+  [RUN_FILTER_GRAPH_TOOL_NAME]: CLOUD_MEDIA_EDITS_MIN_BUILD,
   // YouTube-link soundtrack: app fetches the audio from the server, mixes it on device.
   youtube_soundtrack: { minBuild: YOUTUBE_SOUNDTRACK_MIN_BUILD, maxBuild: YOUTUBE_SOUNDTRACK_MAX_BUILD },
   // Generated soundtrack: server runs GBK, app mixes the WAV on device.
@@ -177,9 +180,6 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   seek_playhead: TIMELINE_TOOLS_MIN_BUILD,
   // Read the spoken words into chat. Does not burn captions. See iosSpeechTools.js.
   read_speech: READ_SPEECH_MIN_BUILD,
-  // Cloud jobs: stabilize (vidstab) and cut quiet gaps. See iosHeavyEdits.js.
-  stabilize_video: CLOUD_MEDIA_EDITS_MIN_BUILD,
-  remove_silences: CLOUD_MEDIA_EDITS_MIN_BUILD,
 });
 
 /**

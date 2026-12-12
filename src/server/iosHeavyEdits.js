@@ -1,31 +1,30 @@
-// iOS-only cloud edits: stabilize a shaky clip, and cut quiet gaps out of a clip.
-// Not in src/tools.js — the web editor runs its own tool list in the browser and
-// does not gain tools it cannot execute. The phone uploads the flattened clip to
-// the existing process-video jobs API (same path as other heavy edits) and rebases
-// the result onto the edit stack, so Undo restores the previous base.
+// Stabilize and remove-silences are recipes of run_filter_graph, not tools offered
+// to the model. These names stay as the job operations and as aliases the iOS
+// client still accepts. The phone uploads the flattened clip to the process-video
+// jobs API and rebases the result, so Undo restores the previous base.
 //
-// Offered from CLOUD_MEDIA_EDITS_MIN_BUILD. That build is the first app binary
-// whose ToolCatalog knows these names. Older binaries would answer unknown_tool.
-// It is not a switch: every FinalCap-iOS build at or above it is offered both tools.
+// run_filter_graph is offered from CLOUD_MEDIA_EDITS_MIN_BUILD. That build is the
+// first app binary whose ToolCatalog executes the job. Older binaries keep
+// ffmpeg_cli. It is not a switch: every build at or above it is offered the tool.
 
 export const STABILIZE_VIDEO_TOOL_NAME = 'stabilize_video';
 export const REMOVE_SILENCES_TOOL_NAME = 'remove_silences';
 
 /**
- * First FinalCap-iOS build that executes these jobs.
+ * First FinalCap-iOS build that executes run_filter_graph (and these recipes).
  * TestFlight run 61 (2026-12-09) is the suggestion-chip build and does not
  * contain the client. The next TestFlight run is 62.
  */
 export const CLOUD_MEDIA_EDITS_MIN_BUILD = 62;
 
 export const CLOUD_MEDIA_EDIT_GUIDANCE =
-  'Shaky footage and quiet gaps have their own tools. Do not use ffmpeg_cli for them. ' +
-  'Call stabilize_video when the user asks to stabilize, steady, or deshake the clip, or to reduce camera shake. ' +
-  'Call remove_silences when they ask to remove silences, cut the pauses, trim silence, or cut quiet gaps. ' +
+  'Shaky footage and quiet gaps are run_filter_graph recipes, not separate tools. ' +
+  'Call run_filter_graph with recipe "stabilize" when the user asks to stabilize, steady, or deshake the clip, or to reduce camera shake. ' +
+  'Call run_filter_graph with recipe "remove_silences" when they ask to remove silences, cut the pauses, trim silence, or cut quiet gaps. ' +
   'remove_silences defaults are threshold -35 dB, minimum gap 0.5 seconds, and 0.15 seconds of padding so speech is not clipped. ' +
   'Pass threshold_db, min_gap, or padding only when the user names a different value. ' +
   'A clip with no audio track is left unchanged. ' +
-  'Both tools run on the server and need Cloud processing. If the result is unsupported_on_device, say that edit needs Cloud processing and do not call it again this turn. ' +
+  'Plan before run. Both recipes run on the server and need Cloud processing. If the result is unsupported_on_device, say that edit needs Cloud processing and do not call it again this turn. ' +
   'Videos only — not supported for photos.';
 
 const videoOnly = ' Videos only — not supported for photos.';

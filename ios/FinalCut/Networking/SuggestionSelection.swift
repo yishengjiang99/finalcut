@@ -44,7 +44,8 @@ struct ClipChipContext: Equatable, Sendable {
 /// Stabilize and Remove silences sit in that rotating tail. Stabilize is offered for
 /// any video (a longer clip scores a little higher, so it is nearer the front of the
 /// pool before the shuffle). Remove silences is offered only when the clip has speech
-/// or an enabled audio track. Neither is pinned.
+/// or an enabled audio track. Neither is pinned. Tapping either chip still sends the
+/// same prompt; HeavyEditRoute turns it into a run_filter_graph recipe.
 enum SuggestionSelection {
     /// How many chips the row holds. More than fit on a phone, so the row scrolls.
     static let rowLimit = 8

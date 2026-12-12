@@ -34,11 +34,14 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
         for phrase in ["stabilize this", "Stabilize this video.", "make it less shaky", "deshake the clip", "fix the camera shake"] {
             XCTAssertEqual(EditorRoute.route(for: phrase), .chat(phrase.trimmingCharacters(in: .whitespacesAndNewlines)), phrase)
             XCTAssertEqual(HeavyEditRoute.route(phrase), .stabilize, phrase)
-            XCTAssertEqual(HeavyEditRoute.route(phrase)?.tool, "stabilize_video", phrase)
+            XCTAssertEqual(HeavyEditRoute.route(phrase)?.tool, "run_filter_graph", phrase)
+            XCTAssertEqual(HeavyEditRoute.route(phrase)?.arguments["recipe"], .string("stabilize"), phrase)
+            XCTAssertEqual(HeavyEditRoute.route(phrase)?.arguments["action"], .string("run"), phrase)
         }
         for phrase in ["remove the silences", "Remove the silences.", "cut the pauses", "Trim silence", "cut the dead air", "remove the quiet parts"] {
             XCTAssertEqual(HeavyEditRoute.route(phrase), .removeSilences, phrase)
-            XCTAssertEqual(HeavyEditRoute.route(phrase)?.tool, "remove_silences", phrase)
+            XCTAssertEqual(HeavyEditRoute.route(phrase)?.tool, "run_filter_graph", phrase)
+            XCTAssertEqual(HeavyEditRoute.route(phrase)?.arguments["recipe"], .string("remove_silences"), phrase)
         }
         for phrase in [
             "Mute the audio.", "silence the audio", "add silence at the start", "Make it red", "Show the transcript.",
@@ -148,11 +151,18 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
         )
         XCTAssertEqual(
             ToolCatalog.plan(tool: "stabilize_video", arguments: [:]),
-            .serverJob(operation: "stabilize_video", args: [:])
+            .reject(error: "plan_required")
+        )
+        let plannedStabilize: [String: JSONValue] = [
+            "action": .string("run"), "recipe": .string("stabilize"), "plan_id": .string("planned"),
+        ]
+        XCTAssertEqual(
+            ToolCatalog.plan(tool: "run_filter_graph", arguments: plannedStabilize),
+            .serverJob(operation: "run_filter_graph", args: plannedStabilize)
         )
         XCTAssertEqual(
             ToolCatalog.plan(tool: "remove_silences", arguments: ["threshold_db": .number(-35)]),
-            .serverJob(operation: "remove_silences", args: ["threshold_db": .number(-35)])
+            .reject(error: "plan_required")
         )
         XCTAssertEqual(
             ToolCatalog.plan(tool: "stabilize_video", arguments: [:], isPhoto: true),
@@ -175,7 +185,7 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
     }
 
     func testCatalogCoversAllSchemaV1Tools() {
-        XCTAssertEqual(ToolCatalog.requiredArgs.count, 93)  // + 32 timeline tools + add_soundtrack + read_speech + stabilize_video + remove_silences + 9 grouped effects
+        XCTAssertEqual(ToolCatalog.requiredArgs.count, 94)  // + 32 timeline tools + add_soundtrack + read_speech + stabilize_video + remove_silences + run_filter_graph + 9 grouped effects
         XCTAssertEqual(ToolCatalog.requiredArgs["crop_video"], ["x", "y", "width", "height"])
         XCTAssertEqual(ToolCatalog.requiredArgs["adjust_contrast"], ["contrast"])
     }

@@ -137,6 +137,14 @@ final class SuggestionSelectionTests: XCTestCase {
         XCTAssertEqual(prompts["v-silence"], "Remove the silences.")
         XCTAssertEqual(HeavyEditRoute.route(prompts["v-stabilize"] ?? ""), .stabilize)
         XCTAssertEqual(HeavyEditRoute.route(prompts["v-silence"] ?? ""), .removeSilences)
+        XCTAssertEqual(HeavyEditRoute.route(prompts["v-stabilize"] ?? "")?.tool, "run_filter_graph")
+        XCTAssertEqual(HeavyEditRoute.route(prompts["v-stabilize"] ?? "")?.arguments["recipe"], .string("stabilize"))
+        XCTAssertEqual(HeavyEditRoute.route(prompts["v-silence"] ?? "")?.arguments["recipe"], .string("remove_silences"))
+        if let stabilize = HeavyEditRoute.route(prompts["v-stabilize"] ?? "") {
+            XCTAssertEqual(FilterGraphPlanner.step(stabilize.arguments), .job(needsPlan: true, arguments: stabilize.arguments))
+        } else {
+            XCTFail("stabilize chip must route to the recipe")
+        }
     }
 
     // MARK: Rotation

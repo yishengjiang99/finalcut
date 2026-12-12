@@ -56,6 +56,9 @@ enum ToolCatalog {
         // upload when Cloud processing is on and the result rebases the undo stack.
         "stabilize_video": [],
         "remove_silences": [],
+        // Sandboxed server filter graph (POST /api/filter-graph plan, then a process-video job).
+        // stabilize_video and remove_silences are recipes of this tool.
+        "run_filter_graph": ["action"],
         // Cloud transcription + translation, audio-only upload (docs/api/LYRIC_CAPTIONS.md).
         "lyric_captions": ["target_language"],
         // Server-side FFmpeg fallback (POST /api/ffmpeg-cli[/run]). Known to the planner so an
@@ -194,6 +197,9 @@ enum ToolCatalog {
         /// Server-side FFmpeg fallback: upload the video to POST /api/ffmpeg-cli/run
         /// (or JSON-only discover/plan) and download the processed result.
         case ffmpegCli(arguments: [String: JSONValue])
+        /// Sandboxed filter-graph job. `run` without a plan_id is rejected; the executor
+        /// plans first, then uploads. The job result is rebased, so it stays undoable.
+        case filterGraph(arguments: [String: JSONValue])
         /// Not executed; returned to the model as `{ ok: false, error }`.
         case reject(error: String)
     }
@@ -209,11 +215,11 @@ enum ToolCatalog {
         let plan = basePlan(tool: rawName, arguments: arguments, mediaDuration: mediaDuration)
         guard isPhoto else { return plan }
         let tool = canonicalName(rawName)
-        if tool == "stabilize_video" || tool == "remove_silences" {
+        if tool == "stabilize_video" || tool == "remove_silences" || tool == FilterGraphPlanner.toolName {
             return .reject(error: ServerErrorCode.unsupportedForPhoto)
         }
         switch plan {
-        case .ffmpegCli:
+        case .ffmpegCli, .filterGraph:
             // Photos never take the FFmpeg fallback; native tools convert to a still video first.
             return .reject(error: ServerErrorCode.unsupportedForPhoto)
         default:
@@ -259,8 +265,12 @@ enum ToolCatalog {
                 args["start"] = .number(start)
             }
             return .serverJob(operation: "audio_fade", args: args)
-        case "stabilize_video", "remove_silences":
-            return .serverJob(operation: tool, args: arguments)
+        case "stabilize_video":
+            return FilterGraphPlanner.plan(arguments: FilterGraphPlanner.arguments(recipe: "stabilize", extra: arguments))
+        case "remove_silences":
+            return FilterGraphPlanner.plan(arguments: FilterGraphPlanner.arguments(recipe: "remove_silences", extra: arguments))
+        case FilterGraphPlanner.toolName:
+            return FilterGraphPlanner.plan(arguments: arguments)
         case "ffmpeg_cli":
             return .ffmpegCli(arguments: arguments)
         case "lyric_captions":
@@ -340,21 +350,81 @@ enum EditorRoute: Equatable {
     }
 }
 
+/// How a `run_filter_graph` call is executed. Planning is mandatory before the cloud job.
+enum FilterGraphPlanner {
+    static let toolName = "run_filter_graph"
+
+    /// Discover and plan are JSON-only. Run without a plan_id must plan first, then upload.
+    enum Step: Equatable {
+        case json(action: String)
+        case job(needsPlan: Bool, arguments: [String: JSONValue])
+        case reject(String)
+    }
+
+    static func arguments(recipe: String, extra: [String: JSONValue] = [:]) -> [String: JSONValue] {
+        var args = extra
+        args["action"] = args["action"] ?? .string("run")
+        args["recipe"] = .string(recipe)
+        return args
+    }
+
+    static func arguments(for route: HeavyEditRoute) -> [String: JSONValue] {
+        switch route {
+        case .stabilize: return arguments(recipe: "stabilize")
+        case .removeSilences: return arguments(recipe: "remove_silences")
+        }
+    }
+
+    static func step(_ arguments: [String: JSONValue]) -> Step {
+        switch arguments["action"]?.stringValue ?? "" {
+        case "discover", "plan":
+            return .json(action: arguments["action"]?.stringValue ?? "plan")
+        case "run":
+            let planId = arguments["plan_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return .job(needsPlan: planId.isEmpty, arguments: arguments)
+        default:
+            return .reject("invalid_arguments")
+        }
+    }
+
+    /// A run with no plan_id is not sent to the job API until planning succeeds.
+    static func plan(arguments: [String: JSONValue]) -> ToolCatalog.Plan {
+        switch step(arguments) {
+        case .reject(let error):
+            return .reject(error: error)
+        case .json:
+            return .filterGraph(arguments: arguments)
+        case .job(let needsPlan, let args):
+            if needsPlan { return .reject(error: "plan_required") }
+            return .serverJob(operation: toolName, args: args)
+        }
+    }
+
+    static func labelTool(_ arguments: [String: JSONValue]) -> String {
+        switch arguments["recipe"]?.stringValue {
+        case "stabilize": return "stabilize_video"
+        case "remove_silences": return "remove_silences"
+        default: return toolName
+        }
+    }
+
+    static func handles(_ tool: String) -> Bool {
+        tool == toolName || tool == "stabilize_video" || tool == "remove_silences"
+    }
+}
+
 /// Natural-language routing for the two cloud edits. `EditorRoute` still returns
 /// `.chat` for free text. `startTurn` checks this first so "stabilize this",
-/// "remove the silences", and "cut the pauses" run the tools directly. Other
-/// wording reaches the planner, which is offered the same tools. Mute and
-/// "add silence" are not these edits.
+/// "remove the silences", and "cut the pauses" run the `run_filter_graph` recipes
+/// directly. Other wording reaches the planner, which is offered the same tool.
+/// Mute and "add silence" are not these edits.
 enum HeavyEditRoute: Equatable {
     case stabilize
     case removeSilences
 
-    var tool: String {
-        switch self {
-        case .stabilize: return "stabilize_video"
-        case .removeSilences: return "remove_silences"
-        }
-    }
+    var tool: String { FilterGraphPlanner.toolName }
+
+    var arguments: [String: JSONValue] { FilterGraphPlanner.arguments(for: self) }
 
     static func route(_ text: String) -> HeavyEditRoute? {
         let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

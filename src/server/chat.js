@@ -47,8 +47,9 @@ import { CAPTION_STYLE_GUIDANCE } from '../lyricShared.js';
 import { issueTurnToken, turnIdFor } from './turnToken.js';
 import { filterToolsForUserAgent, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
-import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES } from './iosHeavyEdits.js';
+import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, CLOUD_MEDIA_EDITS_MIN_BUILD } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
+import { RUN_FILTER_GRAPH_GUIDANCE, runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
 
 const router = express.Router();
 
@@ -202,12 +203,14 @@ function mediaGuidance(mediaType, { ffmpegFallback = false, stillVideoFromPhotos
       ? ('On a photo, frame edits apply directly; for captions, soundtrack, trim, or other timeline edits, call the tool — the client converts the photo to a still video first. ' + photoHints)
       : (`On a photo, call only these tools: ${toolsForMediaType('image').map(t => t.function.name).join(', ')}. ` + photoHints)) +
     (ffmpegFallback === 'cli_string' ? ' These photo limits take priority over the routing rule below: FFmpeg is never used on a photo.'
+      : ffmpegFallback === 'filter_graph' ? ` These photo limits take priority over the routing rule below: never call ${RUN_FILTER_GRAPH_TOOL_NAME} on a photo.`
       : ffmpegFallback ? ` These photo limits take priority over the routing rule below: never call ${FFMPEG_CLI_TOOL_NAME} on a photo.` : '');
 }
 
 export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, stillVideoFromPhotos = false, speechAnswers = false } = {}) {
   // The FFmpeg fallback handles videos and audio only, so it is never described for a photo.
   const fallbackGuidance = mediaType === 'image' || mediaType === 'none' ? ''
+    : ffmpegFallback === 'filter_graph' ? RUN_FILTER_GRAPH_GUIDANCE
     : ffmpegFallback === 'ios' ? FFMPEG_FALLBACK_GUIDANCE_IOS
     : ffmpegFallback === 'cli_string' ? FFMPEG_CLI_STRING_GUIDANCE
     : ffmpegFallback ? FFMPEG_FALLBACK_GUIDANCE : '';
@@ -375,10 +378,12 @@ export function restrictStreamingBodyForIos(body, userAgent) {
  * for the FFmpeg CLI string instead. Requests without tools are left as-is.
  */
 export function addFfmpegFallbackTool(body, userAgent) {
-  if (!parseFinalCapIosUserAgent(userAgent).isFinalCapIos) return body;
+  const info = parseFinalCapIosUserAgent(userAgent);
+  if (!info.isFinalCapIos) return body;
   if (!Array.isArray(body.tools) || !body.tools.length) return body;
-  if (body.tools.some(t => t?.function?.name === FFMPEG_CLI_TOOL_NAME)) return body;
-  return { ...body, tools: [...body.tools, ffmpegCliToolDefinition] };
+  const tool = info.build >= CLOUD_MEDIA_EDITS_MIN_BUILD ? runFilterGraphToolDefinition : ffmpegCliToolDefinition;
+  if (body.tools.some(t => t?.function?.name === tool.function.name)) return body;
+  return { ...body, tools: [...body.tools, tool] };
 }
 
 /**
@@ -510,7 +515,9 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   ];
   // The server-side ffmpeg_cli fallback is offered to iOS builds that ship its executor
   // (see FFMPEG_CLI_MIN_BUILD): last resort when no on-device tool can handle the request.
-  if (offeredTools.some(t => t.function.name === FFMPEG_CLI_TOOL_NAME)) {
+  if (offeredTools.some(t => t.function.name === RUN_FILTER_GRAPH_TOOL_NAME)) {
+    contextLines.push(RUN_FILTER_GRAPH_GUIDANCE);
+  } else if (offeredTools.some(t => t.function.name === FFMPEG_CLI_TOOL_NAME)) {
     contextLines.push(FFMPEG_FALLBACK_GUIDANCE_IOS);
   }
   if (offeredTools.some(t => HEAVY_EDIT_TOOL_NAMES.includes(t.function.name))) {
@@ -791,7 +798,8 @@ router.post('/api/chat', apiLimiter, requireAuthenticatedUser, requireInferenceA
     // always restore the server-owned system contract.
     const iosInfo = parseFinalCapIosUserAgent(req.get('user-agent'));
     const fallbackMode = iosInfo.isFinalCapIos
-      ? (iosInfo.build >= FFMPEG_CLI_MIN_BUILD ? 'ios' : false)
+      ? (iosInfo.build >= CLOUD_MEDIA_EDITS_MIN_BUILD ? 'filter_graph'
+        : iosInfo.build >= FFMPEG_CLI_MIN_BUILD ? 'ios' : false)
       : 'cli_string';
     // `media` is the client's description of the attached file; it is not an xAI field.
     const { media: clientMedia, ...clientBody } = req.body;
