@@ -73,7 +73,7 @@ final class EditTargetTests: XCTestCase {
             ["range": .object(["start": .number(-1), "end": .number(2)])],
             ["range": .object(["start": .number(1)])],
         ] as [[String: JSONValue]] {
-            guard case .failure("invalid_arguments") = EditTargetParsing.parse(args: args, legacyKey: "clipId") else {
+            guard case .failure(.code("invalid_arguments")) = EditTargetParsing.parse(args: args, legacyKey: "clipId") else {
                 return XCTFail("expected invalid_arguments for \(args)")
             }
         }
@@ -392,7 +392,7 @@ final class EditTargetTests: XCTestCase {
         legacy: String = "clipId", omittedMeansAll: Bool = false
     ) -> String? {
         guard case .success(let parsed) = EditTargetParsing.parse(args: args, legacyKey: legacy) else { return "invalid_arguments" }
-        guard case .failure(let code) = EditTargetResolver.resolve(parsed, domain: domain, project: project, omittedMeansAll: omittedMeansAll) else { return nil }
-        return code
+        guard case .failure(let error) = EditTargetResolver.resolve(parsed, domain: domain, project: project, omittedMeansAll: omittedMeansAll) else { return nil }
+        return error.code
     }
 }

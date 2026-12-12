@@ -447,10 +447,10 @@ extension EditorViewModel {
         omittedMeansAll: Bool, make: (ResolvedEditScope) -> ProjectCommand
     ) -> CommandMapping {
         switch EditTargetParsing.parse(args: args, legacyKey: legacyKey) {
-        case .failure(let code): return .failure(code)
+        case .failure(let error): return .failure(error.code)
         case .success(let parsed):
             switch EditTargetResolver.resolve(parsed, domain: domain, project: project, omittedMeansAll: omittedMeansAll) {
-            case .failure(let code): return .failure(code)
+            case .failure(let error): return .failure(error.code)
             case .success(let resolved): return .success(make(resolved))
             }
         }
@@ -761,7 +761,7 @@ extension EditorViewModel {
     private func scopedLegacyVideo(args: [String: JSONValue], project: EditorProject, change: VideoRangeChange, fallback: UUID?) async -> ClientToolResult {
         var parsed: ParsedEditScope
         switch EditTargetParsing.parse(args: args, legacyKey: nil) {
-        case .failure(let code): return failure(code)
+        case .failure(let error): return failure(error.code)
         case .success(let value): parsed = value
         }
         if parsed.target == nil {
@@ -769,7 +769,7 @@ extension EditorViewModel {
             parsed.legacyID = fallback
         }
         switch EditTargetResolver.resolve(parsed, domain: .video, project: project, omittedMeansAll: false) {
-        case .failure(let code): return failure(code)
+        case .failure(let error): return failure(error.code)
         case .success(let resolved):
             guard let result = await performTimelineCommand(.editVideoRange(clipIDs: resolved.ids, range: resolved.range, change: change)),
                   let updated = timelineProject else {

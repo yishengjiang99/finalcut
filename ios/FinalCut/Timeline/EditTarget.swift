@@ -44,6 +44,14 @@ struct ResolvedEditScope: Equatable, Sendable {
     var range: EditRange?
 }
 
+/// Failure for `Result`s in the parser and resolver. `String` is not an `Error`.
+enum EditScopeFailure: Error, Equatable, Sendable {
+    case code(String)
+    var code: String {
+        switch self { case .code(let code): return code }
+    }
+}
+
 enum VideoRangeChange: Equatable, Sendable {
     case speed(Double)
     case effect(ClipEffect)
@@ -75,34 +83,34 @@ enum EditTargetParsing {
 
     /// Read `target` and `range` off a tool call. `legacyKey` is `clipId` or
     /// `trackId`. A legacy id that disagrees with `target` is `invalid_arguments`.
-    static func parse(args: [String: JSONValue], legacyKey: String?) -> Result<ParsedEditScope, String> {
+    static func parse(args: [String: JSONValue], legacyKey: String?) -> Result<ParsedEditScope, EditScopeFailure> {
         var parsed = ParsedEditScope()
         if let raw = args["target"] {
-            guard let object = raw.objectValue else { return .failure("invalid_arguments") }
+            guard let object = raw.objectValue else { return .failure(.code("invalid_arguments")) }
             let selectors = ["clipId", "trackId", "project"].filter { object[$0] != nil }
-            guard selectors.count == 1 else { return .failure("invalid_arguments") }
+            guard selectors.count == 1 else { return .failure(.code("invalid_arguments")) }
             switch selectors[0] {
             case "clipId":
-                guard let id = uuid(object["clipId"]) else { return .failure("invalid_arguments") }
+                guard let id = uuid(object["clipId"]) else { return .failure(.code("invalid_arguments")) }
                 parsed.target = EditTarget(kind: .clip(id))
             case "trackId":
-                guard let id = uuid(object["trackId"]) else { return .failure("invalid_arguments") }
+                guard let id = uuid(object["trackId"]) else { return .failure(.code("invalid_arguments")) }
                 parsed.target = EditTarget(kind: .track(id))
             default:
                 guard let flag = object["project"], case .bool(true) = flag else {
-                    return .failure("invalid_arguments")
+                    return .failure(.code("invalid_arguments"))
                 }
                 parsed.target = EditTarget(kind: .project)
             }
         }
         if let legacyKey, args[legacyKey] != nil {
-            guard let id = uuid(args[legacyKey]) else { return .failure("invalid_arguments") }
+            guard let id = uuid(args[legacyKey]) else { return .failure(.code("invalid_arguments")) }
             if let target = parsed.target {
                 switch target.kind {
                 case .clip(let targetID), .track(let targetID):
-                    guard targetID == id else { return .failure("invalid_arguments") }
+                    guard targetID == id else { return .failure(.code("invalid_arguments")) }
                 case .project:
-                    return .failure("invalid_arguments")
+                    return .failure(.code("invalid_arguments"))
                 }
             }
             parsed.legacyID = id
@@ -111,7 +119,7 @@ enum EditTargetParsing {
             guard let object = args["range"]?.objectValue,
                   let start = object["start"]?.doubleValue, let end = object["end"]?.doubleValue,
                   start.isFinite, end.isFinite, start >= 0, end > start else {
-                return .failure("invalid_arguments")
+                return .failure(.code("invalid_arguments"))
             }
             parsed.range = EditRange(start: start, end: end)
         }
@@ -130,7 +138,7 @@ enum EditTargetResolver {
     /// Turn a parsed scope into the ids the edit should touch. Missing ids use
     /// the contract's not-found codes. An empty id list means "every clip, and
     /// there are none" — the applier treats that as a no-op when there is no range.
-    static func resolve(_ parsed: ParsedEditScope, domain: EditDomain, project: EditorProject, omittedMeansAll: Bool) -> Result<ResolvedEditScope, String> {
+    static func resolve(_ parsed: ParsedEditScope, domain: EditDomain, project: EditorProject, omittedMeansAll: Bool) -> Result<ResolvedEditScope, EditScopeFailure> {
         let kind: EditTargetKind?
         if let target = parsed.target {
             kind = target.kind
@@ -139,16 +147,16 @@ enum EditTargetResolver {
         } else if omittedMeansAll {
             kind = .project
         } else {
-            return .failure("invalid_arguments")
+            return .failure(.code("invalid_arguments"))
         }
-        guard let kind else { return .failure("invalid_arguments") }
+        guard let kind else { return .failure(.code("invalid_arguments")) }
         switch domain {
         case .video:
             switch kind {
             case .track:
-                return .failure("invalid_arguments")
+                return .failure(.code("invalid_arguments"))
             case .clip(let id):
-                guard project.clip(id) != nil else { return .failure("clip_not_found") }
+                guard project.clip(id) != nil else { return .failure(.code("clip_not_found")) }
                 return .success(ResolvedEditScope(ids: [id], range: parsed.range))
             case .project:
                 return .success(ResolvedEditScope(ids: project.videoClips.map(\.id), range: parsed.range))
@@ -156,10 +164,10 @@ enum EditTargetResolver {
         case .audioClip:
             switch kind {
             case .clip(let id):
-                guard project.audioClip(id) != nil else { return .failure("audio_clip_not_found") }
+                guard project.audioClip(id) != nil else { return .failure(.code("audio_clip_not_found")) }
                 return .success(ResolvedEditScope(ids: [id], range: parsed.range))
             case .track(let id):
-                guard let track = project.audioTrack(id) else { return .failure("audio_track_not_found") }
+                guard let track = project.audioTrack(id) else { return .failure(.code("audio_track_not_found")) }
                 return .success(ResolvedEditScope(ids: track.clips.map(\.id), range: parsed.range))
             case .project:
                 let ids = project.audioTracks.flatMap { $0.clips.map(\.id) }
@@ -168,9 +176,9 @@ enum EditTargetResolver {
         case .audioTrack:
             switch kind {
             case .clip:
-                return .failure("invalid_arguments")
+                return .failure(.code("invalid_arguments"))
             case .track(let id):
-                guard project.audioTrack(id) != nil else { return .failure("audio_track_not_found") }
+                guard project.audioTrack(id) != nil else { return .failure(.code("audio_track_not_found")) }
                 return .success(ResolvedEditScope(ids: [id], range: parsed.range))
             case .project:
                 return .success(ResolvedEditScope(ids: project.audioTracks.map(\.id), range: parsed.range))
