@@ -7,7 +7,7 @@ import { IOS_GROUPED_TOOLS, IOS_GROUPED_TOOL_MEDIA_TYPES } from './iosGroupedToo
 import { withEditScope } from './editTarget.js';
 import { IOS_TIMELINE_TOOLS, IOS_TIMELINE_TOOL_MEDIA_TYPES } from './iosTimelineTools.js';
 import { IOS_SPEECH_TOOLS, READ_SPEECH_TOOL_NAME } from './iosSpeechTools.js';
-import { HEAVY_EDIT_TOOL_NAMES } from './iosHeavyEdits.js';
+import { HEAVY_EDIT_TOOL_NAMES, IOS_HEAVY_EDIT_TOOLS } from './iosHeavyEdits.js';
 import { filterToolsForUserAgent, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
 import { ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 import { runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
@@ -96,7 +96,7 @@ export function offeredToolsFor({ userAgent, mediaType } = {}) {
   // Grouped effect tools gain optional target + range on the copy the model
   // sees. The source definitions stay equal to the build-11 proposal.
   const candidates = isIos
-    ? [...shared, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
+    ? [...shared, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
     : shared;
   if (supportsStillVideoFromPhotos(userAgent) && mediaType === 'image') {
     const timeline = new Set(IOS_TIMELINE_TOOLS.map(t => t.function.name));

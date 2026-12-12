@@ -1,6 +1,6 @@
 // Sandboxed run_filter_graph job: allowlisted graphs and the stabilize / remove_silences recipes.
 // A plan token must verify before any encode. Cost and timeout caps are enforced here.
-import { createHmac, timingSafeEqual } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import {
   validateFilterChain,
   filterNamesInChain,
@@ -47,8 +47,14 @@ export const PREFER_ON_DEVICE_MESSAGE =
   'run_filter_graph is reserved for work that needs server FFmpeg ' +
   '(stabilize, remove_silences, silencedetect, vidstab, loudnorm, scdet, or bundled-font drawtext).';
 
+let processPlanSecret = null;
+
+/** Prefer a configured secret. Otherwise a key minted for this process, never a constant in source. */
 function planSecret(env = process.env) {
-  return env.FILTER_GRAPH_PLAN_SECRET || env.SESSION_SECRET || 'filter-graph-plan';
+  if (env.FILTER_GRAPH_PLAN_SECRET) return env.FILTER_GRAPH_PLAN_SECRET;
+  if (env.SESSION_SECRET) return env.SESSION_SECRET;
+  if (!processPlanSecret) processPlanSecret = randomBytes(32).toString('base64url');
+  return processPlanSecret;
 }
 
 function sign(body, secret) {

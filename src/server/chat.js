@@ -47,7 +47,7 @@ import { CAPTION_STYLE_GUIDANCE } from '../lyricShared.js';
 import { issueTurnToken, turnIdFor } from './turnToken.js';
 import { filterToolsForUserAgent, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
-import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, CLOUD_MEDIA_EDITS_MIN_BUILD } from './iosHeavyEdits.js';
+import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 import { RUN_FILTER_GRAPH_GUIDANCE, runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
 
@@ -381,7 +381,7 @@ export function addFfmpegFallbackTool(body, userAgent) {
   const info = parseFinalCapIosUserAgent(userAgent);
   if (!info.isFinalCapIos) return body;
   if (!Array.isArray(body.tools) || !body.tools.length) return body;
-  const tool = info.build >= CLOUD_MEDIA_EDITS_MIN_BUILD ? runFilterGraphToolDefinition : ffmpegCliToolDefinition;
+  const tool = info.build >= RUN_FILTER_GRAPH_MIN_BUILD ? runFilterGraphToolDefinition : ffmpegCliToolDefinition;
   if (body.tools.some(t => t?.function?.name === tool.function.name)) return body;
   return { ...body, tools: [...body.tools, tool] };
 }
@@ -798,7 +798,7 @@ router.post('/api/chat', apiLimiter, requireAuthenticatedUser, requireInferenceA
     // always restore the server-owned system contract.
     const iosInfo = parseFinalCapIosUserAgent(req.get('user-agent'));
     const fallbackMode = iosInfo.isFinalCapIos
-      ? (iosInfo.build >= CLOUD_MEDIA_EDITS_MIN_BUILD ? 'filter_graph'
+      ? (iosInfo.build >= RUN_FILTER_GRAPH_MIN_BUILD ? 'filter_graph'
         : iosInfo.build >= FFMPEG_CLI_MIN_BUILD ? 'ios' : false)
       : 'cli_string';
     // `media` is the client's description of the attached file; it is not an xAI field.

@@ -4,7 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { validateFilterChain, buildCommand } from '../../server/ffmpeg/ffmpeg-commander.js';
 import { offeredToolsFor } from '../server/toolsSchema.js';
-import { CLOUD_MEDIA_EDITS_MIN_BUILD } from '../server/iosHeavyEdits.js';
+import { CLOUD_MEDIA_EDITS_MIN_BUILD, RUN_FILTER_GRAPH_MIN_BUILD } from '../server/iosHeavyEdits.js';
 import { runFilterGraphToolDefinition, RUN_FILTER_GRAPH_GUIDANCE } from '../runFilterGraph.js';
 import {
   planFilterGraph,
@@ -56,11 +56,22 @@ describe('run_filter_graph schema snapshot', () => {
 
   it('is offered only to video builds that contain the executor', () => {
     const at = (build, mediaType) => offeredToolsFor({ userAgent: `FinalCap-iOS/${build}`, mediaType }).map(t => t.function.name);
-    expect(at(CLOUD_MEDIA_EDITS_MIN_BUILD, 'video')).toContain('run_filter_graph');
-    expect(at(CLOUD_MEDIA_EDITS_MIN_BUILD, 'video')).not.toContain('ffmpeg_cli');
-    expect(at(CLOUD_MEDIA_EDITS_MIN_BUILD - 1, 'video')).toContain('ffmpeg_cli');
-    expect(at(CLOUD_MEDIA_EDITS_MIN_BUILD - 1, 'video')).not.toContain('run_filter_graph');
-    expect(at(CLOUD_MEDIA_EDITS_MIN_BUILD, 'image')).not.toContain('run_filter_graph');
+    expect(RUN_FILTER_GRAPH_MIN_BUILD).toBe(64);
+    for (const build of [CLOUD_MEDIA_EDITS_MIN_BUILD, RUN_FILTER_GRAPH_MIN_BUILD - 1]) {
+      const video = at(build, 'video');
+      expect(video, `build ${build}`).toContain('ffmpeg_cli');
+      expect(video, `build ${build}`).toContain('stabilize_video');
+      expect(video, `build ${build}`).toContain('remove_silences');
+      expect(video, `build ${build}`).not.toContain('run_filter_graph');
+      expect(at(build, 'image'), `build ${build} photo`).not.toContain('run_filter_graph');
+      expect(at(build, 'image'), `build ${build} photo`).not.toContain('stabilize_video');
+    }
+    const next = at(RUN_FILTER_GRAPH_MIN_BUILD, 'video');
+    expect(next).toContain('run_filter_graph');
+    expect(next).not.toContain('ffmpeg_cli');
+    expect(next).not.toContain('stabilize_video');
+    expect(next).not.toContain('remove_silences');
+    expect(at(RUN_FILTER_GRAPH_MIN_BUILD, 'image')).not.toContain('run_filter_graph');
   });
 });
 
@@ -149,6 +160,12 @@ describe('plan before run, timeout, and cost cap', () => {
       now: () => plan.expiresAt + 1,
     });
     expect(expired.code).toBe('plan_expired');
+
+    const forged = verifyFilterGraphPlan({
+      args: { recipe: 'stabilize', plan_id: plan.plan_id },
+      secret: 'filter-graph-plan',
+    });
+    expect(forged.ok).toBe(false);
   });
 
   it('rejects a graph over the cost cap before ffmpeg runs', async () => {

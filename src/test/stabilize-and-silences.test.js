@@ -14,6 +14,7 @@ import { resetStabilizeFilterCache, stabilizeToFile } from '../server/cloudMedia
 import {
   CLOUD_MEDIA_EDITS_MIN_BUILD,
   CLOUD_MEDIA_EDIT_GUIDANCE,
+  RUN_FILTER_GRAPH_MIN_BUILD,
 } from '../server/iosHeavyEdits.js';
 import { RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
 
@@ -79,37 +80,47 @@ describe('stabilize method', () => {
 });
 
 describe('iOS planner offering', () => {
-  it('offers run_filter_graph recipes on video at the min build, and nowhere else', () => {
-    const video = offeredToolsFor({ userAgent: ios(CLOUD_MEDIA_EDITS_MIN_BUILD), mediaType: 'video' });
-    expect(names(video)).toContain(RUN_FILTER_GRAPH_TOOL_NAME);
-    expect(names(video)).not.toContain('stabilize_video');
-    expect(names(video)).not.toContain('remove_silences');
-    expect(names(video)).not.toContain('ffmpeg_cli');
-    const graph = video.find(t => t.function.name === RUN_FILTER_GRAPH_TOOL_NAME).function;
-    expect(graph.description).toMatch(/on-device/i);
-    expect(graph.description).toMatch(/AVFoundation/);
-    expect(graph.description).toMatch(/stabilize/);
-    expect(graph.description).toMatch(/shaky/);
-    expect(graph.description).toMatch(/remove_silences/);
-    expect(graph.description).toMatch(/-35/);
-    expect(graph.description).toMatch(/0\.5/);
-    expect(graph.description).toMatch(/0\.15/);
-    expect(graph.description).toMatch(/no audio/);
-    expect(graph.description).toMatch(/plan_id/);
-    expect(graph.description).not.toMatch(/still video/);
-    expect(CLOUD_MEDIA_EDIT_GUIDANCE).toMatch(/run_filter_graph/);
-    expect(CLOUD_MEDIA_EDIT_GUIDANCE).toMatch(/stabilize/);
+  it('keeps stabilize and remove-silences on builds 62 and 63, then switches to the recipe', () => {
+    for (const build of [CLOUD_MEDIA_EDITS_MIN_BUILD, RUN_FILTER_GRAPH_MIN_BUILD - 1]) {
+      const video = names(offeredToolsFor({ userAgent: ios(build), mediaType: 'video' }));
+      expect(video, `build ${build}`).toEqual(expect.arrayContaining(['stabilize_video', 'remove_silences', 'ffmpeg_cli']));
+      expect(video, `build ${build}`).not.toContain(RUN_FILTER_GRAPH_TOOL_NAME);
+      const stabilize = offeredToolsFor({ userAgent: ios(build), mediaType: 'video' })
+        .find(t => t.function.name === 'stabilize_video').function;
+      const silences = offeredToolsFor({ userAgent: ios(build), mediaType: 'video' })
+        .find(t => t.function.name === 'remove_silences').function;
+      expect(stabilize.description).toMatch(/stabilize/i);
+      expect(stabilize.description).toMatch(/shaky/);
+      expect(silences.description).toMatch(/-35/);
+      expect(silences.description).toMatch(/0\.5/);
+      expect(silences.description).toMatch(/0\.15/);
+      expect(silences.description).toMatch(/no audio/);
+    }
+    expect(CLOUD_MEDIA_EDIT_GUIDANCE).toMatch(/stabilize_video/);
     expect(CLOUD_MEDIA_EDIT_GUIDANCE).toMatch(/remove_silences/);
+    expect(CLOUD_MEDIA_EDIT_GUIDANCE).not.toMatch(/run_filter_graph/);
 
     const older = names(offeredToolsFor({ userAgent: ios(CLOUD_MEDIA_EDITS_MIN_BUILD - 1), mediaType: 'video' }));
     expect(older).toContain('ffmpeg_cli');
-    expect(older).not.toContain(RUN_FILTER_GRAPH_TOOL_NAME);
     expect(older).not.toContain('stabilize_video');
+    expect(older).not.toContain(RUN_FILTER_GRAPH_TOOL_NAME);
+
+    const next = offeredToolsFor({ userAgent: ios(RUN_FILTER_GRAPH_MIN_BUILD), mediaType: 'video' });
+    const nextNames = names(next);
+    expect(nextNames).toContain(RUN_FILTER_GRAPH_TOOL_NAME);
+    expect(nextNames).not.toContain('stabilize_video');
+    expect(nextNames).not.toContain('remove_silences');
+    expect(nextNames).not.toContain('ffmpeg_cli');
+    const graph = next.find(t => t.function.name === RUN_FILTER_GRAPH_TOOL_NAME).function;
+    expect(graph.description).toMatch(/on-device/i);
+    expect(graph.description).toMatch(/AVFoundation/);
+    expect(graph.description).toMatch(/plan_id/);
+    expect(graph.description).not.toMatch(/still video/);
 
     const photo = names(offeredToolsFor({ userAgent: ios(CLOUD_MEDIA_EDITS_MIN_BUILD), mediaType: 'image' }));
-    expect(photo).not.toContain(RUN_FILTER_GRAPH_TOOL_NAME);
     expect(photo).not.toContain('stabilize_video');
     expect(photo).not.toContain('remove_silences');
+    expect(photo).not.toContain(RUN_FILTER_GRAPH_TOOL_NAME);
 
     expect(tools.find(t => t.function.name === 'stabilize_video')).toBeUndefined();
     expect(names(offeredToolsFor({ mediaType: 'video' }))).not.toContain(RUN_FILTER_GRAPH_TOOL_NAME);
