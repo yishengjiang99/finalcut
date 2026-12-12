@@ -37,6 +37,14 @@ enum ProjectCommand: Equatable, Sendable {
     case setAudioFade(clipID: UUID, isIn: Bool, duration: Double)
     case loopAudioClip(clipID: UUID, repeatUntil: Double?)
     case setAudioClipAutomation(clipID: UUID, points: [GainPoint])
+    /// One undo step: split `clipIDs` at `range` (project seconds) when the window
+    /// cuts them, then apply `change` to the in-window pieces. Nil range edits each
+    /// clip whole. Empty `clipIDs` with a nil range is a no-op.
+    case editVideoRange(clipIDs: [UUID], range: EditRange?, change: VideoRangeChange)
+    case editAudioClipRange(clipIDs: [UUID], range: EditRange?, change: AudioClipRangeChange)
+    /// Nil range sets the track multiplier or mute flag. A range leaves those alone
+    /// and edits the in-window portions of the tracks' clips.
+    case editAudioTrackRange(trackIDs: [UUID], range: EditRange?, change: AudioTrackRangeChange)
     // Project
     case setCanvas(width: Int, height: Int, fit: CanvasFit?)
     case selectClip(clipID: UUID?)
@@ -173,34 +181,9 @@ enum ProjectCommandExecutor {
             result.message = "clips reordered"
 
         case .splitVideoClip(let clipID, let atProjectTime):
-            guard let index = p.clipIndex(clipID), let entry = p.layout(for: clipID) else { throw bad("clip_not_found") }
-            let clip = p.videoClips[index]
-            let time = CMTime(seconds: atProjectTime, preferredTimescale: 600)
-            // Must land strictly inside the clip, with a usable piece on both sides.
-            let local = CMTimeSubtract(time, entry.start)
-            guard local > CMTime(seconds: 0.05, preferredTimescale: 600),
-                  local < CMTimeSubtract(entry.duration, CMTime(seconds: 0.05, preferredTimescale: 600)) else {
-                throw bad("split_outside_clip")
-            }
-            let splitSource = CMTimeAdd(clip.sourceStart.cmTime, CMTimeMultiplyByFloat64(local, multiplier: clip.speed))
-            var first = clip
-            var second = clip
-            second.id = UUID()
-            first.sourceEnd = CodableTime(splitSource)
-            second.sourceStart = CodableTime(splitSource)
-            // Captions split with the range they fall in; the transition out belongs to the
-            // second half (it is the edge that meets the next clip).
-            first.captions = clip.captions.filter { $0.end <= splitSource.seconds + 0.001 }
-            second.captions = clip.captions.filter { $0.start >= splitSource.seconds - 0.001 }
-            second.transitionOut = clip.transitionOut
-            first.transitionOut = .cut
-            // Audio fades: the first half keeps the fade-in, the second the fade-out.
-            second.audioFadeIn = 0
-            first.audioFadeOut = 0
-            p.videoClips[index] = first
-            p.videoClips.insert(second, at: index + 1)
-            p.selectedClipID = second.id
-            result.affectedIDs = [first.id, second.id]; result.createdID = second.id
+            let created = try splitVideoClip(&p, clipID: clipID, atProjectTime: atProjectTime)
+            result.affectedIDs = [clipID, created]
+            result.createdID = created
             result.message = "clip split"
 
         case .trimVideoClip(let clipID, let sourceStart, let sourceEnd):
@@ -369,6 +352,18 @@ enum ProjectCommandExecutor {
             try mutateAudioClip(&p, clipID) { $0.automation = points.sorted { $0.time.seconds < $1.time.seconds } }
             result.affectedIDs = [clipID]; result.message = "automation set"
 
+        case .editVideoRange(let clipIDs, let range, let change):
+            result.affectedIDs = try RangeEdit.applyVideo(clipIDs: clipIDs, range: range, change: change, to: &p)
+            result.message = "ranged edit applied"
+
+        case .editAudioClipRange(let clipIDs, let range, let change):
+            result.affectedIDs = try RangeEdit.applyAudioClips(clipIDs: clipIDs, range: range, change: change, to: &p)
+            result.message = "ranged edit applied"
+
+        case .editAudioTrackRange(let trackIDs, let range, let change):
+            result.affectedIDs = try RangeEdit.applyAudioTracks(trackIDs: trackIDs, range: range, change: change, to: &p)
+            result.message = "ranged edit applied"
+
         case .setCanvas(let width, let height, let fit):
             guard width >= 2, height >= 2, width <= 8192, height <= 8192 else { throw bad("canvas_size") }
             p.canvas.width = width; p.canvas.height = height
@@ -394,7 +389,77 @@ enum ProjectCommandExecutor {
         return result
     }
 
-    private static func mutateAudioClip(_ p: inout EditorProject, _ clipID: UUID, _ mutate: (inout AudioClip) -> Void) throws {
+    /// Split one video clip. Returns the new right-hand clip id; the original id
+    /// stays on the left piece. `strictInset` is the public split tool (the cut
+    /// must fall strictly inside both sides). Range edits pass false so a window
+    /// that lands exactly on the minimum piece still splits.
+    @discardableResult
+    static func splitVideoClip(_ p: inout EditorProject, clipID: UUID, atProjectTime: Double, strictInset: Bool = true) throws -> UUID {
+        guard let index = p.clipIndex(clipID), let entry = p.layout(for: clipID) else { throw bad("clip_not_found") }
+        let clip = p.videoClips[index]
+        let time = CMTime(seconds: atProjectTime, preferredTimescale: 600)
+        let local = CMTimeSubtract(time, entry.start)
+        let inset = CMTime(seconds: RangeEdit.minPiece, preferredTimescale: 600)
+        let inside = strictInset
+            ? (local > inset && local < CMTimeSubtract(entry.duration, inset))
+            : (local >= inset && local <= CMTimeSubtract(entry.duration, inset))
+        guard inside else { throw bad("split_outside_clip") }
+        let splitSource = CMTimeAdd(clip.sourceStart.cmTime, CMTimeMultiplyByFloat64(local, multiplier: clip.speed))
+        var first = clip
+        var second = clip
+        second.id = UUID()
+        first.sourceEnd = CodableTime(splitSource)
+        second.sourceStart = CodableTime(splitSource)
+        // Captions split with the range they fall in; the transition out belongs to the
+        // second half (it is the edge that meets the next clip).
+        first.captions = clip.captions.filter { $0.end <= splitSource.seconds + 0.001 }
+        second.captions = clip.captions.filter { $0.start >= splitSource.seconds - 0.001 }
+        second.transitionOut = clip.transitionOut
+        first.transitionOut = .cut
+        // Audio fades: the first half keeps the fade-in, the second the fade-out.
+        second.audioFadeIn = 0
+        first.audioFadeOut = 0
+        p.videoClips[index] = first
+        p.videoClips.insert(second, at: index + 1)
+        p.selectedClipID = second.id
+        return second.id
+    }
+
+    /// Split one non-looping audio clip at a project time. Returns the new right-hand id.
+    @discardableResult
+    static func splitAudioClip(_ p: inout EditorProject, clipID: UUID, atProjectTime: Double, strictInset: Bool = true) throws -> UUID {
+        guard let found = p.audioClip(clipID) else { throw bad("audio_clip_not_found") }
+        let clip = found.clip
+        guard !clip.loop else { throw bad("invalid_arguments") }
+        let span = clip.sourceDuration.seconds
+        let local = atProjectTime - clip.timelineStart.seconds
+        let inset = RangeEdit.minPiece
+        let inside = strictInset ? (local > inset && local < span - inset) : (local >= inset && local <= span - inset)
+        guard inside else { throw bad("split_outside_clip") }
+        guard let trackIndex = p.audioTracks.firstIndex(where: { $0.id == found.track.id }),
+              let clipIndex = p.audioTracks[trackIndex].clips.firstIndex(where: { $0.id == clipID }) else {
+            throw bad("audio_clip_not_found")
+        }
+        var first = clip
+        var second = clip
+        second.id = UUID()
+        first.sourceDuration = .seconds(local)
+        first.fadeOut = 0
+        second.sourceStart = .seconds(clip.sourceStart.seconds + local)
+        second.sourceDuration = .seconds(span - local)
+        second.timelineStart = .seconds(atProjectTime)
+        second.fadeIn = 0
+        first.automation = clip.automation.filter { $0.time.seconds < local - 0.0001 }
+        second.automation = clip.automation.filter { $0.time.seconds >= local - 0.0001 }.map {
+            GainPoint(time: .seconds(max(0, $0.time.seconds - local)), gain: $0.gain)
+        }
+        p.audioTracks[trackIndex].clips[clipIndex] = first
+        p.audioTracks[trackIndex].clips.insert(second, at: clipIndex + 1)
+        p.selectedAudioClipID = second.id
+        return second.id
+    }
+
+    static func mutateAudioClip(_ p: inout EditorProject, _ clipID: UUID, _ mutate: (inout AudioClip) -> Void) throws {
         for t in p.audioTracks.indices {
             if let c = p.audioTracks[t].clips.firstIndex(where: { $0.id == clipID }) {
                 mutate(&p.audioTracks[t].clips[c])

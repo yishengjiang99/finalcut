@@ -21,6 +21,11 @@
 // the same key within a turn, so a continuation retry never applies an edit
 // twice). Successful mutation results report
 // output: { projectRevision, affectedClipIds?, duration?, videoClipCount?, audioTrackCount? }.
+//
+// Speed, picture, and volume edits also accept optional `target` and `range`
+// (src/server/editTarget.js). A range is applied on the device in one call.
+
+import { EDIT_SCOPE_PROPERTIES, validateEditScope, withRangeHint } from './editTarget.js';
 
 function deepFreeze(value) {
   if (value && typeof value === 'object') {
@@ -161,14 +166,15 @@ export const IOS_TIMELINE_TOOLS = deepFreeze([
     'Duplicate ONE video clip immediately after itself, with the same source range, speed, effects, and original-audio settings.',
     { clipId: CLIP_ID, ...mutationProps }, ['clipId']),
   tool('set_clip_speed',
-    'Set the playback speed of ONE video clip (1 = normal, 0.5 = half speed, 2 = double). Changing speed changes the clip\'s project duration; later clips shift, independently placed audio does not.',
+    withRangeHint('Set the playback speed of ONE video clip (1 = normal, 0.5 = half speed, 2 = double). Changing speed changes the clip\'s project duration; later clips shift, independently placed audio does not.'),
     {
       clipId: CLIP_ID,
       speed: { type: 'number', minimum: 0.05, maximum: 16, description: 'Playback speed multiplier.' },
+      ...EDIT_SCOPE_PROPERTIES,
       ...mutationProps,
-    }, ['clipId', 'speed']),
+    }, ['speed']),
   tool('set_clip_effect',
-    'Apply or clear a frame effect on ONE video clip, or on every clip when clipId is omitted. Use "clear" to remove effects of the given kind. This is per-clip: it does not touch other clips unless clipId is omitted.',
+    withRangeHint('Apply or clear a frame effect on ONE video clip, or on every clip when clipId is omitted. Use "clear" to remove effects of the given kind. This is per-clip: it does not touch other clips unless clipId is omitted or target.project is true.'),
     {
       clipId: { ...CLIP_ID, description: 'Optional. Stable ID of the video clip; omit to apply to every video clip.' },
       effect: {
@@ -189,16 +195,18 @@ export const IOS_TIMELINE_TOOLS = deepFreeze([
         },
         required: ['kind'],
       },
+      ...EDIT_SCOPE_PROPERTIES,
       ...mutationProps,
     }, ['effect']),
   tool('set_clip_original_audio',
-    'Control the ORIGINAL camera audio of ONE video clip: enabled=false mutes only that clip\'s own audio (music, narration and other clips are untouched); gain optionally sets its linear volume (1 = unchanged, 0 = silent).',
+    withRangeHint('Control the ORIGINAL camera audio of ONE video clip: enabled=false mutes only that clip\'s own audio (music, narration and other clips are untouched); gain optionally sets its linear volume (1 = unchanged, 0 = silent).'),
     {
       clipId: CLIP_ID,
       enabled: { type: 'boolean', description: 'Optional. false mutes this clip\'s original audio; true unmutes it.' },
       gain: gain('Optional linear gain for this clip\'s original audio.'),
+      ...EDIT_SCOPE_PROPERTIES,
       ...mutationProps,
-    }, ['clipId']),
+    }),
   tool('set_clip_transition',
     'Set the transition OUT of one video clip into the next: "cut" (default), "cross_dissolve", or "fade_through_black", with a duration in seconds. A non-cut transition overlaps the two clips, so the total project duration shrinks by the overlap.',
     {
@@ -249,18 +257,29 @@ export const IOS_TIMELINE_TOOLS = deepFreeze([
     'Remove ONE audio clip from its track. The track and its other clips remain.',
     { clipId: AUDIO_CLIP_ID, ...mutationProps }, ['clipId']),
   tool('set_audio_clip_volume',
-    'Set the linear gain of ONE audio clip (1 = unchanged, 0.2 = 20%, 0 = silent). Only that clip changes — not its whole track and not the project.',
-    { clipId: AUDIO_CLIP_ID, volume: gain('Linear gain for this audio clip.'), ...mutationProps }, ['clipId', 'volume']),
+    withRangeHint('Set the linear gain of ONE audio clip (1 = unchanged, 0.2 = 20%, 0 = silent). Only that clip changes — not its whole track and not the project — unless target names a track or the project.'),
+    {
+      clipId: AUDIO_CLIP_ID,
+      volume: gain('Linear gain for this audio clip.'),
+      ...EDIT_SCOPE_PROPERTIES,
+      ...mutationProps,
+    }, ['volume']),
   tool('set_audio_track_volume',
-    'Set the linear gain of ONE whole logical audio track (1 = unchanged, 0.2 = 20%). This multiplies every clip on that track and nothing else — use it for "lower the music to 20%" when the music is a track.',
-    { trackId: TRACK_ID, volume: gain('Linear gain for the whole track.'), ...mutationProps }, ['trackId', 'volume']),
+    withRangeHint('Set the linear gain of ONE whole logical audio track (1 = unchanged, 0.2 = 20%). This multiplies every clip on that track and nothing else — use it for "lower the music to 20%" when the music is a track. With a range, the track multiplier is left alone and the in-range portions of that track\'s clips get this gain.'),
+    {
+      trackId: TRACK_ID,
+      volume: gain('Linear gain for the whole track.'),
+      ...EDIT_SCOPE_PROPERTIES,
+      ...mutationProps,
+    }, ['volume']),
   tool('mute_audio_track',
-    'Mute or unmute ONE whole logical audio track. Other tracks and video-clip audio are untouched.',
+    withRangeHint('Mute or unmute ONE whole logical audio track. Other tracks and video-clip audio are untouched. With a range, only the in-range portions of that track\'s clips are muted; the track mute flag is left alone.'),
     {
       trackId: TRACK_ID,
       muted: { type: 'boolean', description: 'true mutes the track, false unmutes it.' },
+      ...EDIT_SCOPE_PROPERTIES,
       ...mutationProps,
-    }, ['trackId', 'muted']),
+    }, ['muted']),
   tool('set_audio_clip_fade',
     'Set fade-in and/or fade-out durations (seconds) on ONE audio clip. A fade-out ends at the clip\'s end on the project timeline — e.g. "fade the music out over the last two seconds" is fadeOut=2 on the music clip that ends with the project.',
     {
@@ -361,7 +380,9 @@ export function validateTimelineToolArguments(name, args, depth = 0) {
   const toolDef = TOOL_BY_NAME.get(name);
   if (!toolDef) return `unknown timeline tool "${name}"`;
   if (!args || typeof args !== 'object' || Array.isArray(args)) return 'arguments must be an object';
-  return validateAgainstSchema(args, toolDef.function.parameters, name, depth);
+  const schemaError = validateAgainstSchema(args, toolDef.function.parameters, name, depth);
+  if (schemaError) return schemaError;
+  return validateEditScope(name, args);
 }
 
 function validateAgainstSchema(value, schema, where, depth) {
@@ -491,6 +512,7 @@ export const TIMELINE_AGENT_INSTRUCTIONS = [
   'RESPECT EDITING SCOPE: distinguish a source asset, one video clip, the selected clip, one audio clip, a whole logical audio track, and the entire project. A clip-specific request must affect only that clip. "Mute the audio in clip three" targets that clip\'s ORIGINAL audio (set_clip_original_audio), never the music or narration tracks.',
   'PRESERVE UNSPECIFIED PROPERTIES: apply minimal, targeted mutations. "Lower the music to 20%" changes only the music track/clip gain — do not mute dialogue, reorder clips, or remove other tracks. "Add another soundtrack" ADDS a track/clip; never delete or replace an existing soundtrack unless asked.',
   'TIMING: sourceStart/sourceEnd/sourceDuration are SOURCE-media seconds; timelineStart/atProjectTime are PROJECT-timeline seconds. Trimming or speeding a video clip shifts later video clips, but independently placed audio clips do not move — re-check audio placement after changing video lengths when sync matters. Do not place an audio clip beyond the project duration unless the user asked for that.',
+  'TARGET AND RANGE: set_clip_speed, set_clip_effect, set_clip_original_audio, set_audio_clip_volume, set_audio_track_volume, and mute_audio_track take optional target and optional range. target is {clipId} (one clip), {trackId} (one audio track — not valid for speed, picture, or camera-audio edits; use project:true for every video clip), or {project:true} (the whole project). range is {start, end} in PROJECT-timeline seconds and limits that edit to the window. Pass them on the edit itself. Do NOT split a clip, edit the piece, and rejoin just to limit an edit to a time window — the device does that in one call and one undo step. split_video_clip is still the tool when the user asks to cut a clip in two. Omit range to edit the whole target. Omit target to keep using clipId or trackId. A window that runs past the end is clamped; a window that misses the target is rejected.',
   'AUDIO SCOPES: original camera audio belongs to its video clip; background music, narration/voiceover, and effects live on separate logical tracks and can overlap. For "lower the music when someone speaks", use apply_audio_ducking on the music track if available — do not lower the whole project, and never fabricate speech timestamps.',
   'VERIFY EXECUTION: a tool call is a proposal, not a result. Wait for the device result; use its projectRevision, affected IDs, and error codes to decide the next step. In the final answer report ONLY edits the device confirmed (ok:true). If a requested feature (a transition style, ducking, an effect) is unavailable, say so plainly — never claim an export happened unless an export tool actually ran.',
   'RECOVER WITHOUT LOOPS: on "project_revision_conflict", the project changed under your plan — call get_project_timeline ONCE, replan against the fresh state, and continue; never repeat the identical failing call. On clip_not_found/asset_not_found/audio_track_not_found, refresh state once before retrying with a corrected ID. Respect skipped_by_user and unsupported_on_device as final for that tool this turn.',
