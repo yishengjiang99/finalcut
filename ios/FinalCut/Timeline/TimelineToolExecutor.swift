@@ -311,21 +311,47 @@ extension EditorViewModel {
             guard let id = argID(args, "clipId") else { return .failure("invalid_arguments") }
             return .success(.duplicateVideoClip(clipID: id))
         case "set_clip_speed":
-            guard let id = argID(args, "clipId"), let speed = argNum(args, "speed") else { return .failure("invalid_arguments") }
-            return .success(.setVideoClipSpeed(clipID: id, speed: speed))
+            guard let speed = argNum(args, "speed") else { return .failure("invalid_arguments") }
+            return scopedCommand(args: args, legacyKey: "clipId", domain: .video, project: project, omittedMeansAll: false) { resolved in
+                if resolved.range == nil, resolved.ids.count == 1 {
+                    return .setVideoClipSpeed(clipID: resolved.ids[0], speed: speed)
+                }
+                return .editVideoRange(clipIDs: resolved.ids, range: resolved.range, change: .speed(speed))
+            }
         case "set_clip_effect":
             guard let effectObject = args["effect"]?.objectValue else { return .failure("invalid_arguments") }
-            if effectObject["kind"]?.stringValue == "clear" {
-                return .success(.clearClipEffects(clipID: argID(args, "clipId")))
+            let clear = effectObject["kind"]?.stringValue == "clear"
+            let effect = clear ? nil : clipEffect(from: effectObject)
+            if !clear, effect == nil { return .failure("invalid_arguments") }
+            return scopedCommand(args: args, legacyKey: "clipId", domain: .video, project: project, omittedMeansAll: true) { resolved in
+                if resolved.range == nil, resolved.ids.count == 1 {
+                    return clear
+                        ? .clearClipEffects(clipID: resolved.ids[0])
+                        : .applyClipEffect(clipID: resolved.ids[0], effect: effect!)
+                }
+                if resolved.range == nil, resolved.ids.count == project.videoClips.count {
+                    return clear
+                        ? .clearClipEffects(clipID: nil)
+                        : .applyClipEffect(clipID: nil, effect: effect!)
+                }
+                return clear
+                    ? .editVideoRange(clipIDs: resolved.ids, range: resolved.range, change: .clearEffects)
+                    : .editVideoRange(clipIDs: resolved.ids, range: resolved.range, change: .effect(effect!))
             }
-            guard let effect = clipEffect(from: effectObject) else { return .failure("invalid_arguments") }
-            return .success(.applyClipEffect(clipID: argID(args, "clipId"), effect: effect))
         case "set_clip_original_audio":
-            guard let id = argID(args, "clipId") else { return .failure("invalid_arguments") }
-            let current = project.clip(id)
-            return .success(.setVideoClipOriginalAudio(clipID: id,
-                                                       enabled: args["enabled"]?.boolValue ?? current?.originalAudioEnabled ?? true,
-                                                       gain: argNum(args, "gain")))
+            return scopedCommand(args: args, legacyKey: "clipId", domain: .video, project: project, omittedMeansAll: false) { resolved in
+                if resolved.range == nil, resolved.ids.count == 1 {
+                    let id = resolved.ids[0]
+                    let current = project.clip(id)
+                    return .setVideoClipOriginalAudio(
+                        clipID: id,
+                        enabled: args["enabled"]?.boolValue ?? current?.originalAudioEnabled ?? true,
+                        gain: argNum(args, "gain"))
+                }
+                return .editVideoRange(
+                    clipIDs: resolved.ids, range: resolved.range,
+                    change: .originalAudio(enabled: args["enabled"]?.boolValue, gain: argNum(args, "gain")))
+            }
         case "set_clip_transition":
             guard let id = argID(args, "clipId"), let kindName = args["kind"]?.stringValue else { return .failure("invalid_arguments") }
             let kind: TransitionKind = switch kindName {
@@ -352,14 +378,29 @@ extension EditorViewModel {
             guard let id = argID(args, "clipId") else { return .failure("invalid_arguments") }
             return .success(.removeAudioClip(clipID: id))
         case "set_audio_clip_volume":
-            guard let id = argID(args, "clipId"), let volume = argNum(args, "volume") else { return .failure("invalid_arguments") }
-            return .success(.setAudioClipVolume(clipID: id, gain: volume))
+            guard let volume = argNum(args, "volume") else { return .failure("invalid_arguments") }
+            return scopedCommand(args: args, legacyKey: "clipId", domain: .audioClip, project: project, omittedMeansAll: false) { resolved in
+                if resolved.range == nil, resolved.ids.count == 1 {
+                    return .setAudioClipVolume(clipID: resolved.ids[0], gain: volume)
+                }
+                return .editAudioClipRange(clipIDs: resolved.ids, range: resolved.range, change: .gain(volume))
+            }
         case "set_audio_track_volume":
-            guard let id = argID(args, "trackId"), let volume = argNum(args, "volume") else { return .failure("invalid_arguments") }
-            return .success(.setAudioTrackVolume(trackID: id, gain: volume))
+            guard let volume = argNum(args, "volume") else { return .failure("invalid_arguments") }
+            return scopedCommand(args: args, legacyKey: "trackId", domain: .audioTrack, project: project, omittedMeansAll: false) { resolved in
+                if resolved.range == nil, resolved.ids.count == 1 {
+                    return .setAudioTrackVolume(trackID: resolved.ids[0], gain: volume)
+                }
+                return .editAudioTrackRange(trackIDs: resolved.ids, range: resolved.range, change: .gain(volume))
+            }
         case "mute_audio_track":
-            guard let id = argID(args, "trackId") else { return .failure("invalid_arguments") }
-            return .success(.setAudioTrackMuted(trackID: id, muted: args["muted"]?.boolValue ?? true))
+            return scopedCommand(args: args, legacyKey: "trackId", domain: .audioTrack, project: project, omittedMeansAll: false) { resolved in
+                let muted = args["muted"]?.boolValue ?? true
+                if resolved.range == nil, resolved.ids.count == 1 {
+                    return .setAudioTrackMuted(trackID: resolved.ids[0], muted: muted)
+                }
+                return .editAudioTrackRange(trackIDs: resolved.ids, range: resolved.range, change: .muted(muted))
+            }
         case "loop_audio_clip":
             guard let id = argID(args, "clipId") else { return .failure("invalid_arguments") }
             return .success(.loopAudioClip(clipID: id, repeatUntil: argNum(args, "repeatUntil")))
@@ -396,6 +437,22 @@ extension EditorViewModel {
         case "flip_horizontal": return .flipHorizontal
         case "flip_vertical": return .flipVertical
         default: return nil
+        }
+    }
+
+    /// Resolve target/range (or the legacy id) and build one command. A missing
+    /// scope is `invalid_arguments` unless `omittedMeansAll` (set_clip_effect).
+    private func scopedCommand(
+        args: [String: JSONValue], legacyKey: String, domain: EditDomain, project: EditorProject,
+        omittedMeansAll: Bool, make: (ResolvedEditScope) -> ProjectCommand
+    ) -> CommandMapping {
+        switch EditTargetParsing.parse(args: args, legacyKey: legacyKey) {
+        case .failure(let code): return .failure(code)
+        case .success(let parsed):
+            switch EditTargetResolver.resolve(parsed, domain: domain, project: project, omittedMeansAll: omittedMeansAll) {
+            case .failure(let code): return .failure(code)
+            case .success(let resolved): return .success(make(resolved))
+            }
         }
     }
 
@@ -605,7 +662,10 @@ extension EditorViewModel {
     /// meaning on any project: `trim_video` [start, end] are PROJECT seconds and
     /// are translated by `ProjectCommandExecutor.projectTrimCommands`.
     func executeLegacyToolOnProject(_ call: ClientToolCall) async -> ClientToolResult? {
-        guard editStack?.isTimelineProject == true, let project = timelineProject else { return nil }
+        let wantsScope = EditTargetParsing.hasScope(call.arguments)
+        if wantsScope { _ = await ensureTimelineProject() }
+        guard let project = timelineProject else { return nil }
+        guard editStack?.isTimelineProject == true || wantsScope else { return nil }
         let args = call.arguments
         let selected = project.selectedClipID.flatMap { project.clip($0) } ?? project.videoClips.first
         func done(_ command: ProjectCommand) async -> ClientToolResult {
@@ -623,7 +683,11 @@ extension EditorViewModel {
              "blur_sharpen", "lut", "vignette_grain", "segment":
             switch NativeToolParser.plan(tool: call.name, arguments: args, canvas: projectCanvasForParser(project)) {
             case .success(.apply(let op)):
-                guard let target = selected, let effect = ClipEffect(nativeOp: op) else { return nil }
+                guard let effect = ClipEffect(nativeOp: op) else { return nil }
+                if wantsScope {
+                    return await scopedLegacyVideo(args: args, project: project, change: .effect(effect), fallback: selected?.id)
+                }
+                guard let target = selected else { return nil }
                 return await done(.applyClipEffect(clipID: target.id, effect: effect))
             default:
                 return nil
@@ -670,7 +734,11 @@ extension EditorViewModel {
         case "audio_effect":
             switch NativeToolParser.plan(tool: call.name, arguments: args, canvas: projectCanvasForParser(project)) {
             case .success(.apply(let op)):
-                guard let target = selected, case .audioEffect(let effect) = op else { return nil }
+                guard case .audioEffect(let effect) = op else { return nil }
+                if wantsScope {
+                    return await scopedLegacyVideo(args: args, project: project, change: .audioEffect(effect), fallback: selected?.id)
+                }
+                guard let target = selected else { return nil }
                 return await done(.applyAudioEffect(clipID: target.id, effect: effect))
             default:
                 return nil
@@ -681,6 +749,28 @@ extension EditorViewModel {
             return await done(.setVideoClipFades(clipID: clip.id, fadeIn: fadeIn, fadeOut: fadeOut))
         default:
             return nil
+        }
+    }
+
+    /// Grouped and legacy picture/audio tools: target or range replaces "the selected clip".
+    private func scopedLegacyVideo(args: [String: JSONValue], project: EditorProject, change: VideoRangeChange, fallback: UUID?) async -> ClientToolResult {
+        var parsed: ParsedEditScope
+        switch EditTargetParsing.parse(args: args, legacyKey: nil) {
+        case .failure(let code): return failure(code)
+        case .success(let value): parsed = value
+        }
+        if parsed.target == nil {
+            guard let fallback else { return failure("clip_not_found") }
+            parsed.legacyID = fallback
+        }
+        switch EditTargetResolver.resolve(parsed, domain: .video, project: project, omittedMeansAll: false) {
+        case .failure(let code): return failure(code)
+        case .success(let resolved):
+            guard let result = await performTimelineCommand(.editVideoRange(clipIDs: resolved.ids, range: resolved.range, change: change)),
+                  let updated = timelineProject else {
+                return failure(lastError ?? "invalid_arguments")
+            }
+            return contractSuccess(updated, affected: result.affectedIDs, createdClip: result.createdID)
         }
     }
 

@@ -1588,7 +1588,10 @@ final class EditorViewModel: ObservableObject {
         }
         // Legacy single-clip tools on a timeline project are translated onto it
         // (selected clip / canvas / one-clip disambiguation) when a translation exists.
-        if stack.isTimelineProject, let translated = await executeLegacyToolOnProject(call) {
+        // A target or range on a picture/audio tool is a timeline edit even when
+        // the session is still a single-clip mirror of the EditStack.
+        let wantsEditScope = EditTargetParsing.hasScope(call.arguments)
+        if stack.isTimelineProject || wantsEditScope, let translated = await executeLegacyToolOnProject(call) {
             return record(translated, kind: translated.ok ? nil : EditFailureKind.from(deviceCode: translated.error))
         }
         switch NativeToolParser.plan(tool: tool, arguments: call.arguments, canvas: stack.canvas) {
