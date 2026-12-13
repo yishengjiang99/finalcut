@@ -91,6 +91,14 @@ describe('mediaIndex schema', () => {
     expect(summary.counts).toEqual({ shots: 2, silences: 1, transcriptSegments: 3 });
     expect(JSON.stringify(summary)).not.toContain('local first');
   });
+
+  it('summary carries the measured silence intervals, so they are never invented', () => {
+    // Regression for the Dec 13 live run: the summary reported only "1
+    // silence" and the chat model, answering without a search_media call,
+    // fabricated "0–2s at the start" for a clip whose silence was 8–14 s.
+    const summary = summarizeMediaIndex(sampleIndex());
+    expect(summary.silenceIntervals).toEqual([{ start: 6, end: 7.5 }]);
+  });
 });
 
 describe('searchMediaIndex', () => {
@@ -289,5 +297,66 @@ describe.skipIf(!ffmpegAvailable)('analyzeMediaFile (real ffmpeg fixture)', () =
     // Loudness is measured, not invented.
     expect(Number.isFinite(index.loudness.integratedLufs)).toBe(true);
     expect(index.features.transcript.status).toBe('skipped');
+  }, 60_000);
+});
+
+// Regression suite for the Dec 13 live misreport ("silence at 0–2s" for a
+// clip whose true silence was 8–14s). The analyzer proved correct — the
+// wrong answer came from the model summarizing without evidence — but the
+// stored intervals were only loosely asserted before (overlap, not
+// position). These fixtures pin the silencedetect pairing at all three
+// positions against ground truth, so any future parser/defaults change
+// that shifts an interval fails loudly here.
+describe.skipIf(!ffmpegAvailable)('analyzeMediaFile silence positions (real ffmpeg)', () => {
+  let dir;
+  const fixtures = {};
+  async function makeFixture(name, seconds, muteFrom, muteTo) {
+    const file = path.join(dir, `${name}.mp4`);
+    await execFileAsync('ffmpeg', [
+      '-y', '-hide_banner', '-nostdin',
+      '-f', 'lavfi', '-i', `testsrc=duration=${seconds}:size=160x120:rate=10`,
+      '-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}`,
+      '-filter_complex', `[1:a]volume=0:enable='between(t,${muteFrom},${muteTo})'[a]`,
+      '-map', '0:v', '-map', '[a]',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+      file,
+    ]);
+    return file;
+  }
+  beforeAll(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'media-silence-pos-'));
+    fixtures.mid = await makeFixture('mid', 24, 8, 14);
+    fixtures.start = await makeFixture('start', 8, 0, 3);
+    fixtures.end = await makeFixture('end', 8, 5, 8);
+  }, 120_000);
+  afterAll(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+
+  function expectSilenceNear(index, start, end) {
+    const hit = index.silences.find(s => Math.abs(s.start - start) <= 0.5 && Math.abs(s.end - end) <= 0.5);
+    expect(hit, `expected a silence near ${start}–${end}s, got ${JSON.stringify(index.silences)}`).toBeTruthy();
+    return hit;
+  }
+
+  it('stores a MID-CLIP silence at its true position (8–14s of 24s)', async () => {
+    const index = await analyzeMediaFile({ inputPath: fixtures.mid });
+    expect(index.features.silence.status).toBe('complete');
+    expectSilenceNear(index, 8, 14);
+    // No spurious silence at the start of the clip (the fabricated shape).
+    expect(index.silences.some(s => s.start < 7)).toBe(false);
+    // The summary the model sees carries the same measured interval.
+    expect(summarizeMediaIndex(index).silenceIntervals).toEqual(index.silences.map(s => ({ start: s.start, end: s.end })));
+  }, 60_000);
+
+  it('stores a START-OF-CLIP silence at 0–3s', async () => {
+    const index = await analyzeMediaFile({ inputPath: fixtures.start });
+    expect(index.features.silence.status).toBe('complete');
+    expectSilenceNear(index, 0, 3);
+  }, 60_000);
+
+  it('stores an END-OF-CLIP silence running to the duration (open-ended pairing)', async () => {
+    const index = await analyzeMediaFile({ inputPath: fixtures.end });
+    expect(index.features.silence.status).toBe('complete');
+    const hit = expectSilenceNear(index, 5, 8);
+    expect(Math.abs(hit.end - index.durationSeconds)).toBeLessThanOrEqual(0.6);
   }, 60_000);
 });

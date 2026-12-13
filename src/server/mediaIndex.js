@@ -306,9 +306,18 @@ export function searchMediaIndex(index, { query = '', kinds, range, limit = 10, 
   };
 }
 
+/** Max silence intervals carried in a summary (the rest stay in the index). */
+export const MAX_SUMMARY_SILENCES = 20;
+
 /**
- * Compact summary for model context: counts and statuses only — no transcript
+ * Compact summary for model context: counts and statuses — no transcript
  * text, no asset bytes (brief §2: keep asset bytes out of model context).
+ * Silence intervals are the one interval set included verbatim: they are
+ * small, they are the analyzer's headline measurement, and a summary that
+ * reports only "1 silence" invites the model to invent where it is when
+ * asked (observed live, Dec 13: a fabricated "0–2s" answer given with no
+ * search_media call). Grounding the intervals here keeps the common
+ * follow-up answerable from measured data.
  */
 export function summarizeMediaIndex(index) {
   return {
@@ -324,6 +333,8 @@ export function summarizeMediaIndex(index) {
       silences: index.silences.length,
       transcriptSegments: index.transcript.length,
     },
+    silenceIntervals: (index.silences || []).slice(0, MAX_SUMMARY_SILENCES)
+      .map(s => ({ start: s.start, end: s.end })),
     loudness: index.loudness,
     analyzer: index.analyzer,
   };

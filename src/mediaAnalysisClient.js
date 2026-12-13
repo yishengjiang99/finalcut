@@ -50,8 +50,8 @@ export async function fingerprintBytes(bytes, { sha256 = subtleSha256Hex } = {})
 
 /**
  * The summary form of a MediaIndex, mirroring the server's
- * summarizeMediaIndex: counts and statuses only — never transcript text,
- * never asset bytes. Adds featureDetails (the analyzer's own short failure
+ * summarizeMediaIndex: counts, statuses and silence intervals — never
+ * transcript text, never asset bytes. Adds featureDetails (the analyzer's own short failure
  * notes) when a feature did not complete, so a partial index can be reported
  * honestly instead of just counted.
  */
@@ -78,6 +78,11 @@ export function summarizeIndex(index) {
       silences: Array.isArray(index.silences) ? index.silences.length : 0,
       transcriptSegments: Array.isArray(index.transcript) ? index.transcript.length : 0,
     },
+    // Mirror of the server summary: silence intervals travel with the
+    // summary so a "where is it quiet?" follow-up is answered from the
+    // measured intervals, not invented (see mediaIndex.js).
+    silenceIntervals: (Array.isArray(index.silences) ? index.silences : []).slice(0, 20)
+      .map(s => ({ start: s.start, end: s.end })),
     loudness: index.loudness ?? null,
     analyzer: index.analyzer ?? null,
   };
@@ -92,6 +97,11 @@ export function formatAnalyzeSummary(summary, label = 'the clip', { cached = fal
   const parts = [`${name} analyzed on the server${cached ? ' (cached result)' : ''}: ${summary.status}.`];
   const counts = summary.counts || {};
   parts.push(`${counts.shots ?? 0} shots, ${counts.silences ?? 0} silences, ${counts.transcriptSegments ?? 0} transcript segments.`);
+  const spans = Array.isArray(summary.silenceIntervals) ? summary.silenceIntervals : [];
+  if (spans.length) {
+    const shown = spans.slice(0, 5).map(s => `${round1(s.start)}–${round1(s.end)}s`).join(', ');
+    parts.push(`Silence at ${shown}${spans.length > 5 ? `, and ${spans.length - 5} more` : ''}.`);
+  }
   if (summary.loudness) {
     parts.push(`Loudness ${round1(summary.loudness.integratedLufs)} LUFS${summary.loudness.truePeakDbtp != null ? `, true peak ${round1(summary.loudness.truePeakDbtp)} dBTP` : ''}.`);
   }

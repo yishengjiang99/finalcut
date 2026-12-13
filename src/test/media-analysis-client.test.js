@@ -84,6 +84,11 @@ describe('summarizeIndex', () => {
     expect(summary.featureDetails.loudness).toContain('no measurements');
   });
 
+  it('carries the measured silence intervals (mirrors the server summary)', () => {
+    const summary = summarizeIndex(sampleIndex());
+    expect(summary.silenceIntervals).toEqual([{ start: 6, end: 7.5 }]);
+  });
+
   it('returns null for non-indexes', () => {
     expect(summarizeIndex(null)).toBeNull();
     expect(summarizeIndex('nope')).toBeNull();
@@ -95,6 +100,7 @@ describe('formatAnalyzeSummary / formatSearchResults', () => {
     const text = formatAnalyzeSummary(summarizeIndex(sampleIndex()), 'clip A');
     expect(text).toContain('"clip A" analyzed on the server: partial.');
     expect(text).toContain('2 shots, 1 silences, 1 transcript segments.');
+    expect(text).toContain('Silence at 6–7.5s.');
     expect(text).toContain('loudness failed');
     expect(text).toContain('loudness pass produced no measurements');
     expect(text.length).toBeLessThan(600);
