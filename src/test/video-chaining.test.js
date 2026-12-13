@@ -4,6 +4,7 @@ import { setUploadConsentHandler } from '../engineMode.js';
 vi.mock('../wasm/ffmpegEngine.js', async (importOriginal) => (await import('./helpers/noWasmEngine.js')).noWasmEngine(importOriginal));
 beforeAll(() => setUploadConsentHandler(() => true));
 import { toolFunctions } from '../toolFunctions.js';
+import * as engine from '../wasm/ffmpegEngine.js';
 
 global.fetch = vi.fn();
 global.FormData = class FormData {
@@ -73,13 +74,21 @@ describe('Video Editing Chaining', () => {
   });
 
   it('should call setVideoFileData after trim_video', async () => {
+    // trim_video now verifies the result's duration against the requested
+    // window before installing it; give the probe a faithful 5s result (the
+    // shared stub reports 10s for everything, which the check would —
+    // correctly — reject for a 0–5s window).
+    vi.spyOn(engine, 'probeMedia').mockResolvedValue({
+      format: { duration: 5, size: 1024 },
+      streams: [{ codec_type: 'video', width: 1920, height: 1080, codec_name: 'h264', r_frame_rate: '30/1' }],
+    });
     await toolFunctions.trim_video(
       { start: 0, end: 5 },
       mockVideoFileData,
       mockSetVideoFileData,
       mockAddMessage
     );
-    
+
     expect(mockSetVideoFileData).toHaveBeenCalled();
   });
 

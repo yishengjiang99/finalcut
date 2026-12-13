@@ -21,6 +21,7 @@ vi.mock('../toolFunctions.js', () => ({
   resetLastExecution: () => {},
   getLastExecution: () => ({ executedOn: 'browser' }),
   setToolStatusListener: () => {},
+  noteMediaAnalysisTurnStart: () => {},
 }));
 vi.mock('../wasm/ffmpegEngine.js', () => ({
   probeMedia: async () => ({ format: { duration: 10 }, streams: [{ codec_type: 'video', width: 720, height: 1280 }] }),
