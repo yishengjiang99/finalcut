@@ -78,7 +78,7 @@ function sampleIndex() {
 describe('summarizeIndex', () => {
   it('keeps counts and statuses only — no transcript text anywhere', () => {
     const summary = summarizeIndex(sampleIndex());
-    expect(summary.counts).toEqual({ shots: 2, silences: 1, transcriptSegments: 1 });
+    expect(summary.counts).toEqual({ shots: 2, silences: 1, blackSegments: 0, transcriptSegments: 1 });
     expect(summary.features.loudness).toBe('failed');
     expect(JSON.stringify(summary)).not.toContain('secret summit');
     expect(summary.featureDetails.loudness).toContain('no measurements');
@@ -87,6 +87,19 @@ describe('summarizeIndex', () => {
   it('carries the measured silence intervals (mirrors the server summary)', () => {
     const summary = summarizeIndex(sampleIndex());
     expect(summary.silenceIntervals).toEqual([{ start: 6, end: 7.5 }]);
+  });
+
+  it('carries black-segment counts and intervals when the index has them', () => {
+    const index = buildMediaIndex({
+      assetId: 'asset_black', fingerprint: 'c'.repeat(64), durationSeconds: 12, hasAudio: true,
+      status: 'complete',
+      features: { black: { status: 'complete' } },
+      blackSegments: [{ start: 8, end: 14, confidence: 1, provenance: 'ffmpeg-blackdetect' }],
+    });
+    const summary = summarizeIndex(index);
+    expect(summary.counts.blackSegments).toBe(1);
+    expect(summary.blackIntervals).toEqual([{ start: 8, end: 14 }]);
+    expect(formatAnalyzeSummary(summary)).toContain('Black at 8–14s.');
   });
 
   it('returns null for non-indexes', () => {
@@ -99,7 +112,7 @@ describe('formatAnalyzeSummary / formatSearchResults', () => {
   it('summarizes an analysis in one bounded sentence block', () => {
     const text = formatAnalyzeSummary(summarizeIndex(sampleIndex()), 'clip A');
     expect(text).toContain('"clip A" analyzed on the server: partial.');
-    expect(text).toContain('2 shots, 1 silences, 1 transcript segments.');
+    expect(text).toContain('2 shots, 1 silences, 0 black segments, 1 transcript segments.');
     expect(text).toContain('Silence at 6–7.5s.');
     expect(text).toContain('loudness failed');
     expect(text).toContain('loudness pass produced no measurements');
@@ -231,7 +244,7 @@ describe('createMediaAnalysisExecutor', () => {
     });
     const executor = createMediaAnalysisExecutor(deps);
     const { summary } = await executor.analyzeClip({ bytes, mimeType: 'video/mp4' });
-    expect(summary.counts).toEqual({ shots: 2, silences: 1, transcriptSegments: 1 });
+    expect(summary.counts).toEqual({ shots: 2, silences: 1, blackSegments: 0, transcriptSegments: 1 });
     expect(summary.featureDetails.loudness).toContain('no measurements');
   });
 });

@@ -6,6 +6,8 @@
 //   scenes    — ffmpeg scdet scene-change detection → shot boundaries
 //   silence   — ffmpeg silencedetect (parsing shared with silenceCut.js)
 //   loudness  — ffmpeg loudnorm analysis pass (integrated LUFS / true peak / LRA)
+//   black     — ffmpeg blackdetect → segments where (nearly) the whole frame
+//               is near-black: black frames, fades to black, covered lens
 //   transcript— caller-supplied caption segments (the caption caches' shape:
 //               {start, end, speaker, text}); this module does not transcribe.
 //
@@ -101,6 +103,49 @@ export function parseLoudnormJson(text) {
   } catch {
     return null;
   }
+}
+
+/**
+ * blackdetect tuning: a frame counts as black when at least 98% of its
+ * pixels sit at or below 0.10 luma — essentially the whole frame black, so
+ * dark scenes and test patterns on black backgrounds do NOT register, only
+ * true black frames / fades to black do. A run must last 0.5 s to count.
+ * (Defaults — pic_th 0.80 — merge any mostly-dark picture into the segment;
+ * verified against a pattern/black/bars fixture on ffmpeg 4.4.2 and 8.1.2.)
+ */
+export const BLACKDETECT_MIN_DURATION_SECONDS = 0.5;
+export const BLACKDETECT_PIXEL_THRESHOLD = 0.10;
+export const BLACKDETECT_PICTURE_THRESHOLD = 0.98;
+
+/** blackdetect video filter for an analysis pass. */
+export function blackDetectFilter() {
+  return `blackdetect=d=${BLACKDETECT_MIN_DURATION_SECONDS}:pix_th=${BLACKDETECT_PIXEL_THRESHOLD}:pic_th=${BLACKDETECT_PICTURE_THRESHOLD}`;
+}
+
+/**
+ * Pair `black_start` / `black_end` log lines into `{start, end}` ranges,
+ * the same pairing contract as parseSilenceDetectLog: a `black_start` with
+ * no following `black_end` is returned as `openStart` (the black run
+ * continued to the end of the analyzed window).
+ */
+export function parseBlackDetectLog(text) {
+  const ranges = [];
+  let openStart = null;
+  const re = /black_(start|end):\s*([0-9]+(?:\.[0-9]+)?)/g;
+  let match;
+  const source = String(text || '');
+  while ((match = re.exec(source))) {
+    const time = Number(match[2]);
+    if (!Number.isFinite(time)) continue;
+    if (match[1] === 'start') {
+      if (openStart != null) ranges.push({ start: openStart, end: time });
+      openStart = time;
+    } else if (openStart != null) {
+      ranges.push({ start: openStart, end: time });
+      openStart = null;
+    }
+  }
+  return { ranges, openStart };
 }
 
 /** Turn ordered scene cuts into shots covering [windowStart, windowEnd]. */
@@ -239,6 +284,7 @@ export async function analyzeMediaFile({
   let shots = [];
   let silences = [];
   let loudness = null;
+  let blackSegments = [];
   let transcript = [];
 
   if (requested.includes('scenes')) {
@@ -309,6 +355,35 @@ export async function analyzeMediaFile({
     }
   }
 
+  if (requested.includes('black')) {
+    try {
+      const result = await runPass(run, [
+        ...seekArgs, '-i', inputPath,
+        '-vf', blackDetectFilter(),
+        '-an', '-f', 'null', '-',
+      ], timeoutMs);
+      const parsed = parseBlackDetectLog(result.stderr);
+      blackSegments = parsed.ranges.map(r => ({
+        start: round3(windowStart + r.start),
+        end: round3(windowStart + r.end),
+        confidence: 1,
+        provenance: 'ffmpeg-blackdetect',
+      }));
+      if (parsed.openStart != null) {
+        blackSegments.push({
+          start: round3(windowStart + parsed.openStart),
+          end: round3(windowEnd),
+          confidence: 1,
+          provenance: 'ffmpeg-blackdetect',
+        });
+      }
+      blackSegments = blackSegments.filter(s => s.end > s.start).sort((a, b) => a.start - b.start);
+      featureResults.black = { status: 'complete' };
+    } catch (error) {
+      featureResults.black = featureFailure(error);
+    }
+  }
+
   if (requested.includes('transcript')) {
     if (Array.isArray(transcriptSegments) && transcriptSegments.length) {
       transcript = normalizeTranscriptSegments(transcriptSegments, windowStart, windowEnd);
@@ -339,6 +414,7 @@ export async function analyzeMediaFile({
     shots,
     silences,
     loudness,
+    blackSegments,
     transcript,
     truncated,
   });

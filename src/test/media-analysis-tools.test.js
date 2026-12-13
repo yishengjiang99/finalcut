@@ -27,9 +27,9 @@ describe('media analysis tool definitions', () => {
       expect(Object.isFrozen(tool)).toBe(true);
     }
     expect(ANALYZE_MEDIA_TOOL.function.parameters.properties.features.items.enum)
-      .toEqual(['scenes', 'silence', 'loudness', 'transcript']);
+      .toEqual(['scenes', 'silence', 'loudness', 'black', 'transcript']);
     expect(SEARCH_MEDIA_TOOL.function.parameters.properties.kinds.items.enum)
-      .toEqual(['scene', 'silence', 'loudness', 'transcript']);
+      .toEqual(['scene', 'silence', 'loudness', 'black', 'transcript']);
     expect(SEARCH_MEDIA_TOOL.function.parameters.properties.limit.maximum).toBe(50);
   });
 

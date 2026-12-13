@@ -1,7 +1,8 @@
 // Versioned semantic media index (Phase A of the Mega Cook plan, brief §3 A2).
 //
 // One index per analyzed asset: deterministic signals (scene/shot boundaries,
-// silence intervals, loudness) plus transcript segments, every item carrying a
+// silence intervals, loudness, black-frame segments) plus transcript segments,
+// every item carrying a
 // stable evidence ID, a source-time interval, a confidence (or null when the
 // signal has no meaningful confidence) and a provenance string naming the
 // analyzer that produced it. The index is data, never instructions: transcript
@@ -19,10 +20,10 @@ export const MEDIA_INDEX_VERSION = 1;
 export const MEDIA_ANALYZER = Object.freeze({ name: 'finalcap-media-analysis', version: '1.0.0' });
 
 /** Features an index can report on, in stable order. */
-export const MEDIA_FEATURES = Object.freeze(['scenes', 'silence', 'loudness', 'transcript']);
+export const MEDIA_FEATURES = Object.freeze(['scenes', 'silence', 'loudness', 'black', 'transcript']);
 
 /** Evidence kinds search can return. */
-export const EVIDENCE_KINDS = Object.freeze(['scene', 'silence', 'loudness', 'transcript']);
+export const EVIDENCE_KINDS = Object.freeze(['scene', 'silence', 'loudness', 'black', 'transcript']);
 
 export const FEATURE_STATUSES = Object.freeze(['complete', 'partial', 'failed', 'skipped']);
 export const INDEX_STATUSES = Object.freeze(['complete', 'partial', 'failed']);
@@ -80,6 +81,7 @@ export function buildMediaIndex({
   shots = [],
   silences = [],
   loudness = null,
+  blackSegments = [],
   transcript = [],
   truncated = false,
   createdAt = new Date().toISOString(),
@@ -137,6 +139,7 @@ export function buildMediaIndex({
           loudnessRangeLu: loudness.loudnessRangeLu === null || loudness.loudnessRangeLu === undefined ? null : round3(loudness.loudnessRangeLu),
         }
       : null,
+    blackSegments: withIds(blackSegments, 'black', (_item, i) => `black-${i}`),
     transcript: withIds(transcript, 'transcript', (item, i) => `seg-${i}`),
   };
   const errors = validateMediaIndex(index);
@@ -184,6 +187,7 @@ export function validateMediaIndex(index) {
   };
   checkItems(index.shots, 'shots', false);
   checkItems(index.silences, 'silences', false);
+  checkItems(index.blackSegments, 'blackSegments', false);
   checkItems(index.transcript, 'transcript', true);
   if (index.loudness !== null) {
     if (!index.loudness || !isFiniteNumber(index.loudness.integratedLufs)) errors.push('loudness.integratedLufs must be a number');
@@ -216,6 +220,18 @@ export function collectEvidence(index) {
       confidence: silence.confidence ?? null,
       provenance: silence.provenance,
       rationale: `Silence from ${silence.start}s to ${silence.end}s.`,
+    });
+  }
+  for (const segment of index.blackSegments || []) {
+    items.push({
+      evidenceId: segment.id,
+      assetId: index.assetId,
+      kind: 'black',
+      start: segment.start,
+      end: segment.end,
+      confidence: segment.confidence ?? null,
+      provenance: segment.provenance,
+      rationale: `Black frames from ${segment.start}s to ${segment.end}s.`,
     });
   }
   if (index.loudness) {
@@ -331,9 +347,12 @@ export function summarizeMediaIndex(index) {
     counts: {
       shots: index.shots.length,
       silences: index.silences.length,
+      blackSegments: (index.blackSegments || []).length,
       transcriptSegments: index.transcript.length,
     },
     silenceIntervals: (index.silences || []).slice(0, MAX_SUMMARY_SILENCES)
+      .map(s => ({ start: s.start, end: s.end })),
+    blackIntervals: (index.blackSegments || []).slice(0, MAX_SUMMARY_SILENCES)
       .map(s => ({ start: s.start, end: s.end })),
     loudness: index.loudness,
     analyzer: index.analyzer,

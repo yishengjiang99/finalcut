@@ -2,7 +2,8 @@
 
 Deterministic, read-only media intelligence. `analyze_media` builds a
 versioned **MediaIndex** for one asset — scene/shot boundaries, silence
-intervals, loudness, and transcript segments when captions already exist.
+intervals, loudness, black-frame segments, and transcript segments when
+captions already exist.
 `search_media` queries an index and returns **evidence**: stable evidence
 IDs, source-time intervals, confidence, and provenance. Neither tool changes
 the media, and neither returns asset bytes.
@@ -26,6 +27,7 @@ Implemented in `src/server/mediaIndex.js` (schema + search),
     "scenes":     { "status": "complete" },
     "silence":    { "status": "complete" },
     "loudness":   { "status": "complete" },
+    "black":      { "status": "complete" },
     "transcript": { "status": "skipped", "detail": "no transcript supplied; …" }
   },
   "analyzer": { "name": "finalcap-media-analysis", "version": "1.0.0" },
@@ -34,6 +36,7 @@ Implemented in `src/server/mediaIndex.js` (schema + search),
   "shots":    [{ "id": "ev_…", "start": 0, "end": 8.2, "confidence": 1, "provenance": "ffmpeg-scdet" }],
   "silences": [{ "id": "ev_…", "start": 3.1, "end": 4.0, "confidence": 1, "provenance": "ffmpeg-silencedetect" }],
   "loudness": { "integratedLufs": -16.2, "truePeakDbtp": -1.1, "loudnessRangeLu": 4.2 },
+  "blackSegments": [{ "id": "ev_…", "start": 8.0, "end": 14.0, "confidence": 1, "provenance": "ffmpeg-blackdetect" }],
   "transcript": [{ "id": "ev_…", "start": 1, "end": 3, "text": "…", "confidence": null, "provenance": "supplied-transcript" }]
 }
 ```
@@ -57,7 +60,16 @@ Rules:
 
 Signals: scenes = ffmpeg `scdet` (threshold 10); silence = `silencedetect`
 (−35 dB, ≥ 0.5 s, shared parsing with the silence-cut path); loudness =
-`loudnorm` analysis pass (integrated LUFS / true peak / LRA).
+`loudnorm` analysis pass (integrated LUFS / true peak / LRA); black =
+`blackdetect` (≥ 0.5 s where ≥ 98% of pixels are ≤ 0.10 luma — true black
+frames and fades to black, not merely dark scenes; the loose ffmpeg
+defaults would merge any mostly-dark picture into the segment).
+
+The summary form of an index (what the chat model sees) carries counts and
+statuses plus the measured silence and black intervals (bounded, 20 each):
+a count-only summary invited the model to invent an interval when asked
+"where is it quiet?" without a follow-up search (observed live 2026-12-13,
+a fabricated "0–2s" for a clip whose silence was 8–14 s).
 
 ## Server surface (jobs API)
 
@@ -104,8 +116,8 @@ search), `kinds`, `target`, `range`, `limit`, `cursor`.
   /api/jobs/:id/search`). Caption-track segments for the clip ride along
   as the transcript. Results are cached per content fingerprint for the
   session, so follow-up `search_media` calls reuse the analysis instead
-  of re-uploading. Only the summary form (counts/statuses/evidence IDs)
-  reaches the model.
+  of re-uploading. Only the summary form (counts, statuses, and the
+  measured silence/black intervals) reaches the model.
 - **Photos**: excluded (video/audio only), including the still-video path.
 
 When the tools are offered, chat adds one guidance line: answer location

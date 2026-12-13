@@ -19,6 +19,8 @@ import {
   analyzeMediaFile,
   parseSceneDetectLog,
   parseLoudnormJson,
+  parseBlackDetectLog,
+  blackDetectFilter,
   shotsFromSceneCuts,
   mediaAnalysisEnabled,
 } from '../server/mediaAnalysis.js';
@@ -36,6 +38,7 @@ function sampleIndex(overrides = {}) {
       scenes: { status: 'complete' },
       silence: { status: 'complete' },
       loudness: { status: 'complete' },
+      black: { status: 'complete' },
       transcript: { status: 'complete' },
     },
     shots: [
@@ -43,6 +46,7 @@ function sampleIndex(overrides = {}) {
       { start: 5, end: 12, confidence: 0.4, provenance: 'ffmpeg-scdet' },
     ],
     silences: [{ start: 6, end: 7.5, confidence: 1, provenance: 'ffmpeg-silencedetect' }],
+    blackSegments: [{ start: 9.5, end: 10.5, confidence: 1, provenance: 'ffmpeg-blackdetect' }],
     loudness: { integratedLufs: -16.2, truePeakDbtp: -1.1, loudnessRangeLu: 4.2 },
     transcript: [
       { start: 1, end: 3, text: 'welcome back to the channel', confidence: null, provenance: 'supplied-transcript' },
@@ -59,7 +63,7 @@ describe('mediaIndex schema', () => {
     expect(index.schemaVersion).toBe(MEDIA_INDEX_VERSION);
     expect(validateMediaIndex(index)).toEqual([]);
     expect(index.analyzer.name).toBe('finalcap-media-analysis');
-    for (const item of [...index.shots, ...index.silences, ...index.transcript]) {
+    for (const item of [...index.shots, ...index.silences, ...index.blackSegments, ...index.transcript]) {
       expect(item.id).toMatch(/^ev_[0-9a-f]{16}$/);
       expect(item.provenance).toBeTruthy();
     }
@@ -88,7 +92,7 @@ describe('mediaIndex schema', () => {
 
   it('summarizes without transcript text (bounded model context)', () => {
     const summary = summarizeMediaIndex(sampleIndex());
-    expect(summary.counts).toEqual({ shots: 2, silences: 1, transcriptSegments: 3 });
+    expect(summary.counts).toEqual({ shots: 2, silences: 1, blackSegments: 1, transcriptSegments: 3 });
     expect(JSON.stringify(summary)).not.toContain('local first');
   });
 
@@ -98,6 +102,15 @@ describe('mediaIndex schema', () => {
     // fabricated "0–2s at the start" for a clip whose silence was 8–14 s.
     const summary = summarizeMediaIndex(sampleIndex());
     expect(summary.silenceIntervals).toEqual([{ start: 6, end: 7.5 }]);
+    expect(summary.blackIntervals).toEqual([{ start: 9.5, end: 10.5 }]);
+  });
+
+  it('lists black-segment evidence by kind', () => {
+    const found = searchMediaIndex(sampleIndex(), { kinds: ['black'] });
+    expect(found.ok).toBe(true);
+    expect(found.results).toHaveLength(1);
+    expect(found.results[0]).toMatchObject({ kind: 'black', start: 9.5, end: 10.5 });
+    expect(found.results[0].rationale).toContain('Black frames');
   });
 });
 
@@ -161,6 +174,20 @@ describe('ffmpeg log parsing', () => {
     expect(shots[1].confidence).toBe(0.5);
   });
 
+  it('parses blackdetect lines into paired ranges, keeping an open run open', () => {
+    const log = '[blackdetect @ 0x5] black_start:8 black_end:14.023 black_duration:6.023\n' +
+      'frame=  100 fps=10\n[blackdetect @ 0x5] black_start:20 black_end:21.5 black_duration:1.5';
+    expect(parseBlackDetectLog(log)).toEqual({
+      ranges: [{ start: 8, end: 14.023 }, { start: 20, end: 21.5 }],
+      openStart: null,
+    });
+    expect(parseBlackDetectLog('[blackdetect @ 0x5] black_start:3')).toEqual({ ranges: [], openStart: 3 });
+    expect(parseBlackDetectLog('no black here')).toEqual({ ranges: [], openStart: null });
+    // The filter demands essentially the whole frame near-black (see the
+    // tuning note in mediaAnalysis.js): dark scenes must not register.
+    expect(blackDetectFilter()).toBe('blackdetect=d=0.5:pix_th=0.1:pic_th=0.98');
+  });
+
   it('parses the loudnorm JSON block and tolerates its absence', () => {
     const log = '[Parsed_loudnorm_0 @ 0x1] \n{\n\t"input_i" : "-16.23",\n\t"input_tp" : "-1.10",\n\t"input_lra" : "4.20",\n\t"output_i" : "-16.00"\n}';
     expect(parseLoudnormJson(log)).toEqual({ integratedLufs: -16.23, truePeakDbtp: -1.1, loudnessRangeLu: 4.2 });
@@ -171,6 +198,7 @@ describe('ffmpeg log parsing', () => {
 const SCDET_STDERR = '[Parsed_scdet_0 @ 0x1] lavfi.scd.score: 61.0, lavfi.scd.time: 4';
 const SILENCE_STDERR = '[silencedetect @ 0x2] silence_start: 6\n[silencedetect @ 0x2] silence_end: 7.5 | silence_duration: 1.5';
 const LOUDNORM_STDERR = '[Parsed_loudnorm_0 @ 0x3] \n{\n\t"input_i" : "-14.00",\n\t"input_tp" : "-0.50",\n\t"input_lra" : "3.00"\n}';
+const BLACK_STDERR = '[blackdetect @ 0x4] black_start: 3 black_end: 4.5 black_duration: 1.5';
 
 function fakeRun({ failScenes = false } = {}) {
   return async (bin, args) => {
@@ -181,6 +209,7 @@ function fakeRun({ failScenes = false } = {}) {
         : { stdout: '', stderr: SCDET_STDERR, code: 0, timedOut: false };
     }
     if (joined.includes('silencedetect')) return { stdout: '', stderr: SILENCE_STDERR, code: 0, timedOut: false };
+    if (joined.includes('blackdetect')) return { stdout: '', stderr: BLACK_STDERR, code: 0, timedOut: false };
     if (joined.includes('loudnorm')) return { stdout: '', stderr: LOUDNORM_STDERR, code: 0, timedOut: false };
     return { stdout: '', stderr: '', code: 0, timedOut: false };
   };
@@ -209,6 +238,9 @@ describe('analyzeMediaFile (injected runner)', () => {
     expect(index.status).toBe('complete');
     expect(index.shots.map(s => [s.start, s.end])).toEqual([[0, 4], [4, 10]]);
     expect(index.silences).toHaveLength(1);
+    expect(index.blackSegments.map(s => [s.start, s.end])).toEqual([[3, 4.5]]);
+    expect(index.blackSegments[0].provenance).toBe('ffmpeg-blackdetect');
+    expect(index.features.black.status).toBe('complete');
     expect(index.loudness.integratedLufs).toBe(-14);
     expect(index.transcript).toHaveLength(1);
     expect(index.fingerprint).toMatch(/^[0-9a-f]{64}$/);
@@ -358,5 +390,62 @@ describe.skipIf(!ffmpegAvailable)('analyzeMediaFile silence positions (real ffmp
     expect(index.features.silence.status).toBe('complete');
     const hit = expectSilenceNear(index, 5, 8);
     expect(Math.abs(hit.end - index.durationSeconds)).toBeLessThanOrEqual(0.6);
+  }, 60_000);
+});
+
+// Black-frame signal (Mega Cook brief §3 A1 "black frames"): the Dec 13
+// live run showed the gap — asked "find the part where the screen goes
+// black", the assistant had to answer that the index has no such signal.
+// Fixture mirrors the live clip: pattern+tone / black+silence / bars+tone.
+describe.skipIf(!ffmpegAvailable)('analyzeMediaFile black segments (real ffmpeg)', () => {
+  let dir;
+  let withBlack;
+  let noBlack;
+  beforeAll(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'media-black-'));
+    withBlack = path.join(dir, 'with-black.mp4');
+    await execFileAsync('ffmpeg', [
+      '-y', '-hide_banner', '-nostdin',
+      '-f', 'lavfi', '-i', 'testsrc=duration=8:size=160x120:rate=10',
+      '-f', 'lavfi', '-i', 'color=c=black:duration=6:size=160x120:rate=10',
+      '-f', 'lavfi', '-i', 'smptebars=duration=10:size=160x120:rate=10',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=24',
+      '-filter_complex', "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v];[3:a]volume=0:enable='between(t,8,14)'[a]",
+      '-map', '[v]', '-map', '[a]',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+      withBlack,
+    ]);
+    noBlack = path.join(dir, 'no-black.mp4');
+    await execFileAsync('ffmpeg', [
+      '-y', '-hide_banner', '-nostdin',
+      '-f', 'lavfi', '-i', 'testsrc=duration=4:size=160x120:rate=10',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+      '-map', '0:v', '-map', '1:a',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+      noBlack,
+    ]);
+  }, 120_000);
+  afterAll(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+
+  it('finds the black segment at its true position (8–14s), alongside the silence', async () => {
+    const index = await analyzeMediaFile({ inputPath: withBlack });
+    expect(validateMediaIndex(index)).toEqual([]);
+    expect(index.features.black.status).toBe('complete');
+    const hit = index.blackSegments.find(s => Math.abs(s.start - 8) <= 0.5 && Math.abs(s.end - 14) <= 0.5);
+    expect(hit, `expected a black segment near 8–14s, got ${JSON.stringify(index.blackSegments)}`).toBeTruthy();
+    expect(hit.provenance).toBe('ffmpeg-blackdetect');
+    // Same fixture, same truth for silence — the two signals agree.
+    expect(index.silences.some(s => Math.abs(s.start - 8) <= 0.5 && Math.abs(s.end - 14) <= 0.5)).toBe(true);
+    // Searchable as its own kind, and present in the summary.
+    const found = searchMediaIndex(index, { kinds: ['black'] });
+    expect(found.results.map(r => [r.start, r.end])).toEqual(index.blackSegments.map(s => [s.start, s.end]));
+    expect(summarizeMediaIndex(index).counts.blackSegments).toBe(index.blackSegments.length);
+    expect(summarizeMediaIndex(index).blackIntervals).toEqual(index.blackSegments.map(s => ({ start: s.start, end: s.end })));
+  }, 60_000);
+
+  it('reports no black segments for a clip with none (dark background is not black)', async () => {
+    const index = await analyzeMediaFile({ inputPath: noBlack });
+    expect(index.features.black.status).toBe('complete');
+    expect(index.blackSegments).toEqual([]);
   }, 60_000);
 });

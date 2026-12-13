@@ -19,7 +19,7 @@
 
 import { pollJob } from './lyricCaptionsClient.js';
 
-export const MEDIA_ANALYSIS_FEATURES = Object.freeze(['scenes', 'silence', 'loudness', 'transcript']);
+export const MEDIA_ANALYSIS_FEATURES = Object.freeze(['scenes', 'silence', 'loudness', 'black', 'transcript']);
 
 const FINGERPRINT_CHUNK_BYTES = 1024 * 1024;
 const MAX_RESULT_TEXT = 560; // the chat loop caps tool-result text at 600 chars
@@ -76,12 +76,15 @@ export function summarizeIndex(index) {
     counts: {
       shots: Array.isArray(index.shots) ? index.shots.length : 0,
       silences: Array.isArray(index.silences) ? index.silences.length : 0,
+      blackSegments: Array.isArray(index.blackSegments) ? index.blackSegments.length : 0,
       transcriptSegments: Array.isArray(index.transcript) ? index.transcript.length : 0,
     },
     // Mirror of the server summary: silence intervals travel with the
     // summary so a "where is it quiet?" follow-up is answered from the
     // measured intervals, not invented (see mediaIndex.js).
     silenceIntervals: (Array.isArray(index.silences) ? index.silences : []).slice(0, 20)
+      .map(s => ({ start: s.start, end: s.end })),
+    blackIntervals: (Array.isArray(index.blackSegments) ? index.blackSegments : []).slice(0, 20)
       .map(s => ({ start: s.start, end: s.end })),
     loudness: index.loudness ?? null,
     analyzer: index.analyzer ?? null,
@@ -96,11 +99,16 @@ export function formatAnalyzeSummary(summary, label = 'the clip', { cached = fal
   if (!summary) return `${name} could not be analyzed.`;
   const parts = [`${name} analyzed on the server${cached ? ' (cached result)' : ''}: ${summary.status}.`];
   const counts = summary.counts || {};
-  parts.push(`${counts.shots ?? 0} shots, ${counts.silences ?? 0} silences, ${counts.transcriptSegments ?? 0} transcript segments.`);
+  parts.push(`${counts.shots ?? 0} shots, ${counts.silences ?? 0} silences, ${counts.blackSegments ?? 0} black segments, ${counts.transcriptSegments ?? 0} transcript segments.`);
   const spans = Array.isArray(summary.silenceIntervals) ? summary.silenceIntervals : [];
   if (spans.length) {
     const shown = spans.slice(0, 5).map(s => `${round1(s.start)}–${round1(s.end)}s`).join(', ');
     parts.push(`Silence at ${shown}${spans.length > 5 ? `, and ${spans.length - 5} more` : ''}.`);
+  }
+  const blackSpans = Array.isArray(summary.blackIntervals) ? summary.blackIntervals : [];
+  if (blackSpans.length) {
+    const shown = blackSpans.slice(0, 5).map(s => `${round1(s.start)}–${round1(s.end)}s`).join(', ');
+    parts.push(`Black at ${shown}${blackSpans.length > 5 ? `, and ${blackSpans.length - 5} more` : ''}.`);
   }
   if (summary.loudness) {
     parts.push(`Loudness ${round1(summary.loudness.integratedLufs)} LUFS${summary.loudness.truePeakDbtp != null ? `, true peak ${round1(summary.loudness.truePeakDbtp)} dBTP` : ''}.`);
