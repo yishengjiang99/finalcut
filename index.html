@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>FinalCap: Private AI Video Editor in Your Browser (No Upload)</title>
-    <meta name="description" content="Edit video by chat. FinalCap runs FFmpeg and Whisper in your browser so your file never uploads. Add captions, resize to 9:16, trim, and export. Free to try.">
+    <title>FinalCap: Edit video by chat in your browser, no upload to edit</title>
+    <meta name="description" content="Edit video by chat. Trims, captions, effects and export run in your browser with FFmpeg and Whisper. Ask what is in a clip: scenes, silences, loudness. Free to try.">
     <link rel="canonical" href="https://grepawk.com/">
     <meta name="theme-color" content="#0b0e13">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,8 +18,8 @@
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="FinalCap">
     <meta property="og:url" content="https://grepawk.com/">
-    <meta property="og:title" content="FinalCap: Private AI Video Editor in Your Browser (No Upload)">
-    <meta property="og:description" content="Edit video by chat. FinalCap runs FFmpeg and Whisper in your browser so your file never uploads. Add captions, resize to 9:16, trim, and export. Free to try.">
+    <meta property="og:title" content="FinalCap: Edit video by chat in your browser, no upload to edit">
+    <meta property="og:description" content="Edit video by chat. Trims, captions, effects and export run in your browser with FFmpeg and Whisper. Ask what is in a clip: scenes, silences, loudness. Free to try.">
     <meta property="og:image" content="https://grepawk.com/og/finalcap-og-1200x630.jpg">
     <meta property="og:image:type" content="image/jpeg">
     <meta property="og:image:width" content="1200">
@@ -28,8 +28,8 @@
     <meta property="og:locale" content="en_US">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:creator" content="@YishengJiang">
-    <meta name="twitter:title" content="FinalCap: Private AI Video Editor in Your Browser (No Upload)">
-    <meta name="twitter:description" content="Edit video by chat. FinalCap runs FFmpeg and Whisper in your browser so your file never uploads. Add captions, resize to 9:16, trim, and export. Free to try.">
+    <meta name="twitter:title" content="FinalCap: Edit video by chat in your browser, no upload to edit">
+    <meta name="twitter:description" content="Edit video by chat. Trims, captions, effects and export run in your browser with FFmpeg and Whisper. Ask what is in a clip: scenes, silences, loudness. Free to try.">
     <meta name="twitter:image" content="https://grepawk.com/og/finalcap-og-1200x630.jpg">
     <meta name="twitter:image:alt" content="FinalCap logo with the tagline: Edit video by describing it.">
 
@@ -50,7 +50,7 @@
           "name": "FinalCap",
           "alternateName": "FinalCap AI Video Editor",
           "url": "https://grepawk.com/",
-          "description": "Chat-to-edit AI video editor. Describe an edit (trim, captions, resize to 9:16, color, speed, format) and FFmpeg runs it in your browser, so your video file is not uploaded to edit. Caption translation and lyric captions use the FinalCap server.",
+          "description": "Chat-to-edit AI video editor. Describe an edit (trim, captions, resize to 9:16, color, speed, format) and FFmpeg runs it in your browser, so your video file is not uploaded to edit. Caption translation and lyric captions use the FinalCap server. Media analysis (scenes, silences, black frames, loudness) also runs on the server, only after you approve the upload.",
           "applicationCategory": "MultimediaApplication",
           "operatingSystem": "Any",
           "browserRequirements": "Requires a modern browser with JavaScript and WebAssembly",
@@ -75,10 +75,11 @@
           "@id": "https://grepawk.com/#faq",
           "isPartOf": { "@id": "https://grepawk.com/#website" },
           "mainEntity": [
-            { "@type": "Question", "name": "Does FinalCap upload my video?", "acceptedAnswer": { "@type": "Answer", "text": "No. For normal edits your video file is not uploaded. FFmpeg runs the edit in your browser, captions are transcribed on your device, and FinalCap asks for explicit confirmation before any media upload." } },
+            { "@type": "Question", "name": "Does FinalCap upload my video?", "acceptedAnswer": { "@type": "Answer", "text": "For edits, no: trimming, effects, captions and export run in your browser, so your video file stays on your device. Media analysis is the exception. It runs on our server, and the editor asks for your explicit OK before uploading a clip for it. A few optional steps send audio only, never the video: cloud transcription if you opt in, and lyric captions." } },
             { "@type": "Question", "name": "How do captions work?", "acceptedAnswer": { "@type": "Answer", "text": "A Whisper speech model runs in your browser (WebGPU or WebAssembly) and transcribes the audio on your device. FinalCap can burn the captions into the video or export them as SRT and VTT files. Translating captions sends only the caption text to the server." } },
-            { "@type": "Question", "name": "What can I edit?", "acceptedAnswer": { "@type": "Answer", "text": "Trim and join clips, crop and resize (9:16, 1:1 and 16:9), change speed, adjust color, add text and transitions, fix audio, and convert or export to MP4, WebM, MOV or MKV." } },
-            { "@type": "Question", "name": "What does the AI see?", "acceptedAnswer": { "@type": "Answer", "text": "Your typed request and up to four small still frames from the video, so it can plan the edit. The AI never receives the video file, and it can only choose edits FinalCap knows how to run." } },
+            { "@type": "Question", "name": "What can I edit?", "acceptedAnswer": { "@type": "Answer", "text": "Trim and join clips, cut out a middle section and join the rest in one step, crop and resize (9:16, 1:1 and 16:9), change speed, adjust color, add text and transitions, fix audio, and convert or export to MP4, WebM, MOV or MKV. Effects can be aimed at one clip or at a time range inside it." } },
+            { "@type": "Question", "name": "Can FinalCap find a moment in my video?", "acceptedAnswer": { "@type": "Answer", "text": "Yes, in the web editor. Ask it to analyze the clip, then ask where the silent parts are, where the screen goes black, how loud it is, or, once the clip has captions, when a word or phrase is said. The answers come from measurements our server takes after you approve the upload. Media analysis is not in the iPhone app yet." } },
+            { "@type": "Question", "name": "What does the AI see?", "acceptedAnswer": { "@type": "Answer", "text": "Your typed request and up to four small still frames from the video, so it can plan the edit. The AI never receives the video file itself, and it can only choose edits FinalCap knows how to run. When you approve a media analysis, our server measures the clip and the AI answers from those measurements, with timestamps." } },
             { "@type": "Question", "name": "Is FinalCap free?", "acceptedAnswer": { "@type": "Answer", "text": "FinalCap is free to try: the sample video works with no sign-in and no subscription. Editing your own videos needs a Google sign-in and a FinalCap subscription." } },
             { "@type": "Question", "name": "Does FinalCap work on mobile?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. FinalCap for iPhone is on the App Store, with the same chat-to-edit workflow and edits applied on your iPhone. The web editor runs in a desktop browser." } }
           ]
