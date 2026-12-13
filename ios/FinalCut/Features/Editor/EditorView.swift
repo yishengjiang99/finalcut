@@ -1574,8 +1574,8 @@ final class EditorViewModel: ObservableObject {
         guard var stack = await ensureStack() else {
             return record(.failure("no_media", on: .device), kind: .generic)
         }
-        if stack.isPhoto, tool == "run_edit_plan", Self.planNeedsStillVideo(call.arguments) {
-            let requested = Self.planStillVideoDuration(call.arguments)
+        if stack.isPhoto, tool == "run_edit_plan", StillVideoPromotion.planNeedsStillVideo(call.arguments) {
+            let requested = StillVideoPromotion.planStillVideoDuration(call.arguments)
             do {
                 try await promotePhotoToStillVideo(duration: StillVideoPromotion.duration(requested: requested))
             } catch {
@@ -1988,30 +1988,6 @@ final class EditorViewModel: ObservableObject {
             "convert_video_format": "Format", "convert_image_format": "Format",
         ]
         return names[tool] ?? tool.replacingOccurrences(of: "_", with: " ").capitalized
-    }
-
-    /// A plan needs a still video when any step is a timeline edit. Frame-only
-    /// steps (color, crop, text) stay on the photo.
-    static func planNeedsStillVideo(_ args: [String: JSONValue]) -> Bool {
-        guard let steps = args["steps"]?.arrayValue else { return false }
-        return steps.contains { item in
-            let name = item.objectValue?["tool"]?.stringValue ?? ""
-            return !name.isEmpty && StillVideoPromotion.needsStillVideo(tool: name)
-        }
-    }
-
-    static func planStillVideoDuration(_ args: [String: JSONValue]) -> Double? {
-        guard let steps = args["steps"]?.arrayValue else { return nil }
-        var longest: Double?
-        for item in steps {
-            guard let object = item.objectValue,
-                  let name = object["tool"]?.stringValue,
-                  let stepArgs = object["arguments"]?.objectValue else { continue }
-            if let requested = StillVideoPromotion.requestedDuration(tool: name, arguments: stepArgs) {
-                longest = max(longest ?? 0, requested)
-            }
-        }
-        return longest
     }
 
     /// Up to 4 small JPEG frames of the edited clip for the model (never the video).

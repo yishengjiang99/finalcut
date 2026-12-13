@@ -51,16 +51,16 @@ final class StillVideoPromotionTests: XCTestCase {
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "remove_silences"))
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "get_video_dimensions"))
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "run_edit_plan"))
-        XCTAssertFalse(EditorViewModel.planNeedsStillVideo([
+        XCTAssertFalse(StillVideoPromotion.planNeedsStillVideo([
             "steps": .array([.object(["tool": .string("add_text"), "arguments": .object([:])])]),
         ]))
-        XCTAssertTrue(EditorViewModel.planNeedsStillVideo([
+        XCTAssertTrue(StillVideoPromotion.planNeedsStillVideo([
             "steps": .array([
                 .object(["tool": .string("add_text"), "arguments": .object([:])]),
                 .object(["tool": .string("trim_video"), "arguments": .object(["start": .number(0), "end": .number(4)])]),
             ]),
         ]))
-        XCTAssertEqual(EditorViewModel.planStillVideoDuration([
+        XCTAssertEqual(StillVideoPromotion.planStillVideoDuration([
             "steps": .array([.object([
                 "tool": .string("trim_video"),
                 "arguments": .object(["start": .number(0), "end": .number(6)]),
