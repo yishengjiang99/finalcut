@@ -17,9 +17,10 @@ import {
   CLIENT_EXECUTION_INSTRUCTIONS,
   ClientRequestError,
   MAX_TOOL_ROUNDS,
+  assessToolRounds,
   countOkToolResultsInTurn,
-  countToolRounds,
   mediaContextText,
+  toolRoundStopMessage,
   modelSupportsVision,
   normalizeClientMessages,
   parseThumbnails,
@@ -39,10 +40,11 @@ import {
 } from './projectContext.js';
 import {
   IOS_TIMELINE_TOOL_NAMES,
-  TIMELINE_AGENT_INSTRUCTIONS,
+  timelineAgentInstructions,
   validateBatchOperations,
   validateTimelineToolArguments,
 } from './iosTimelineTools.js';
+import { EDIT_PLAN_PROMPT, RUN_EDIT_PLAN_TOOL_NAME, validatePlanStructure } from '../editPlan.js';
 import { isIosClient, parseFinalCapIosUserAgent } from './clientInfo.js';
 import { CAPTION_STYLE_GUIDANCE } from '../lyricShared.js';
 import { issueTurnToken, turnIdFor } from './turnToken.js';
@@ -497,10 +499,11 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   // Thumbnails leave the server only when XAI_CLIENT_MODEL names a vision model: the default
   // model accepts images too, but forwarding frames stays an explicit choice.
   const thumbnailsAsImages = thumbnails.length > 0 && Boolean(process.env.XAI_CLIENT_MODEL) && modelSupportsVision(model);
-  const rounds = countToolRounds(conversation);
+  const roundBudget = assessToolRounds(conversation);
+  const rounds = roundBudget.rounds;
   const skippedTools = skippedToolsInTurn(conversation);
   const unsupportedTools = unsupportedToolsInTurn(conversation);
-  const roundCapReached = rounds >= MAX_TOOL_ROUNDS;
+  const roundCapReached = roundBudget.stop;
 
   // FinalCap-iOS UA → only allowlisted on-device tools (incl. iOS-only grouped tools); any other UA → unchanged.
   const userAgent = req.get('user-agent');
@@ -535,9 +538,10 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   // this build is actually offered timeline tools (never advertise tools the
   // device cannot execute).
   const timelineToolsOffered = offeredTools.some(t => IOS_TIMELINE_TOOL_NAMES.includes(t.function.name));
+  const editPlanOffered = offeredTools.some(t => t.function.name === RUN_EDIT_PLAN_TOOL_NAME);
   if (project && timelineToolsOffered) {
     contextLines.push(projectContextText(project));
-    contextLines.push(TIMELINE_AGENT_INSTRUCTIONS);
+    contextLines.push(timelineAgentInstructions({ editPlan: editPlanOffered }));
   } else if (project) {
     contextLines.push('Project context: the client described a multi-clip project, but this app build has no timeline editing tools. Use only the offered tools (they act on the whole project output as before) and do not claim to reorder, trim, or mix individual clips or tracks.');
   }
@@ -552,8 +556,11 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   } else if (unsupportedTools.length) {
     contextLines.push(`These edits are not available on the phone yet: ${unsupportedTools.join(', ')}. Do not call them again in this turn; briefly tell the user they are not available on the phone yet.`);
   }
+  if (editPlanOffered && !profile && !(project && timelineToolsOffered)) {
+    contextLines.push(EDIT_PLAN_PROMPT);
+  }
   if (roundCapReached) {
-    contextLines.push(`Tool-call limit (${MAX_TOOL_ROUNDS} rounds) reached for this turn: do not call tools; give the final answer now.`);
+    contextLines.push(toolRoundStopMessage(roundBudget));
   }
   const speechAnswers = offeredTools.some(t => t.function.name === READ_SPEECH_TOOL_NAME);
   const effectIndex = offeredTools.some(t => t.function.name === 'apply_effect');
@@ -705,11 +712,25 @@ export async function handleClientExecution(req, res, userId, profile = null) {
     // arguments + argumentsError so the device answers "invalid_arguments"
     // through the normal result path and the model can correct itself.
     let invalidTimelineCalls = 0;
+    const knownTools = new Set(offeredTools.map(t => t.function.name));
     const clientToolCalls = toClientToolCalls(assistantMessage.tool_calls).map((call) => {
-      if (call.argumentsError || !IOS_TIMELINE_TOOL_NAMES.includes(call.name)) return call;
-      const error = call.name === 'batch_timeline_edits'
-        ? validateBatchOperations(call.arguments)
-        : validateTimelineToolArguments(call.name, call.arguments);
+      if (call.argumentsError) return call;
+      let error = null;
+      if (call.name === RUN_EDIT_PLAN_TOOL_NAME) {
+        error = validatePlanStructure(call.arguments, {
+          surface: iosInfo.isFinalCapIos ? 'ios' : 'web',
+          knownTools,
+          checkStepArguments: (tool, args) => (
+            IOS_TIMELINE_TOOL_NAMES.includes(tool)
+              ? validateTimelineToolArguments(tool, args, 0, { allowStepRefs: true })
+              : null
+          ),
+        });
+      } else if (IOS_TIMELINE_TOOL_NAMES.includes(call.name)) {
+        error = call.name === 'batch_timeline_edits'
+          ? validateBatchOperations(call.arguments)
+          : validateTimelineToolArguments(call.name, call.arguments);
+      }
       if (!error) return call;
       invalidTimelineCalls += 1;
       return { ...call, arguments: {}, argumentsError: 'invalid_arguments', argumentsErrorDetail: error };

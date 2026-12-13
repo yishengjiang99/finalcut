@@ -7,18 +7,19 @@ import { noteDerivedVideo } from './captionLineage.js';
 import { priorHistory } from './chatHistory.js';
 import { carryTrackOnEdit, CAPTIONS_CLEARED_NOTICE } from './captionTrack.js';
 import { probeMedia, summarizeProbe, subscribeEngine } from './wasm/ffmpegEngine.js';
+import { runEditPlan } from './editPlan.js';
 
-export const MAX_CLIENT_ROUNDS = 8;
+export const MAX_CLIENT_ROUNDS = 15;
 const MAX_RESULT_TEXT = 600;
 
 const toolLabel = name => String(name || 'edit').replace(/_/g, ' ');
 
 /** Status line for tool `index` (0-based) of `total`. `progress` is 0 to 1 when FFmpeg reports it. */
 export function toolRunStatus(name, index, total, { progress = null, etaSeconds = null } = {}) {
-  const step = total > 1 ? ` (${index + 1} of ${total})` : '';
+  const step = total > 1 ? `Step ${index + 1}/${total}… ` : '';
   const known = Number.isFinite(progress) && progress >= 0 && progress <= 1;
   return {
-    text: `Running ${toolLabel(name)}${step}…`,
+    text: `${step}Running ${toolLabel(name)}…`,
     ...(known ? { progress } : {}),
     ...(known && Number.isFinite(etaSeconds) ? { etaSeconds } : {}),
   };
@@ -70,6 +71,57 @@ export function toolResultFor(text, execution, output) {
   if (!failed) return { ok: true, executedOn, message, ...(output ? { output } : {}) };
   if (execution?.errorCode === 'skipped_by_user') return { ok: false, error: 'skipped_by_user', executedOn, message };
   return { ok: false, error: execution?.errorCode || 'failed', executedOn, message: message || 'The tool returned no result.' };
+}
+
+/**
+ * One run_edit_plan in the browser. Steps share the file; a failed step restores
+ * the bytes from before the plan so the user still has a single undo boundary
+ * (nothing from the plan remains).
+ */
+async function executeBrowserEditPlan(call, ctx) {
+  if (call.argumentsError) {
+    return { ok: false, error: call.argumentsError, executedOn: 'browser', message: 'The edit plan could not be run.' };
+  }
+  const snapshot = ctx.snapshot;
+  const mime = getCurrentFileMimeType();
+  const result = await runEditPlan(call.arguments, {
+    allowTool: (name) => name !== 'run_edit_plan' && Object.hasOwn(toolFunctions, name) && typeof toolFunctions[name] === 'function',
+    onStep: (index, total, step) => {
+      ctx.setRunning({ name: step.tool, index, total });
+      ctx.report(toolRunStatus(step.tool, index, total));
+    },
+    runStep: async (tool, args) => {
+      const toolFunction = toolFunctions[tool];
+      const before = ctx.working();
+      resetLastExecution();
+      const started = Date.now();
+      const text = tool === 'add_video_transition' || tool === 'concat_videos'
+        ? await toolFunction(args, before, ctx.setWorking, ctx.addMessage, tool === 'concat_videos' ? ctx.project : ctx.uploadedVideos)
+        : await toolFunction(args, before, ctx.setWorking, ctx.addMessage);
+      if (ctx.signal?.aborted) throw new Error('Job cancelled');
+      const changed = ctx.working() !== before;
+      const described = changed ? await describeMedia(ctx.working(), mime) : null;
+      const stepResult = toolResultFor(text, getLastExecution(), described || undefined);
+      track('tool_executed', {
+        tool, ok: Boolean(stepResult.ok), engine: 'browser', ms_bucket: msBucket(Date.now() - started),
+      });
+      if (stepResult.ok) trackOnce('first_edit', { tool });
+      if (!stepResult.ok) return stepResult;
+      return { ok: true, output: described || { message: stepResult.message } };
+    },
+  });
+  ctx.setRunning(null);
+  if (!result.ok) {
+    if (ctx.working() !== snapshot) ctx.setWorking(snapshot);
+    ctx.setMedia(ctx.mediaBefore);
+    return { ...result, executedOn: 'browser' };
+  }
+  if (ctx.working() !== snapshot) {
+    const described = await describeMedia(ctx.working(), mime);
+    ctx.setMedia(described);
+    result.output = { ...(result.output || {}), ...described };
+  }
+  return { ...result, executedOn: 'browser' };
 }
 
 /**
@@ -135,6 +187,22 @@ export async function runClientTurn({ messages, videoFileData, post, signal, ui 
           if (blocked) {
             // Later calls were planned for the output of the one that failed.
             result = { ok: false, error: 'not_run', executedOn: 'browser', message: `Not run because ${blocked} failed.` };
+          } else if (call.name === 'run_edit_plan') {
+            result = await executeBrowserEditPlan(call, {
+              working: () => working,
+              setWorking,
+              snapshot: working,
+              signal,
+              addMessage,
+              report,
+              project,
+              uploadedVideos,
+              mediaBefore: media,
+              setMedia: (next) => { media = next; },
+              setRunning: (next) => { running = next; },
+            });
+            if (signal?.aborted) throw new Error('Job cancelled');
+            if (!result.ok) blocked = call.name;
           } else {
             const toolFunction = Object.hasOwn(toolFunctions, call.name) ? toolFunctions[call.name] : null;
             if (call.argumentsError || typeof toolFunction !== 'function') {

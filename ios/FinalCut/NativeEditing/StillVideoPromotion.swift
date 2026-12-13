@@ -45,7 +45,7 @@ enum StillVideoPromotion {
     static func needsStillVideo(tool: String) -> Bool {
         let name = ToolCatalog.canonicalName(tool)
         if NativeToolParser.photoTools.contains(name) { return false }
-        if name == "ffmpeg_cli" || name == "run_filter_graph" || name == "read_speech" || name == "stabilize_video" || name == "remove_silences" {
+        if name == "ffmpeg_cli" || name == "run_filter_graph" || name == "read_speech" || name == "stabilize_video" || name == "remove_silences" || name == "run_edit_plan" {
             return false
         }
         return ToolCatalog.isKnown(name) || NativeToolParser.isSupported(name)

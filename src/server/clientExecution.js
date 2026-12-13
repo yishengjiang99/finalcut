@@ -8,10 +8,24 @@ export const CLIENT_SCHEMA_VERSION = TOOLS_SCHEMA_VERSION;
 export const MAX_THUMBNAILS = 4;
 export const MAX_THUMBNAIL_BYTES = 300 * 1024;
 /**
- * Max assistant tool-call rounds per user turn. Once reached, tools are withheld
- * (tool_choice "none") so the model must answer — prevents device retry loops.
+ * Max assistant tool-call rounds per user turn while each round makes progress
+ * (a successful mutation, or a read the turn has not already seen). Once reached,
+ * tools are withheld so the model must answer.
  */
-export const MAX_TOOL_ROUNDS = 6;
+export const MAX_TOOL_ROUNDS = 15;
+/**
+ * Consecutive rounds that fail or repeat a read. A stuck loop stops here,
+ * before the total cap, with a message that names the stall.
+ */
+export const MAX_CONSECUTIVE_STALLED_ROUNDS = 3;
+
+/** Reads and view queries. A repeat of the same call is not forward progress. */
+const INFO_TOOLS = new Set([
+  'get_project_timeline', 'list_project_assets', 'get_clip_details',
+  'get_audio_track_details', 'get_project_info', 'get_project_duration',
+  'list_effects', 'get_video_dimensions', 'get_supported_formats', 'get_video_info',
+  'read_speech',
+]);
 /** Tool-result error code meaning the user declined the step on device (not a failure). */
 export const SKIPPED_BY_USER = 'skipped_by_user';
 /** Tool-result code meaning the device cannot run this tool (safety net for the UA allowlist). */
@@ -328,13 +342,19 @@ export function annotateToolResult(content, toolName, { ios = false } = {}) {
   }
   if (result && result.ok === false && result.error === PROJECT_REVISION_CONFLICT) {
     const current = result.output?.currentRevision;
+    const hasSnapshot = Boolean(result.output?.project || result.output?.clipDurations || result.output?.videoClips);
+    const note = hasSnapshot
+      ? 'The project changed after this edit was planned, so the device rejected it and NOTHING was changed by this call. '
+        + 'The current project snapshot is already in this result (revision, clips, and durations). Replan against it and continue. '
+        + 'Do not repeat the same call, and do not call get_project_timeline unless that snapshot is missing.'
+      : 'The project changed after this edit was planned, so the device rejected it and NOTHING was changed by this call. '
+        + 'Do not repeat the same call. Call get_project_timeline once to read the current state'
+        + (current !== undefined ? ` (current revision ${current})` : '')
+        + ', replan against it, and continue — or explain to the user why the edit cannot be completed.';
     return JSON.stringify({
       ...result,
       revisionConflict: true,
-      note: 'The project changed after this edit was planned, so the device rejected it and NOTHING was changed by this call. ' +
-        'Do not repeat the same call. Call get_project_timeline once to read the current state' +
-        (current !== undefined ? ` (current revision ${current})` : '') +
-        ', replan against it, and continue — or explain to the user why the edit cannot be completed.',
+      note,
     });
   }
   return content;
@@ -349,8 +369,100 @@ function currentTurn(messages) {
 
 /** Assistant tool-call rounds in the current user turn. */
 export function countToolRounds(messages) {
-  return currentTurn(messages)
-    .filter(m => m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length).length;
+  return toolRoundsInTurn(messages).length;
+}
+
+function stableStringify(value) {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function parseCallArgs(call) {
+  const raw = call?.function?.arguments ?? call?.arguments;
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+/** One assistant tool-call round and the tool results that answered it. */
+export function toolRoundsInTurn(messages) {
+  const rounds = [];
+  let round = null;
+  for (const message of currentTurn(messages)) {
+    if (message?.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length) {
+      round = { calls: message.tool_calls, results: [] };
+      rounds.push(round);
+    } else if (message?.role === 'tool' && round) {
+      round.results.push(message);
+    }
+  }
+  return rounds;
+}
+
+function resultMadeProgress(round, resultMessage, seenInfo) {
+  const result = parseToolResult(resultMessage.content);
+  if (!result || result.ok !== true) return false;
+  if (result.output?.noop === true || result.output?.changed === false) return false;
+  const name = toolNameForCall([{ role: 'assistant', tool_calls: round.calls }, resultMessage], resultMessage.tool_call_id)
+    || round.calls.find(call => call.id === resultMessage.tool_call_id)?.function?.name;
+  if (!name || !INFO_TOOLS.has(name)) return true;
+  const call = round.calls.find(item => item.id === resultMessage.tool_call_id);
+  const signature = `${name}:${stableStringify(parseCallArgs(call))}`;
+  if (seenInfo.has(signature)) return false;
+  seenInfo.add(signature);
+  return true;
+}
+
+/**
+ * Progress-aware round budget. A round makes progress when any result is a
+ * successful mutation or a read this turn has not already seen. Failed rounds
+ * and duplicate reads are stalls. `stop` is true at 3 stalls in a row or at
+ * 15 rounds, whichever comes first.
+ */
+export function assessToolRounds(messages) {
+  const rounds = toolRoundsInTurn(messages);
+  const seenInfo = new Set();
+  const progressed = rounds.map((round) => {
+    if (!round.results.length) return false;
+    return round.results.some(result => resultMadeProgress(round, result, seenInfo));
+  });
+  let consecutiveStalled = 0;
+  for (let i = progressed.length - 1; i >= 0; i -= 1) {
+    if (progressed[i]) break;
+    consecutiveStalled += 1;
+  }
+  const stalled = consecutiveStalled >= MAX_CONSECUTIVE_STALLED_ROUNDS;
+  const capped = rounds.length >= MAX_TOOL_ROUNDS;
+  let reason = null;
+  if (stalled) reason = 'stalled';
+  else if (capped) reason = 'cap';
+  return {
+    rounds: rounds.length,
+    consecutiveStalled,
+    stalled,
+    capped,
+    stop: stalled || capped,
+    reason,
+  };
+}
+
+/** What the model is told when the round budget stops the turn. */
+export function toolRoundStopMessage(assessment) {
+  if (assessment?.reason === 'stalled') {
+    return `Stopped after ${MAX_CONSECUTIVE_STALLED_ROUNDS} rounds with no progress (each failed or repeated a read). `
+      + 'Do not call tools; tell the user what completed and what is blocked.';
+  }
+  return `Tool-call limit (${MAX_TOOL_ROUNDS} rounds) reached for this turn: do not call tools; give the final answer now.`;
 }
 
 /** Tool results with `ok: true` in the current user turn (edits the device applied). */
@@ -394,10 +506,10 @@ export function timelineTurnStats(messages) {
   for (const m of turn) {
     if (m.role !== 'tool') continue;
     const name = toolNameForCall(messages, m.tool_call_id);
-    if (!name || !TIMELINE_TOOL_NAME_SET.has(name)) continue;
+    if (!name || (!TIMELINE_TOOL_NAME_SET.has(name) && name !== 'run_edit_plan')) continue;
     const result = parseToolResult(m.content);
     stats.timelineToolResults += 1;
-    if (name === 'batch_timeline_edits') stats.batchResults += 1;
+    if (name === 'batch_timeline_edits' || name === 'run_edit_plan') stats.batchResults += 1;
     if (result?.ok === true) stats.timelineOk += 1;
     else {
       stats.timelineFailed += 1;

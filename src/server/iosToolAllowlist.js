@@ -97,6 +97,14 @@ export const READ_SPEECH_MIN_BUILD = 60;
  */
 export const EFFECT_REGISTRY_MIN_BUILD = 65;
 
+/**
+ * First FinalCap-iOS build whose chat executor runs run_edit_plan as one
+ * undo. Builds through 65 keep batch_timeline_edits (independent edits, no
+ * step references). This PR's TestFlight build is 66. Web chat is not build
+ * gated and is offered run_edit_plan immediately.
+ */
+export const EDIT_PLAN_MIN_BUILD = 66;
+
 /** Inclusive range that ends the build before the effect registry ships. */
 const untilEffectRegistry = (minBuild) => Object.freeze({ minBuild, maxBuild: EFFECT_REGISTRY_MIN_BUILD - 1 });
 
@@ -192,7 +200,9 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   loop_audio_clip: TIMELINE_TOOLS_MIN_BUILD,
   apply_audio_ducking: TIMELINE_TOOLS_MIN_BUILD,
   set_project_canvas: TIMELINE_TOOLS_MIN_BUILD,
-  batch_timeline_edits: TIMELINE_TOOLS_MIN_BUILD,
+  // Independent batch through build 65. Build 66+ runs run_edit_plan instead.
+  batch_timeline_edits: { minBuild: TIMELINE_TOOLS_MIN_BUILD, maxBuild: EDIT_PLAN_MIN_BUILD - 1 },
+  run_edit_plan: EDIT_PLAN_MIN_BUILD,
   select_timeline_clip: TIMELINE_TOOLS_MIN_BUILD,
   seek_playhead: TIMELINE_TOOLS_MIN_BUILD,
   // Read the spoken words into chat. Does not burn captions. See iosSpeechTools.js.

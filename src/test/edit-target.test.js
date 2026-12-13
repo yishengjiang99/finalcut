@@ -161,11 +161,11 @@ describe('catalog counts and snapshots stay compatible', () => {
   it('does not add or remove tools', () => {
     expect(IOS_TIMELINE_TOOL_NAMES).toHaveLength(32);
     expect(IOS_GROUPED_TOOLS).toHaveLength(9);
-    expect(tools).toHaveLength(25);
+    expect(tools).toHaveLength(26);
     const web = JSON.parse(snapshot('web-no-ua'));
-    expect(web.schema.tools).toHaveLength(25);
+    expect(web.schema.tools).toHaveLength(26);
     expect(JSON.parse(snapshot('ios-build10')).schema.tools).toHaveLength(22);
-    expect(JSON.parse(snapshot('cfnetwork-build11')).schema.tools).toHaveLength(25);
+    expect(JSON.parse(snapshot('cfnetwork-build11')).schema.tools).toHaveLength(26);
   });
 
   it('leaves the web and pre-timeline snapshots byte-identical', () => {

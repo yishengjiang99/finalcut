@@ -107,6 +107,7 @@ enum ToolCatalog {
         "apply_audio_ducking": ["trackId"],
         "set_project_canvas": ["width", "height"],
         "batch_timeline_edits": ["operations"],
+        "run_edit_plan": ["steps"],
         "select_timeline_clip": [],
         "seek_playhead": ["seconds"],
         "apply_color_filter": ["filter"],

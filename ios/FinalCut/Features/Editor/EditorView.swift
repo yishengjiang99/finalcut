@@ -1315,8 +1315,8 @@ final class EditorViewModel: ObservableObject {
 
     // MARK: - Free-text edits → server chat tool calls (execution: "client")
 
-    /// Hard local stop in addition to the server's `maxRounds` cap (6).
-    static let maxClientRounds = 8
+    /// Hard local stop matching the server's progress-aware cap (15).
+    static let maxClientRounds = 15
 
     /// Sends free text to `/api/chat` in client-execution mode. The model picks the tools
     /// and args; each tool call runs here (server jobs API for now) and its result is posted
@@ -1343,8 +1343,17 @@ final class EditorViewModel: ObservableObject {
                 rounds += 1
                 currentTurnToken = response.turnToken
                 var results: [(callId: String, result: ClientToolResult)] = []
-                for call in response.toolCalls {
+                for (index, call) in response.toolCalls.enumerated() {
                     if Task.isCancelled { return }
+                    let total = response.toolCalls.count
+                    if total > 1 || rounds > 1 {
+                        toolProgress = ToolProgress(
+                            label: Self.label(for: call.name),
+                            startedAt: toolProgress?.startedAt ?? Date(),
+                            step: total > 1 ? index + 1 : rounds,
+                            stepCount: total > 1 ? total : nil
+                        )
+                    }
                     let result = await executeToolCall(call)
                     if Task.isCancelled { return }
                     results.append((call.id, result))
@@ -1464,6 +1473,7 @@ final class EditorViewModel: ObservableObject {
             noteEditSuccess()
         }
         turnOutcome = EditTurnOutcome()
+        toolProgress = nil
         if state == .processing || state == .failed {
             state = localVideoURL == nil ? .empty : .ready
         }
@@ -1564,6 +1574,18 @@ final class EditorViewModel: ObservableObject {
         guard var stack = await ensureStack() else {
             return record(.failure("no_media", on: .device), kind: .generic)
         }
+        if stack.isPhoto, tool == "run_edit_plan", Self.planNeedsStillVideo(call.arguments) {
+            let requested = Self.planStillVideoDuration(call.arguments)
+            do {
+                try await promotePhotoToStillVideo(duration: StillVideoPromotion.duration(requested: requested))
+            } catch {
+                return record(.failure("still_video_failed", on: .device), kind: .generic)
+            }
+            guard let promoted = await ensureStack() else {
+                return record(.failure("no_media", on: .device), kind: .generic)
+            }
+            stack = promoted
+        }
         if stack.isPhoto, StillVideoPromotion.needsStillVideo(tool: tool) {
             // Soundtrack tools without a requested duration wait until the
             // audio file is in hand so the still video can match its length.
@@ -1602,15 +1624,21 @@ final class EditorViewModel: ObservableObject {
                 await refreshPreview()
                 return record(.success(on: .device, output: [:]), kind: nil)
             case .command(let command):
-                guard await ensureTimelineProject() != nil else {
+                guard await ensureTimelineProject() != nil, let live = timelineProject else {
                     return record(.failure("no_media", on: .device), kind: .generic)
                 }
-                guard let performed = await performTimelineCommand(command) else {
+                if let expected = call.arguments["expectedRevision"]?.doubleValue.map({ Int($0) }),
+                   expected != live.revision {
+                    var conflict = ClientToolResult.failure("project_revision_conflict", on: .device)
+                    conflict.output = TimelineMutationState.conflictOutput(project: live)
+                    return record(conflict, kind: .invalidArguments)
+                }
+                guard let performed = await performTimelineCommand(command), let updated = timelineProject else {
                     return record(.failure(lastError ?? "invalid_arguments", on: .device), kind: .invalidArguments)
                 }
-                return record(.success(on: .device, output: [
-                    "affected": .number(Double(performed.affectedIDs.count)),
-                ]), kind: nil)
+                return record(.success(on: .device, output: TimelineMutationState.successOutput(
+                    project: updated, affected: performed.affectedIDs, createdClip: performed.createdID
+                )), kind: nil)
             }
         }
         // Multi-clip timeline tools dispatch to the shared ProjectCommand layer.
@@ -1960,6 +1988,30 @@ final class EditorViewModel: ObservableObject {
             "convert_video_format": "Format", "convert_image_format": "Format",
         ]
         return names[tool] ?? tool.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+
+    /// A plan needs a still video when any step is a timeline edit. Frame-only
+    /// steps (color, crop, text) stay on the photo.
+    static func planNeedsStillVideo(_ args: [String: JSONValue]) -> Bool {
+        guard let steps = args["steps"]?.arrayValue else { return false }
+        return steps.contains { item in
+            let name = item.objectValue?["tool"]?.stringValue ?? ""
+            return !name.isEmpty && StillVideoPromotion.needsStillVideo(tool: name)
+        }
+    }
+
+    static func planStillVideoDuration(_ args: [String: JSONValue]) -> Double? {
+        guard let steps = args["steps"]?.arrayValue else { return nil }
+        var longest: Double?
+        for item in steps {
+            guard let object = item.objectValue,
+                  let name = object["tool"]?.stringValue,
+                  let stepArgs = object["arguments"]?.objectValue else { continue }
+            if let requested = StillVideoPromotion.requestedDuration(tool: name, arguments: stepArgs) {
+                longest = max(longest ?? 0, requested)
+            }
+        }
+        return longest
     }
 
     /// Up to 4 small JPEG frames of the edited clip for the model (never the video).

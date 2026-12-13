@@ -858,6 +858,67 @@
           "required": []
         }
       }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "run_edit_plan",
+        "description": "Apply several on-device edits in order as ONE undo. If any step fails, none are kept and the result names the failing step. A later step may set a string argument to \"$stepId.field\" (for example \"$s1.rightClipId\" after split_video_clip, or \"$s2.clipId\"). Put duration-changing steps (trim, speed, split) before any step with range {start, end}. remove_silences, stabilize_video, and run_filter_graph are cloud jobs: call them before this plan, not inside it. Use this for a sentence with several edits. Finish every clause, or say which clause you skipped and why. Max 20 steps.",
+        "parameters": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "steps": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "description": "Edits in the order they should run.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "One on-device edit. id is how later steps refer to this step's output.",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32,
+                    "description": "Short id, starting with a letter (for example \"s1\"). Later steps use \"$s1.rightClipId\" or \"$s1.clipId\"."
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "An on-device edit tool offered in this conversation (timeline edits, apply_effect, clear_effect, text, crop, color, audio). Not a cloud job and not a nested run_edit_plan."
+                  },
+                  "arguments": {
+                    "type": "object",
+                    "description": "Arguments for that tool. A string may be \"$stepId.field\" to use an earlier step's output."
+                  }
+                },
+                "required": [
+                  "id",
+                  "tool",
+                  "arguments"
+                ]
+              }
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Optional. The project revision this plan was built against. If the project has changed, the device rejects the whole plan with project_revision_conflict and includes the current snapshot. Nothing is applied."
+            },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Optional. A retried plan with the same key returns the original result and does not apply twice."
+            }
+          },
+          "required": [
+            "steps"
+          ]
+        }
+      }
     }
   ],
   "mediaTypes": {
@@ -947,6 +1008,11 @@
       "audio"
     ],
     "list_effects": [
+      "video",
+      "image",
+      "audio"
+    ],
+    "run_edit_plan": [
       "video",
       "image",
       "audio"

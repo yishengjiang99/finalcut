@@ -120,8 +120,8 @@ describe('snapshots: existing clients are byte-identical to main before the chan
 
   it('counts: iOS/10 = 22 tools, web and FinalCap/11 CFNetwork = 25', () => {
     expect(JSON.parse(snapshotFile('ios-build10')).schema.tools).toHaveLength(22);
-    expect(JSON.parse(snapshotFile('web-no-ua')).schema.tools).toHaveLength(25);
-    expect(JSON.parse(snapshotFile('cfnetwork-build11')).schema.tools).toHaveLength(25);
+    expect(JSON.parse(snapshotFile('web-no-ua')).schema.tools).toHaveLength(26);
+    expect(JSON.parse(snapshotFile('cfnetwork-build11')).schema.tools).toHaveLength(26);
   });
 
   it('build cutoff-1 is the build-10 list plus youtube_soundtrack and the ffmpeg_cli fallback (no grouped tools leak)', () => {
@@ -228,7 +228,7 @@ describe('the cutoff build (computed from GROUPED_EFFECTS_MIN_BUILD)', () => {
   it('non-iOS UAs never get grouped tools, whatever build they claim', () => {
     for (const ua of [undefined, 'Mozilla/5.0', `FinalCap/${CUTOFF} CFNetwork/1.0`, `finalcap-ios/${CUTOFF}`]) {
       const offered = names(offeredToolsFor({ userAgent: ua }));
-      expect(offered).toHaveLength(25);
+      expect(offered).toHaveLength(26);
       for (const g of GROUPED) expect(offered).not.toContain(g);
     }
   });

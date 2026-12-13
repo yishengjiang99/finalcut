@@ -12,6 +12,7 @@ import { fileURLToPath } from 'url';
 import { OPENAI_API_KEY, TMP_DIR } from './config.js';
 import { apiLimiter, videoProcessLimiter, requireAuthenticatedUser, requireInferenceAccess } from './middleware.js';
 import { handleClientExecution } from './chat.js';
+import { EDIT_PLAN_PROMPT } from '../editPlan.js';
 import { toolsForMediaType } from './toolsSchema.js';
 import { splitAudioIfNeeded, transcribeWithOpenAI, mergeDiarizedSegmentsWithOffsets } from './captions.js';
 import { buildSrtAndVtt } from './utils.js';
@@ -371,7 +372,7 @@ export function webToolsFor({ mediaType } = {}) {
 export const WEB_PROFILE = {
   tools: webToolsFor,
   instructions: WEB_EXECUTION_INSTRUCTIONS,
-  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE],
+  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, EDIT_PLAN_PROMPT],
   serverTools: { [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args) },
 };
 

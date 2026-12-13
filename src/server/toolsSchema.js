@@ -40,6 +40,7 @@ const EFFECT_TOOLS = new Set(['apply_effect', 'clear_effect', 'list_effects']);
 
 /** Which media types each tool accepts. */
 export function mediaTypesForTool(name) {
+  if (name === 'run_edit_plan') return ['video', 'image', 'audio'];
   if (Object.prototype.hasOwnProperty.call(IOS_TIMELINE_TOOL_MEDIA_TYPES, name)) return [...IOS_TIMELINE_TOOL_MEDIA_TYPES[name]];
   if (Object.prototype.hasOwnProperty.call(IOS_GROUPED_TOOL_MEDIA_TYPES, name)) return [...IOS_GROUPED_TOOL_MEDIA_TYPES[name]];
   if (EFFECT_TOOLS.has(name)) return ['video', 'image', 'audio'];
