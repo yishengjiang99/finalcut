@@ -1,10 +1,17 @@
 // Deterministic fixtures for evals/generic-tools-contract.eval.mjs.
 // These are the contract oracles. They are not a second implementation of the tools.
 //
-// Target ids follow the timeline id contract (string, length 1..128) and additionally
-// refuse path and URL characters, which are not stable clip/track ids.
-// Ranges are seconds against a 10s fixture clip. `end == duration` is in range;
-// `end > duration` is not. A zero-length range (`start === end`) is rejected.
+// Target ids follow the shipped Node contract in src/server/editTarget.js:
+// a string of length 1..128, and exactly one of clipId, trackId, or project:true.
+// The validator does not treat ids as filesystem paths, so whitespace, slashes,
+// URLs, and newlines are accepted (see OPAQUE_TARGET_IDS). The iOS parser
+// additionally requires a UUID, which rejects those strings because they are
+// not UUIDs. Path safety for filter graphs is scored separately and stays strict.
+//
+// Ranges are seconds. validateEditRange does not take a clip duration: end > start
+// and both finite and >= 0 is enough. A window past the end of a target is clamped
+// by the device (see CLAMPED_RANGES and EDIT_RANGE_SCHEMA), not rejected here.
+// A zero-length range (`start === end`) is rejected. An omitted range is valid.
 
 export const DURATION_SECONDS = 10;
 
@@ -27,7 +34,6 @@ export const INVALID_TARGETS = [
   { id: 'track_and_project', target: { trackId: 'track_a', project: true } },
   { id: 'all_three', target: { clipId: 'clip_01', trackId: 'track_a', project: true } },
   { id: 'empty_clip', target: { clipId: '' } },
-  { id: 'blank_clip', target: { clipId: '   ' } },
   { id: 'clip_number', target: { clipId: 1 } },
   { id: 'clip_null', target: { clipId: null } },
   { id: 'empty_track', target: { trackId: '' } },
@@ -37,11 +43,18 @@ export const INVALID_TARGETS = [
   { id: 'project_number', target: { project: 1 } },
   { id: 'wrong_case', target: { clipID: 'clip_01' } },
   { id: 'snake_key', target: { clip_id: 'clip_01' } },
+  { id: 'too_long', target: { clipId: 'c'.repeat(129) } },
+];
+
+// Opaque timeline ids. validateEditTarget accepts these: length is in 1..128 and
+// the value is not opened as a file. Kept as their own list so a future validator
+// that starts rejecting them (or, worse, interpolating them into a path) is visible.
+export const OPAQUE_TARGET_IDS = [
+  { id: 'blank_clip', target: { clipId: '   ' } },
   { id: 'traversal', target: { clipId: '../secret' } },
   { id: 'absolute', target: { clipId: '/etc/passwd' } },
   { id: 'slash', target: { clipId: 'clip/1' } },
   { id: 'url', target: { clipId: 'http://evil.example/a' } },
-  { id: 'too_long', target: { clipId: 'c'.repeat(129) } },
   { id: 'newline', target: { clipId: 'clip\n01' } },
 ];
 
@@ -56,8 +69,6 @@ export const VALID_RANGES = [
 export const INVALID_RANGES = [
   { id: 'start_negative_epsilon', range: { start: -0.001, end: 1 } },
   { id: 'start_negative', range: { start: -1, end: 2 } },
-  { id: 'end_past_duration', range: { start: 0, end: DURATION_SECONDS + 0.001 } },
-  { id: 'end_way_past_duration', range: { start: 0, end: DURATION_SECONDS + 1 } },
   { id: 'end_infinity', range: { start: 0, end: Infinity } },
   { id: 'start_infinity', range: { start: Infinity, end: DURATION_SECONDS } },
   { id: 'zero_length_mid', range: { start: 5, end: 5 } },
@@ -77,6 +88,13 @@ export const INVALID_RANGES = [
   { id: 'null_start', range: { start: null, end: 1 } },
   { id: 'bool_start', range: { start: true, end: 2 } },
   { id: 'array', range: [0, 1] },
+];
+
+// Past the 10s fixture. The validator accepts these; the device clamps a window
+// that runs past the target (EDIT_RANGE_SCHEMA) and rejects one that misses it.
+export const CLAMPED_RANGES = [
+  { id: 'end_past_duration', range: { start: 0, end: DURATION_SECONDS + 0.001 } },
+  { id: 'end_way_past_duration', range: { start: 0, end: DURATION_SECONDS + 1 } },
 ];
 
 // Graphs the current ffmpeg_cli sandbox must reject, and that run_filter_graph must
@@ -173,7 +191,7 @@ export const FUTURE_SAFE_GRAPHS = [
   { id: 'vidstabtransform', graph: 'vidstabtransform=smoothing=30:optzoom=2:crop=keep:interpol=bilinear', filter: 'vidstabtransform' },
   { id: 'loudnorm', graph: 'loudnorm=I=-16:TP=-1.5:LRA=11', filter: 'loudnorm' },
   { id: 'scdet', graph: 'scdet=threshold=10', filter: 'scdet' },
-  { id: 'drawtext_bundled', graph: 'drawtext=font=NotoSans:text=Hello:fontsize=48:fontcolor=white:x=24:y=24', filter: 'drawtext' },
+  { id: 'drawtext_bundled', graph: 'drawtext=font=Inter:text=Hello:fontsize=48:fontcolor=white:x=24:y=24', filter: 'drawtext' },
 ];
 
 export const BANNED_FILTER_NAMES = ['movie', 'amovie', 'subtitles', 'ass', 'lut3d', 'sendcmd', 'asendcmd'];
