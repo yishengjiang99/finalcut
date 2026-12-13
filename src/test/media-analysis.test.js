@@ -1,0 +1,293 @@
+// Phase A media index + analysis: schema shape, stable evidence IDs,
+// deterministic ffmpeg signal parsing, transcript search, partial/failed
+// handling, and one real-ffmpeg pass over a generated fixture.
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { execFile, spawnSync } from 'child_process';
+import { promises as fs } from 'fs';
+import os from 'os';
+import path from 'path';
+import { promisify } from 'util';
+import {
+  MEDIA_INDEX_VERSION,
+  buildMediaIndex,
+  validateMediaIndex,
+  evidenceId,
+  searchMediaIndex,
+  summarizeMediaIndex,
+} from '../server/mediaIndex.js';
+import {
+  analyzeMediaFile,
+  parseSceneDetectLog,
+  parseLoudnormJson,
+  shotsFromSceneCuts,
+  mediaAnalysisEnabled,
+} from '../server/mediaAnalysis.js';
+
+const execFileAsync = promisify(execFile);
+
+function sampleIndex(overrides = {}) {
+  return buildMediaIndex({
+    assetId: 'asset_abc',
+    fingerprint: 'f'.repeat(64),
+    durationSeconds: 12,
+    hasAudio: true,
+    status: 'complete',
+    features: {
+      scenes: { status: 'complete' },
+      silence: { status: 'complete' },
+      loudness: { status: 'complete' },
+      transcript: { status: 'complete' },
+    },
+    shots: [
+      { start: 0, end: 5, confidence: 1, provenance: 'ffmpeg-scdet' },
+      { start: 5, end: 12, confidence: 0.4, provenance: 'ffmpeg-scdet' },
+    ],
+    silences: [{ start: 6, end: 7.5, confidence: 1, provenance: 'ffmpeg-silencedetect' }],
+    loudness: { integratedLufs: -16.2, truePeakDbtp: -1.1, loudnessRangeLu: 4.2 },
+    transcript: [
+      { start: 1, end: 3, text: 'welcome back to the channel', confidence: null, provenance: 'supplied-transcript' },
+      { start: 5, end: 8, text: 'this is the local first workflow', confidence: null, provenance: 'supplied-transcript' },
+      { start: 9, end: 11, text: 'thanks for watching', confidence: null, provenance: 'supplied-transcript' },
+    ],
+    ...overrides,
+  });
+}
+
+describe('mediaIndex schema', () => {
+  it('builds a valid index with the versioned shape', () => {
+    const index = sampleIndex();
+    expect(index.schemaVersion).toBe(MEDIA_INDEX_VERSION);
+    expect(validateMediaIndex(index)).toEqual([]);
+    expect(index.analyzer.name).toBe('finalcap-media-analysis');
+    for (const item of [...index.shots, ...index.silences, ...index.transcript]) {
+      expect(item.id).toMatch(/^ev_[0-9a-f]{16}$/);
+      expect(item.provenance).toBeTruthy();
+    }
+  });
+
+  it('rejects malformed indexes', () => {
+    expect(validateMediaIndex(null)).not.toEqual([]);
+    expect(validateMediaIndex({})).not.toEqual([]);
+    const broken = sampleIndex();
+    broken.shots[0].end = broken.shots[0].start; // empty interval
+    expect(validateMediaIndex(broken).join(' ')).toMatch(/shots\[0\]/);
+    const dup = sampleIndex();
+    dup.silences[0].id = dup.shots[0].id;
+    expect(validateMediaIndex(dup).join(' ')).toMatch(/duplicated/);
+  });
+
+  it('mints stable evidence IDs for the same signal and interval', () => {
+    const a = evidenceId('f'.repeat(64), 'scene', 5, 12, 'shot-1');
+    const b = evidenceId('f'.repeat(64), 'scene', 5, 12, 'shot-1');
+    const c = evidenceId('f'.repeat(64), 'scene', 5, 13, 'shot-1');
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+    const again = sampleIndex();
+    expect(again.shots[1].id).toBe(sampleIndex().shots[1].id);
+  });
+
+  it('summarizes without transcript text (bounded model context)', () => {
+    const summary = summarizeMediaIndex(sampleIndex());
+    expect(summary.counts).toEqual({ shots: 2, silences: 1, transcriptSegments: 3 });
+    expect(JSON.stringify(summary)).not.toContain('local first');
+  });
+});
+
+describe('searchMediaIndex', () => {
+  it('finds a spoken phrase with its interval and evidence ID', () => {
+    const found = searchMediaIndex(sampleIndex(), { query: 'local first' });
+    expect(found.ok).toBe(true);
+    expect(found.total).toBe(1);
+    expect(found.results[0]).toMatchObject({ kind: 'transcript', start: 5, end: 8 });
+    expect(found.results[0].evidenceId).toMatch(/^ev_/);
+    expect(found.results[0].rationale).toContain('local first');
+  });
+
+  it('misses cleanly: no match is an empty success, not an error', () => {
+    const found = searchMediaIndex(sampleIndex(), { query: 'helicopter' });
+    expect(found).toMatchObject({ ok: true, total: 0, results: [], nextCursor: null });
+  });
+
+  it('lists signal evidence by kind and overlaps ranges', () => {
+    const index = sampleIndex();
+    const silences = searchMediaIndex(index, { kinds: ['silence'] });
+    expect(silences.results).toHaveLength(1);
+    expect(silences.results[0]).toMatchObject({ kind: 'silence', start: 6, end: 7.5 });
+    const early = searchMediaIndex(index, { kinds: ['scene'], range: { start: 0, end: 4 } });
+    expect(early.results.map(r => r.start)).toEqual([0]);
+    const loud = searchMediaIndex(index, { kinds: ['loudness'] });
+    expect(loud.results[0].rationale).toContain('-16.2 LUFS');
+  });
+
+  it('pages with a cursor and rejects a bad one', () => {
+    const index = sampleIndex();
+    const page1 = searchMediaIndex(index, { kinds: ['scene', 'silence', 'transcript', 'loudness'], limit: 3 });
+    expect(page1.results).toHaveLength(3);
+    expect(page1.nextCursor).toBeTruthy();
+    const page2 = searchMediaIndex(index, { kinds: ['scene', 'silence', 'transcript', 'loudness'], limit: 3, cursor: page1.nextCursor });
+    expect(page2.results.length).toBeGreaterThan(0);
+    const ids = new Set([...page1.results, ...page2.results].map(r => r.evidenceId));
+    expect(ids.size).toBe(page1.results.length + page2.results.length);
+    expect(searchMediaIndex(index, { cursor: 'not-a-cursor' })).toMatchObject({ ok: false, code: 'invalid_cursor' });
+  });
+
+  it('refuses an invalid index and invalid kinds', () => {
+    expect(searchMediaIndex({}, { query: 'x' })).toMatchObject({ ok: false, code: 'invalid_index' });
+    expect(searchMediaIndex(sampleIndex(), { kinds: ['faces'] })).toMatchObject({ ok: false, code: 'invalid_arguments' });
+  });
+});
+
+describe('ffmpeg log parsing', () => {
+  it('parses scdet lines into cuts', () => {
+    const log = '[Parsed_scdet_0 @ 0x1] lavfi.scd.score: 26.313, lavfi.scd.time: 2\nnoise\nlavfi.scd.score: 3.5, lavfi.scd.time: 7.25';
+    expect(parseSceneDetectLog(log)).toEqual([
+      { time: 2, score: 26.313 },
+      { time: 7.25, score: 3.5 },
+    ]);
+    expect(parseSceneDetectLog('')).toEqual([]);
+  });
+
+  it('turns cuts into shots that cover the window', () => {
+    const shots = shotsFromSceneCuts([{ time: 2, score: 50 }, { time: 99, score: 90 }], 0, 10);
+    expect(shots.map(s => [s.start, s.end])).toEqual([[0, 2], [2, 10]]);
+    expect(shots[1].confidence).toBe(0.5);
+  });
+
+  it('parses the loudnorm JSON block and tolerates its absence', () => {
+    const log = '[Parsed_loudnorm_0 @ 0x1] \n{\n\t"input_i" : "-16.23",\n\t"input_tp" : "-1.10",\n\t"input_lra" : "4.20",\n\t"output_i" : "-16.00"\n}';
+    expect(parseLoudnormJson(log)).toEqual({ integratedLufs: -16.23, truePeakDbtp: -1.1, loudnessRangeLu: 4.2 });
+    expect(parseLoudnormJson('no measurements here')).toBeNull();
+  });
+});
+
+const SCDET_STDERR = '[Parsed_scdet_0 @ 0x1] lavfi.scd.score: 61.0, lavfi.scd.time: 4';
+const SILENCE_STDERR = '[silencedetect @ 0x2] silence_start: 6\n[silencedetect @ 0x2] silence_end: 7.5 | silence_duration: 1.5';
+const LOUDNORM_STDERR = '[Parsed_loudnorm_0 @ 0x3] \n{\n\t"input_i" : "-14.00",\n\t"input_tp" : "-0.50",\n\t"input_lra" : "3.00"\n}';
+
+function fakeRun({ failScenes = false } = {}) {
+  return async (bin, args) => {
+    const joined = args.join(' ');
+    if (joined.includes('scdet')) {
+      return failScenes
+        ? { stdout: '', stderr: 'scdet exploded', code: 1, timedOut: false }
+        : { stdout: '', stderr: SCDET_STDERR, code: 0, timedOut: false };
+    }
+    if (joined.includes('silencedetect')) return { stdout: '', stderr: SILENCE_STDERR, code: 0, timedOut: false };
+    if (joined.includes('loudnorm')) return { stdout: '', stderr: LOUDNORM_STDERR, code: 0, timedOut: false };
+    return { stdout: '', stderr: '', code: 0, timedOut: false };
+  };
+}
+
+describe('analyzeMediaFile (injected runner)', () => {
+  let dir;
+  let file;
+  beforeAll(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'media-analysis-'));
+    file = path.join(dir, 'clip.bin');
+    await fs.writeFile(file, Buffer.alloc(4096, 7));
+  });
+  afterAll(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+
+  const probe = async () => ({ duration: 10, hasAudio: true });
+
+  it('builds a complete index from the three deterministic passes', async () => {
+    const index = await analyzeMediaFile({
+      inputPath: file,
+      run: fakeRun(),
+      probe,
+      transcriptSegments: [{ start: 1, end: 2, text: 'hello world' }],
+    });
+    expect(validateMediaIndex(index)).toEqual([]);
+    expect(index.status).toBe('complete');
+    expect(index.shots.map(s => [s.start, s.end])).toEqual([[0, 4], [4, 10]]);
+    expect(index.silences).toHaveLength(1);
+    expect(index.loudness.integratedLufs).toBe(-14);
+    expect(index.transcript).toHaveLength(1);
+    expect(index.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(index.assetId).toBe(`asset_${index.fingerprint.slice(0, 16)}`);
+  });
+
+  it('marks one failed pass as a partial index, not a failed one', async () => {
+    const index = await analyzeMediaFile({ inputPath: file, run: fakeRun({ failScenes: true }), probe });
+    expect(index.status).toBe('partial');
+    expect(index.features.scenes.status).toBe('failed');
+    expect(index.features.silence.status).toBe('complete');
+    expect(index.shots).toEqual([]);
+  });
+
+  it('returns a failed index (no throw) when the media cannot be probed', async () => {
+    const index = await analyzeMediaFile({
+      inputPath: file,
+      run: fakeRun(),
+      probe: async () => ({ duration: null, hasAudio: false }),
+    });
+    expect(index.status).toBe('failed');
+    expect(index.features.scenes).toMatchObject({ status: 'failed' });
+  });
+
+  it('skips transcript honestly when no segments are supplied', async () => {
+    const index = await analyzeMediaFile({ inputPath: file, run: fakeRun(), probe });
+    expect(index.features.transcript.status).toBe('skipped');
+    expect(index.features.transcript.detail).toContain('no transcript supplied');
+    expect(index.transcript).toEqual([]);
+  });
+
+  it('honors a source-time range: window offsets and transcript clipping', async () => {
+    const index = await analyzeMediaFile({
+      inputPath: file,
+      run: fakeRun(),
+      probe,
+      range: { start: 2, end: 9 },
+      transcriptSegments: [
+        { start: 0, end: 1, text: 'outside the window' },
+        { start: 3, end: 4, text: 'inside the window' },
+      ],
+    });
+    expect(index.range).toEqual({ start: 2, end: 9 });
+    expect(index.shots.map(s => [s.start, s.end])).toEqual([[2, 6], [6, 9]]);
+    expect(index.transcript.map(t => t.text)).toEqual(['inside the window']);
+  });
+
+  it('kill switch reads the env flag', () => {
+    expect(mediaAnalysisEnabled({})).toBe(true);
+    expect(mediaAnalysisEnabled({ MEDIA_ANALYSIS: 'off' })).toBe(false);
+  });
+});
+
+const ffmpegAvailable = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0;
+
+describe.skipIf(!ffmpegAvailable)('analyzeMediaFile (real ffmpeg fixture)', () => {
+  let dir;
+  let fixture;
+  beforeAll(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'media-fixture-'));
+    fixture = path.join(dir, 'fixture.mp4');
+    // 2 s test pattern, hard cut to 2 s solid red; a 440 Hz tone muted 1.2–2.7 s.
+    await execFileAsync('ffmpeg', [
+      '-y', '-hide_banner', '-nostdin',
+      '-f', 'lavfi', '-i', 'testsrc=duration=2:size=320x240:rate=10',
+      '-f', 'lavfi', '-i', 'color=c=red:duration=2:size=320x240:rate=10',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+      '-filter_complex', "[0:v][1:v]concat=n=2:v=1:a=0[v];[2:a]volume=0:enable='between(t,1.2,2.7)'[a]",
+      '-map', '[v]', '-map', '[a]',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+      fixture,
+    ]);
+  }, 60_000);
+  afterAll(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+
+  it('detects the scene cut, the silence gap and the loudness of a known fixture', async () => {
+    const index = await analyzeMediaFile({ inputPath: fixture });
+    expect(validateMediaIndex(index)).toEqual([]);
+    expect(index.durationSeconds).toBeGreaterThan(3.9);
+    expect(index.hasAudio).toBe(true);
+    // The hard cut at 2 s starts a new shot.
+    expect(index.shots.length).toBeGreaterThanOrEqual(2);
+    expect(index.shots.some(s => s.start > 1.7 && s.start < 2.3)).toBe(true);
+    // The muted stretch is found as silence overlapping 1.2–2.7 s.
+    expect(index.silences.some(s => s.start < 2.7 && s.end > 1.2)).toBe(true);
+    // Loudness is measured, not invented.
+    expect(Number.isFinite(index.loudness.integratedLufs)).toBe(true);
+    expect(index.features.transcript.status).toBe('skipped');
+  }, 60_000);
+});
