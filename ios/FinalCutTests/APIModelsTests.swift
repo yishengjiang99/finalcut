@@ -398,6 +398,8 @@ final class APIModelsTests: XCTestCase {
         let progress = ToolProgress(label: "Rendering audio…", startedAt: start)
         XCTAssertEqual(progress.text(at: start.addingTimeInterval(0.4)), "Rendering audio…")
         XCTAssertEqual(progress.text(at: start.addingTimeInterval(12.7)), "Rendering audio… 12s")
+        let step = ToolProgress(label: "Blur", startedAt: start, step: 2, stepCount: 4)
+        XCTAssertEqual(step.text(at: start), "Step 2/4… Blur")
     }
 
     @MainActor

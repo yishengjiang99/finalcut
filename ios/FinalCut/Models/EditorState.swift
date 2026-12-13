@@ -50,14 +50,27 @@ enum ProcessingOverlayKind: String, Codable, CaseIterable, Equatable {
     }
 }
 
-/// Stage of a long tool run shown in chat and on the dimmer, e.g. "Rendering audio… 12s".
+/// Stage of a long tool run shown in chat and on the dimmer, e.g. "Step 2/4… Rendering audio… 12s".
 struct ToolProgress: Equatable {
     var label: String
     var startedAt: Date
+    /// 1-based step while a plan or a multi-call round is running.
+    var step: Int? = nil
+    /// Total steps when it is known (a plan, or the calls in this round).
+    var stepCount: Int? = nil
 
     func text(at now: Date) -> String {
+        let head: String
+        if let step, let stepCount, stepCount > 1 {
+            head = "Step \(step)/\(stepCount)…"
+        } else if let step, step > 1 {
+            head = "Step \(step)…"
+        } else {
+            head = ""
+        }
+        let body = head.isEmpty ? label : "\(head) \(label)"
         let seconds = Int(now.timeIntervalSince(startedAt))
-        return seconds >= 1 ? "\(label) \(seconds)s" : label
+        return seconds >= 1 ? "\(body) \(seconds)s" : body
     }
 }
 

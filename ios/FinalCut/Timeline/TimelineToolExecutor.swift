@@ -23,7 +23,7 @@ enum TimelineTools {
         "add_audio_clip", "move_audio_clip", "trim_audio_clip", "remove_audio_clip",
         "set_audio_clip_volume", "set_audio_track_volume", "mute_audio_track",
         "set_audio_clip_fade", "loop_audio_clip", "apply_audio_ducking",
-        "set_project_canvas", "batch_timeline_edits",
+        "set_project_canvas", "batch_timeline_edits", "run_edit_plan",
         "select_timeline_clip", "seek_playhead",
     ]
 
@@ -48,29 +48,11 @@ extension EditorViewModel {
         return result
     }
 
-    /// Contract-shaped success: revision + counts + affected/created IDs + summary.
+    /// Contract-shaped success: revision, created/modified ids, durations, summary.
     private func contractSuccess(_ project: EditorProject, affected: [UUID] = [], createdClip: UUID? = nil,
                                  createdTrack: UUID? = nil, extra: [String: JSONValue] = [:]) -> ClientToolResult {
-        var output: [String: JSONValue] = [
-            "projectRevision": .number(Double(project.revision)),
-            "duration": .number((project.durationSeconds * 1000).rounded() / 1000),
-            "videoClipCount": .number(Double(project.videoClips.count)),
-            "audioTrackCount": .number(Double(project.audioTracks.count)),
-            "project": (try? Self.jsonValue(of: project.summary())) ?? .object([:]),
-        ]
-        if !affected.isEmpty { output["affectedClipIds"] = .array(affected.map { .string($0.uuidString) }) }
-        if let createdClip { output["createdClipId"] = .string(createdClip.uuidString) }
-        if let createdTrack { output["createdTrackId"] = .string(createdTrack.uuidString) }
-        for (k, v) in extra { output[k] = v }
-        return .success(on: .device, output: output)
-    }
-
-    private static func jsonValue<T: Encodable>(of value: T) throws -> JSONValue {
-        let data = try JSONEncoder().encode(value)
-        guard let parsed = JSONValue.parse(String(decoding: data, as: UTF8.self)) else {
-            throw ProjectCommandError.invalid("summary_encode_failed")
-        }
-        return parsed
+        .success(on: .device, output: TimelineMutationState.successOutput(
+            project: project, affected: affected, createdClip: createdClip, createdTrack: createdTrack, extra: extra))
     }
 
     // MARK: Entry point
@@ -104,11 +86,13 @@ extension EditorViewModel {
         }
         // Revision gate: a plan made against an older project changes nothing.
         if let expected = argInt(args, "expectedRevision"), expected != project.revision {
-            return failure("project_revision_conflict", output: ["currentRevision": .number(Double(project.revision))])
+            return failure("project_revision_conflict", output: TimelineMutationState.conflictOutput(project: project))
         }
 
         let result: ClientToolResult
-        if tool == "batch_timeline_edits" {
+        if tool == "run_edit_plan" {
+            result = await executeEditPlan(args: args)
+        } else if tool == "batch_timeline_edits" {
             result = await executeBatch(args: args, project: project)
         } else if tool == "apply_audio_ducking" {
             result = await executeDucking(args: args, project: project)
@@ -506,6 +490,246 @@ extension EditorViewModel {
         }
         guard let updated = timelineProject else { return failure("no_media") }
         return contractSuccess(updated, affected: r.affectedIDs, createdClip: r.createdID)
+    }
+
+    /// Ordered plan: resolve `$stepId.field`, apply every step on one working
+    /// copy, then commit a single undo. A failure drops the copy.
+    private func executeEditPlan(args: [String: JSONValue]) async -> ClientToolResult {
+        let parsed = EditPlan.parseSteps(args)
+        let steps: [EditPlanStep]
+        switch parsed {
+        case .failure(let error):
+            return failure("invalid_arguments", output: ["message": .string(error.text)])
+        case .success(let value):
+            steps = value
+        }
+        guard var stack = editStack else { return failure("no_media") }
+        let transaction: PlanTransaction
+        do {
+            transaction = try stack.openPlanTransaction()
+        } catch {
+            return failure("no_media")
+        }
+        var workspace = transaction
+        var outputs: [String: [String: JSONValue]] = [:]
+        let allIDs = Set(steps.map(\.id))
+        var prior: Set<String> = []
+        var stepRows: [JSONValue] = []
+        for (index, step) in steps.enumerated() {
+            toolProgress = ToolProgress(
+                label: Self.label(for: step.tool),
+                startedAt: toolProgress?.startedAt ?? Date(),
+                step: index + 1,
+                stepCount: steps.count
+            )
+            let resolved: [String: JSONValue]
+            do {
+                resolved = try EditPlan.resolveObject(step.arguments, outputs: outputs, priorIDs: prior, allIDs: allIDs)
+            } catch let error as EditPlanError {
+                return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: error.text)
+            } catch {
+                return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: "bad step reference")
+            }
+            let built = await planCommands(tool: step.tool, args: resolved, project: workspace.working)
+            let commands: [ProjectCommand]
+            switch built {
+            case .success(let value):
+                if value.isEmpty {
+                    return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: "nothing to apply")
+                }
+                commands = value
+            case .failure(let code):
+                return planStepFailure(index: index, count: steps.count, step: step, code: code, message: code)
+            }
+            var affected: [UUID] = []
+            var created: [UUID] = []
+            var last = ProjectCommandResult()
+            do {
+                for command in commands {
+                    last = try workspace.apply(command)
+                    affected.append(contentsOf: last.affectedIDs)
+                    if let id = last.createdID { created.append(id) }
+                }
+            } catch let error as ProjectCommandError {
+                return planStepFailure(index: index, count: steps.count, step: step, code: error.code, message: error.code)
+            } catch let error as EditorProject.ValidationError {
+                let code = error.codes.first ?? "invalid_arguments"
+                return planStepFailure(index: index, count: steps.count, step: step, code: code, message: code)
+            } catch {
+                return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: "invalid_arguments")
+            }
+            last.affectedIDs = affected
+            if let id = created.last { last.createdID = id }
+            let fields = EditPlan.outputFields(
+                tool: step.tool, arguments: resolved, result: last, project: workspace.working, createdIDs: created)
+            outputs[step.id] = fields
+            prior.insert(step.id)
+            stepRows.append(.object([
+                "id": .string(step.id),
+                "tool": .string(step.tool),
+                "ok": .bool(true),
+                "output": .object(fields),
+            ]))
+        }
+        stack.commitPlanTransaction(workspace)
+        commitEdit(stack)
+        saveTimelineProject()
+        await refreshPreview()
+        guard let updated = timelineProject else { return failure("no_media") }
+        let createdIDs = outputs.values.compactMap { $0["createdClipId"]?.stringValue.flatMap(UUID.init(uuidString:)) }
+        let affectedIDs = outputs.values.flatMap { row -> [UUID] in
+            row["affectedClipIds"]?.arrayValue?.compactMap { $0.stringValue.flatMap(UUID.init(uuidString:)) } ?? []
+        }
+        return contractSuccess(updated, affected: affectedIDs, createdClip: createdIDs.last, extra: [
+            "steps": .array(stepRows),
+        ])
+    }
+
+    private func planStepFailure(index: Int, count: Int, step: EditPlanStep, code: String, message: String) -> ClientToolResult {
+        let reported = code == "unsupported_on_device" ? "invalid_arguments" : code
+        return failure(reported, output: [
+            "message": .string(EditPlan.failureDetail(index: index, count: count, id: step.id, tool: step.tool, message: message)),
+            "failedStepIndex": .number(Double(index)),
+            "failedStepId": .string(step.id),
+            "failedStepTool": .string(step.tool),
+            "stepError": .string(code),
+        ])
+    }
+
+    private enum PlanBuild {
+        case success([ProjectCommand])
+        case failure(String)
+    }
+
+    /// Commands for one plan step, resolved against the project as earlier steps left it.
+    private func planCommands(tool: String, args: [String: JSONValue], project: EditorProject) async -> PlanBuild {
+        if tool == "apply_effect" || tool == "clear_effect" {
+            guard let planned = RegistryEffectPlanner.plan(tool: tool, arguments: args, isPhoto: false) else {
+                return .failure("unsupported_on_device")
+            }
+            switch planned {
+            case .command(let command): return .success([command])
+            case .failure(let code): return .failure(code)
+            case .unsupported, .list, .native: return .failure("unsupported_on_device")
+            }
+        }
+        if tool == "apply_audio_ducking" {
+            guard let commands = await duckingCommands(args: args, project: project), !commands.isEmpty else {
+                return .failure("invalid_arguments")
+            }
+            return .success(commands)
+        }
+        if tool == "set_audio_clip_fade" {
+            guard let commands = fadeCommands(args: args) else { return .failure("invalid_arguments") }
+            return .success(commands)
+        }
+        if tool == "append_video_clips" { return appendPlanCommands(args: args) }
+        if tool == "add_audio_clip" { return addAudioPlanCommands(args: args, project: project) }
+        if tool == "trim_video" { return trimVideoPlanCommands(args: args, project: project) }
+        if let legacy = legacyPlanCommands(tool: tool, args: args, project: project) { return legacy }
+        if let mapping = commandFor(tool: tool, args: args, project: project) {
+            switch mapping {
+            case .success(let command): return .success([command])
+            case .failure(let code): return .failure(code)
+            }
+        }
+        return .failure("unsupported_on_device")
+    }
+
+    private func appendPlanCommands(args: [String: JSONValue]) -> PlanBuild {
+        guard let items = args["clips"]?.arrayValue, !items.isEmpty, items.count <= 20 else {
+            return .failure("invalid_arguments")
+        }
+        var commands: [ProjectCommand] = []
+        for item in items {
+            guard let object = item.objectValue,
+                  let asset = object["assetId"]?.stringValue.flatMap(UUID.init(uuidString:)) else {
+                return .failure("invalid_arguments")
+            }
+            commands.append(.appendVideoClip(
+                assetID: asset,
+                sourceStart: object["sourceStart"]?.doubleValue,
+                sourceEnd: object["sourceEnd"]?.doubleValue))
+        }
+        return .success(commands)
+    }
+
+    private func addAudioPlanCommands(args: [String: JSONValue], project: EditorProject) -> PlanBuild {
+        guard let asset = argID(args, "assetId"), let start = argNum(args, "timelineStart") else {
+            return .failure("invalid_arguments")
+        }
+        guard let trackID = argID(args, "trackId") ?? project.audioTracks.first(where: { $0.kind == .music })?.id else {
+            return .failure("audio_track_not_found")
+        }
+        return .success([.insertAudioClip(
+            trackID: trackID, assetID: asset, timelineStart: start,
+            sourceStart: argNum(args, "sourceStart"), sourceDuration: argNum(args, "sourceDuration"),
+            gain: argNum(args, "gain"), loop: args["loop"]?.boolValue ?? false,
+            repeatUntil: argNum(args, "repeatUntil"))])
+    }
+
+    private func trimVideoPlanCommands(args: [String: JSONValue], project: EditorProject) -> PlanBuild {
+        guard let start = argNum(args, "start"), let end = argNum(args, "end") else {
+            return .failure("invalid_arguments")
+        }
+        if project.videoClips.count == 1, let clip = project.videoClips.first {
+            return .success([.trimVideoClip(clipID: clip.id, sourceStart: start, sourceEnd: end)])
+        }
+        guard let commands = ProjectCommandExecutor.projectTrimCommands(project: project, start: start, end: end) else {
+            return .failure("invalid_arguments")
+        }
+        return .success(commands)
+    }
+
+    /// Picture, text, and grouped audio tools, as project commands instead of a live apply.
+    private func legacyPlanCommands(tool: String, args: [String: JSONValue], project: EditorProject) -> PlanBuild? {
+        switch tool {
+        case "crop_video", "rotate_video", "flip_video_horizontal", "flip_video_vertical", "add_text",
+             "channel_mixer", "color_adjust", "apply_filter", "stylize", "blur_sharpen", "lut",
+             "vignette_grain", "segment", "audio_effect":
+            switch NativeToolParser.plan(tool: tool, arguments: args, canvas: projectCanvasForParser(project)) {
+            case .success(.apply(let op)):
+                guard let effect = ClipEffect(nativeOp: op) else { return .failure("invalid_arguments") }
+                let change: VideoRangeChange
+                if case .audioEffect(let audio) = op { change = .audioEffect(audio) }
+                else { change = .effect(effect) }
+                return scopedPlanCommand(args: args, project: project, change: change)
+            default:
+                return .failure("invalid_arguments")
+            }
+        case "resize_video":
+            guard let width = argNum(args, "width"), let height = argNum(args, "height") else {
+                return .failure("invalid_arguments")
+            }
+            return .success([.setCanvas(width: Int(width), height: Int(height), fit: nil)])
+        case "adjust_speed":
+            guard project.videoClips.count == 1, let clip = project.videoClips.first,
+                  let speed = argNum(args, "speed") ?? argNum(args, "factor") else {
+                return .failure("invalid_arguments")
+            }
+            return .success([.setVideoClipSpeed(clipID: clip.id, speed: speed)])
+        default:
+            return nil
+        }
+    }
+
+    private func scopedPlanCommand(args: [String: JSONValue], project: EditorProject, change: VideoRangeChange) -> PlanBuild {
+        var parsed: ParsedEditScope
+        switch EditTargetParsing.parse(args: args, legacyKey: nil) {
+        case .failure(let error): return .failure(error.code)
+        case .success(let value): parsed = value
+        }
+        if parsed.target == nil {
+            guard let fallback = project.selectedClipID ?? project.videoClips.first?.id else {
+                return .failure("clip_not_found")
+            }
+            parsed.legacyID = fallback
+        }
+        switch EditTargetResolver.resolve(parsed, domain: .video, project: project, omittedMeansAll: false) {
+        case .failure(let error): return .failure(error.code)
+        case .success(let resolved):
+            return .success([.editVideoRange(clipIDs: resolved.ids, range: resolved.range, change: change)])
+        }
     }
 
     private func executeBatch(args: [String: JSONValue], project: EditorProject) async -> ClientToolResult {

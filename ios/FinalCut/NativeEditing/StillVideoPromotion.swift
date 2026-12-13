@@ -45,9 +45,33 @@ enum StillVideoPromotion {
     static func needsStillVideo(tool: String) -> Bool {
         let name = ToolCatalog.canonicalName(tool)
         if NativeToolParser.photoTools.contains(name) { return false }
-        if name == "ffmpeg_cli" || name == "run_filter_graph" || name == "read_speech" || name == "stabilize_video" || name == "remove_silences" {
+        if name == "ffmpeg_cli" || name == "run_filter_graph" || name == "read_speech" || name == "stabilize_video" || name == "remove_silences" || name == "run_edit_plan" {
             return false
         }
         return ToolCatalog.isKnown(name) || NativeToolParser.isSupported(name)
+    }
+
+    /// A plan needs a still video when any step is a timeline edit. Frame-only
+    /// steps (color, crop, text) stay on the photo.
+    static func planNeedsStillVideo(_ args: [String: JSONValue]) -> Bool {
+        guard let steps = args["steps"]?.arrayValue else { return false }
+        return steps.contains { item in
+            let name = item.objectValue?["tool"]?.stringValue ?? ""
+            return !name.isEmpty && needsStillVideo(tool: name)
+        }
+    }
+
+    static func planStillVideoDuration(_ args: [String: JSONValue]) -> Double? {
+        guard let steps = args["steps"]?.arrayValue else { return nil }
+        var longest: Double?
+        for item in steps {
+            guard let object = item.objectValue,
+                  let name = object["tool"]?.stringValue,
+                  let stepArgs = object["arguments"]?.objectValue else { continue }
+            if let requested = requestedDuration(tool: name, arguments: stepArgs) {
+                longest = max(longest ?? 0, requested)
+            }
+        }
+        return longest
     }
 }

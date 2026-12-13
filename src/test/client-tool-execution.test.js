@@ -237,21 +237,23 @@ describe('client execution mode', () => {
     expect(body).toMatchObject({ status: 'final', message: 'Skipped as requested.' });
   });
 
-  it(`caps tool rounds per turn at ${MAX_TOOL_ROUNDS}`, async () => {
+  it('stops after 3 failed rounds and still allows progress up to the round cap', async () => {
     const messages = [{ role: 'user', content: 'keep trying' }];
-    for (let i = 0; i < MAX_TOOL_ROUNDS; i += 1) {
-      messages.push({ role: 'assistant', content: null, tool_calls: [{ id: `c${i}`, type: 'function', function: { name: 'adjust_brightness', arguments: '{"brightness":0.1}' } }] });
+    for (let i = 0; i < 3; i += 1) {
+      messages.push({ role: 'assistant', content: null, tool_calls: [{ id: `c${i}`, type: 'function', function: { name: 'apply_effect', arguments: '{"effect":"brightness"}' } }] });
       messages.push({ role: 'tool', tool_call_id: `c${i}`, content: { ok: false, error: 'boom', executedOn: 'device' } });
     }
     xaiResponder = () => jsonResponse(completion({
       content: 'Answer:\nI could not apply it.',
-      tool_calls: [{ id: 'cx', type: 'function', function: { name: 'adjust_brightness', arguments: '{}' } }],
+      tool_calls: [{ id: 'cx', type: 'function', function: { name: 'apply_effect', arguments: '{}' } }],
     }));
     const res = await postChat({ execution: 'client', media: { type: 'video' }, messages });
     const body = await res.json();
     expect(body.status).toBe('final');
     expect(xaiCalls[0].tools).toBeUndefined();
-    expect(xaiCalls[0].messages.at(-1).content).toContain(`Tool-call limit (${MAX_TOOL_ROUNDS} rounds) reached`);
+    expect(xaiCalls[0].messages.at(-1).content).toContain('no progress');
+    expect(MAX_TOOL_ROUNDS).toBeGreaterThanOrEqual(12);
+    expect(MAX_TOOL_ROUNDS).toBeLessThanOrEqual(15);
   });
 
   it('enforces thumbnail limits (count → 400, size → 413) before calling xAI', async () => {

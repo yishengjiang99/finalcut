@@ -215,6 +215,23 @@ struct EditStack: Equatable, Sendable {
         return result
     }
 
+    /// Starts a plan on a copy. Commit once with `commitPlanTransaction`, or drop
+    /// the copy to leave the project untouched.
+    func openPlanTransaction() throws -> PlanTransaction {
+        guard let project else { throw ProjectCommandError.invalid("no_project") }
+        return PlanTransaction(working: project, before: project)
+    }
+
+    /// One undo entry and one revision bump for a finished edit plan.
+    mutating func commitPlanTransaction(_ transaction: PlanTransaction) {
+        var working = transaction.working
+        working.revision = transaction.before.revision + 1
+        projectHistory.record(before: transaction.before)
+        project = working
+        redoStates.removeAll()
+        projectMirror = nil
+    }
+
     /// Applies a batch of timeline commands all-or-nothing (the `batch_timeline_edits`
     /// contract): every command is validated/applied against a working copy first; if
     /// any fails, the project is unchanged and the failing index is reported. A

@@ -51,6 +51,18 @@ struct ProjectSession: Equatable, Sendable {
     var canRedo: Bool { history.canRedo }
     var durationSeconds: Double { project.durationSeconds }
 
+    func openPlanTransaction() -> PlanTransaction {
+        PlanTransaction(working: project, before: project)
+    }
+
+    /// Writes a finished plan as one undo entry and one revision bump.
+    mutating func commitPlanTransaction(_ transaction: PlanTransaction) {
+        var working = transaction.working
+        working.revision = transaction.before.revision + 1
+        history.record(before: transaction.before)
+        project = working
+    }
+
     @discardableResult
     mutating func perform(_ command: ProjectCommand) throws -> ProjectCommandResult {
         let before = project

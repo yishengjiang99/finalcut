@@ -3,6 +3,7 @@
 // the media is not uploaded; a step the browser cannot do may run on the server, but only after
 // the user agrees to the upload. In "server" engine mode every edit goes to the server API.
 
+import { runEditPlan } from './editPlan.js';
 import { captionSourceFor, videoHasBurnedCaptions } from './captionLineage.js';
 import { setTrack, getTrack, updateTrackStyle, trackToSrt } from './captionTrack.js';
 import { runLyricCaptionsWeb, describeSong, friendlyLyricCaptionsError } from './lyricCaptionsClient.js';
@@ -1631,6 +1632,33 @@ export const toolFunctions = {
       addMessage({ text: 'Error listing effects: ' + error.message });
       return 'Failed to list effects: ' + error.message;
     }
+  },
+
+  // The chat loop runs this as one transaction (see clientTurn). This entry
+  // exists so a direct call still applies the steps in order and restores the
+  // file if a later step fails.
+  run_edit_plan: async (args, videoFileData, setVideoFileData, addMessage) => {
+    const snapshot = videoFileData;
+    let current = videoFileData;
+    const setCurrent = (next) => {
+      current = next;
+      setVideoFileData(next);
+    };
+    const result = await runEditPlan(args, {
+      allowTool: (name) => name !== 'run_edit_plan' && typeof toolFunctions[name] === 'function',
+      runStep: async (tool, stepArgs) => {
+        const text = await toolFunctions[tool](stepArgs, current, setCurrent, addMessage);
+        if (!text || /^Failed\b/i.test(String(text))) {
+          return { ok: false, error: 'failed', message: String(text || 'failed') };
+        }
+        return { ok: true, output: { message: String(text) } };
+      },
+    });
+    if (!result.ok) {
+      setCurrent(snapshot);
+      return `Failed: ${result.message || 'the edit plan failed'}`;
+    }
+    return 'Applied the edit plan.';
   },
 
 };

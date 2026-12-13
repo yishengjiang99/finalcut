@@ -1,6 +1,7 @@
 import { CAPTION_STYLE_GUIDANCE } from './lyricShared.js';
 import { effectTools } from './effects/effectTools.js';
 import { EFFECT_INDEX_PROMPT } from './effects/effectModel.js';
+import { runEditPlanTool } from './editPlan.js';
 export const tools = [
   {
     type: 'function',
@@ -497,6 +498,7 @@ export const tools = [
     }
   },
   ...effectTools,
+  runEditPlanTool,
 ];
 
 

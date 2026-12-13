@@ -376,16 +376,34 @@ const TOOL_BY_NAME = new Map(IOS_TIMELINE_TOOLS.map(t => [t.function.name, t]));
  * malformed model call becomes a clean "invalid_arguments" result instead of
  * a device-side exception. Returns an error string, or null when valid.
  */
-export function validateTimelineToolArguments(name, args, depth = 0) {
+const STEP_REF = /^\$([A-Za-z_][\w-]{0,31})\.([A-Za-z_][\w]{0,63})$/;
+
+function isStepRef(value) {
+  return typeof value === 'string' && STEP_REF.test(value.trim());
+}
+
+export function validateTimelineToolArguments(name, args, depth = 0, options = {}) {
   const toolDef = TOOL_BY_NAME.get(name);
   if (!toolDef) return `unknown timeline tool "${name}"`;
   if (!args || typeof args !== 'object' || Array.isArray(args)) return 'arguments must be an object';
-  const schemaError = validateAgainstSchema(args, toolDef.function.parameters, name, depth);
+  const schemaError = validateAgainstSchema(args, toolDef.function.parameters, name, depth, options);
   if (schemaError) return schemaError;
-  return validateEditScope(name, args);
+  return validateEditScope(name, options.allowStepRefs ? scrubStepRefsForScope(args) : args);
 }
 
-function validateAgainstSchema(value, schema, where, depth) {
+/** Step references stand in for ids and times. Scope checks see placeholders. */
+function scrubStepRefsForScope(args) {
+  if (!args.range || typeof args.range !== 'object' || Array.isArray(args.range)) return args;
+  const range = { ...args.range };
+  if (isStepRef(range.start)) range.start = 0;
+  if (isStepRef(range.end)) {
+    const start = typeof range.start === 'number' ? range.start : 0;
+    range.end = start + 1;
+  }
+  return { ...args, range };
+}
+
+function validateAgainstSchema(value, schema, where, depth, options = {}) {
   if (depth > 6 || !schema || typeof schema !== 'object') return null;
   if (Array.isArray(schema.enum)) {
     return schema.enum.includes(value) ? null : `${where} must be one of ${schema.enum.join(', ')}`;
@@ -402,7 +420,7 @@ function validateAgainstSchema(value, schema, where, depth) {
           if (schema.additionalProperties === false) return `${where}.${key} is not a supported argument`;
           continue;
         }
-        const error = validateAgainstSchema(child, props[key], `${where}.${key}`, depth + 1);
+        const error = validateAgainstSchema(child, props[key], `${where}.${key}`, depth + 1, options);
         if (error) return error;
       }
       return null;
@@ -413,23 +431,26 @@ function validateAgainstSchema(value, schema, where, depth) {
       if (schema.maxItems !== undefined && value.length > schema.maxItems) return `${where} allows at most ${schema.maxItems} item(s)`;
       if (schema.items) {
         for (let i = 0; i < value.length; i += 1) {
-          const error = validateAgainstSchema(value[i], schema.items, `${where}[${i}]`, depth + 1);
+          const error = validateAgainstSchema(value[i], schema.items, `${where}[${i}]`, depth + 1, options);
           if (error) return error;
         }
       }
       return null;
     }
     case 'string': {
+      if (options.allowStepRefs && isStepRef(value)) return null;
       if (typeof value !== 'string') return `${where} must be a string`;
       if (schema.minLength !== undefined && value.length < schema.minLength) return `${where} is too short`;
       if (schema.maxLength !== undefined && value.length > schema.maxLength) return `${where} exceeds ${schema.maxLength} characters`;
       return null;
     }
     case 'integer': {
+      if (options.allowStepRefs && isStepRef(value)) return null;
       if (!Number.isSafeInteger(value)) return `${where} must be an integer`;
       return validateNumberBounds(value, schema, where);
     }
     case 'number': {
+      if (options.allowStepRefs && isStepRef(value)) return null;
       if (typeof value !== 'number' || !Number.isFinite(value)) return `${where} must be a finite number`;
       return validateNumberBounds(value, schema, where);
     }
@@ -520,3 +541,19 @@ export const TIMELINE_AGENT_INSTRUCTIONS = [
   'LEGACY TOOLS WITH A PROJECT: trim_video keeps its whole-project meaning on timeline builds — the device keeps only the [start, end] PROJECT-time window (boundary clips are trimmed, clips outside the window are removed). generate_captions, lyric_captions and youtube_soundtrack also act on the whole project output. add_text acts on the SELECTED clip only. Color, visual, and audio effects use apply_effect with an explicit target. adjust_speed does NOT translate to a multi-clip project — use set_clip_speed per clip instead. When the user names a specific clip or track, use the timeline tools or apply_effect instead; when they mean the whole video, the legacy tool is correct.',
   'MONTAGE REQUESTS: for "make a highlight video / montage", inspect the assets and timeline, choose an order and trims from the evidence you actually have (labels, durations, provided thumbnails, the user\'s words), preserve original audio unless told otherwise, add music only if available and requested, then verify with get_project_timeline and summarize. Never invent scene descriptions for clips you were not shown.',
 ].join('\n');
+
+const RECOVER_SENTENCE = 'RECOVER WITHOUT LOOPS: on "project_revision_conflict", the project changed under your plan — call get_project_timeline ONCE, replan against the fresh state, and continue; never repeat the identical failing call. On clip_not_found/asset_not_found/audio_track_not_found, refresh state once before retrying with a corrected ID. Respect skipped_by_user and unsupported_on_device as final for that tool this turn.';
+const RECOVER_WITH_SNAPSHOT = 'RECOVER WITHOUT LOOPS: on "project_revision_conflict", nothing was applied and the result includes the current project snapshot (revision, clip ids, durations). Replan against that snapshot and continue; do not call get_project_timeline unless the snapshot is missing, and never repeat the identical failing call. On clip_not_found/asset_not_found/audio_track_not_found, refresh state once before retrying with a corrected ID. Respect skipped_by_user and unsupported_on_device as final for that tool this turn.';
+const BATCHING_SENTENCE = 'BATCHING: when several edits are independent and all IDs are already known, prefer ONE batch_timeline_edits call (all-or-nothing) over many rounds. Keep dependent steps sequential — e.g. create a track first, read its new ID from the result, then add clips to it.';
+const PLAN_SENTENCE = 'PLAN: when a request needs more than one on-device edit, send ONE run_edit_plan. Steps run in order as one undo. Use "$stepId.field" for an id an earlier step creates, such as "$s1.rightClipId" or "$s2.clipId". Put trim, speed, and split before any step with range {start, end}. Call remove_silences before the plan, not inside it. Finish every clause, or say which clause you skipped and why.';
+
+/**
+ * Timeline agent rules. Builds that run run_edit_plan hear the plan wording;
+ * earlier builds keep the batch_timeline_edits wording exactly.
+ */
+export function timelineAgentInstructions({ editPlan = false } = {}) {
+  if (!editPlan) return TIMELINE_AGENT_INSTRUCTIONS;
+  return TIMELINE_AGENT_INSTRUCTIONS
+    .replace(RECOVER_SENTENCE, RECOVER_WITH_SNAPSHOT)
+    .replace(BATCHING_SENTENCE, PLAN_SENTENCE);
+}
