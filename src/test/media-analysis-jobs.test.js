@@ -2,7 +2,7 @@
 // (upload, auth, ownership) follows the existing jobs routes; the query
 // behavior is exercised here through mediaSearchForJob without HTTP.
 import { describe, it, expect } from 'vitest';
-import { mediaSearchForJob } from '../server/jobs.js';
+import { enqueueCustomJob, mediaSearchForJob, waitForJobsToSettle, _jobsForTests } from '../server/jobs.js';
 import { buildMediaIndex } from '../server/mediaIndex.js';
 
 function analyzedJob() {
@@ -38,5 +38,19 @@ describe('mediaSearchForJob', () => {
     const { status, body } = mediaSearchForJob(analyzedJob(), { kinds: ['faces'] });
     expect(status).toBe(400);
     expect(body.code).toBe('invalid_arguments');
+  });
+
+  it('custom-job runners receive the job (with inputPath) as their only argument', async () => {
+    // Regression guard for the live failure on 2026-12-13: the analyze-media
+    // runner read a route-local path variable that the handler nulled before
+    // the deferred runner executed. Runners must read job.inputPath.
+    let seen;
+    const job = await enqueueCustomJob(
+      { operation: 'analyze_media', inputPath: '/tmp/some-upload.in', userId: 1 },
+      async (j) => { seen = j.inputPath; },
+    );
+    await waitForJobsToSettle({ maxMs: 5_000, pollMs: 10 });
+    expect(seen).toBe('/tmp/some-upload.in');
+    expect(_jobsForTests.get(job.id).status).toBe('succeeded');
   });
 });

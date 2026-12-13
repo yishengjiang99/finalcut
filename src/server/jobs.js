@@ -412,8 +412,10 @@ router.post(
         inputMime: req.file.mimetype || 'video/mp4',
         baseUrl,
       }, async (j) => {
+        // Read the path from the job, not the route-local variable: the
+        // runner executes after the handler returns (and nulls its local).
         const index = await analyzeMediaFile({
-          inputPath,
+          inputPath: j.inputPath,
           assetId,
           features,
           range: range ?? undefined,
