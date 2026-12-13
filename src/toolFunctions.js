@@ -20,6 +20,7 @@ import * as engine from './wasm/ffmpegEngine.js';
 import { SUPPORTED_VIDEO_CODECS, SUPPORTED_AUDIO_BITRATES, PHOTO_OUTPUT_FORMATS } from './wasm/ops/process.js';
 import { CLI_MIME_TYPES } from './wasm/ops/multi.js';
 import { requestUploadConsent, UploadDeclinedError, getCloudCaptions } from './engineMode.js';
+import { createMediaAnalysisExecutor, formatAnalyzeSummary, formatSearchResults } from './mediaAnalysisClient.js';
 import { dedupeSrtCues, translatedTrackWithoutDuplicates, parseSrtCues } from './server/captionHelpers.js';
 import { listEffects, resolveApplyEffect, resolveClearEffect } from './effects/effectModel.js';
 
@@ -670,6 +671,58 @@ export async function muxCaptionTrack({ bytes, mime = 'video/mp4', track, clog =
     clog.log('mux_error', { code: error?.code, msg: String(error?.message || '').replace(/[^\x20-\x7e]/g, '').slice(0, 100), ms: Date.now() - startedAt });
     throw error;
   }
+}
+
+// ─── Media analysis (Phase A): analyze_media / search_media ──────────────────
+// The executor (src/mediaAnalysisClient.js) uploads the open clip — only after
+// the user agrees — to the jobs API, and answers from the server-built media
+// index. One executor per page session, so its cache carries across turns:
+// follow-up searches reuse the same analysis instead of re-uploading.
+
+const mediaAnalysisExecutor = createMediaAnalysisExecutor({
+  fetch: (...args) => fetch(...args),
+  headers: () => sampleAuthHeaders(),
+  requestConsent: ({ uploads }) => requestUploadConsent({
+    tool: 'analyze_media',
+    reason: 'Media analysis runs on the server, so the clip has to be uploaded.',
+    uploads,
+  }),
+});
+
+/** Caption segments for exactly these bytes, when the clip already has a caption track. */
+function captionSegmentsFor(bytes) {
+  const track = getTrack(bytes);
+  if (!track?.lines?.length) return undefined;
+  const segments = track.lines
+    .filter(l => l && typeof l.text === 'string' && l.text.trim())
+    .map(l => ({ start: l.start, end: l.end, text: l.text }));
+  return segments.length ? segments : undefined;
+}
+
+/**
+ * Which clips a media-analysis call applies to. No target (or a project
+ * target on a single-clip project) is the open clip; a clipId target loads
+ * that clip's bytes through the project (the chat loop passes it as the 5th
+ * argument, like concat_videos); project:true analyzes every video clip.
+ * `range` is passed to the analyzer as the clip's own source-time window.
+ */
+async function resolveAnalysisClips(args, activeBytes, project) {
+  const target = args?.target;
+  if (target?.trackId) {
+    throw new Error('media analysis targets a clip or the whole project, not an audio track — ask for a clip instead');
+  }
+  const clips = typeof project?.listClips === 'function' ? project.listClips() : [];
+  if (target?.clipId) {
+    if (typeof project?.loadClips !== 'function') throw new Error(`Clip ${target.clipId} is not open in this editor`);
+    const [loaded] = await project.loadClips([target.clipId]);
+    if (!loaded) throw new Error(`Clip ${target.clipId} could not be loaded`);
+    return [{ id: target.clipId, label: clips.find(c => c.id === target.clipId)?.label || target.clipId, bytes: loaded.bytes, mimeType: loaded.mimeType }];
+  }
+  if (target?.project && clips.length > 1 && typeof project?.loadClips === 'function') {
+    const loaded = await project.loadClips(clips.map(c => c.id));
+    return clips.map((clip, i) => ({ id: clip.id, label: clip.label, bytes: loaded[i].bytes, mimeType: loaded[i].mimeType }));
+  }
+  return [{ id: undefined, label: 'the open clip', bytes: activeBytes, mimeType: currentFileMimeType }];
 }
 
 export const toolFunctions = {
@@ -1499,8 +1552,72 @@ export const toolFunctions = {
       return 'Failed to resize video to preset: ' + error.message;
     }
   },
-  get_video_dimensions: async (args, videoFileData, setVideoFileData, addMessage) => 
+  get_video_dimensions: async (args, videoFileData, setVideoFileData, addMessage) =>
     toolFunctions.get_video_info(args, videoFileData, setVideoFileData, addMessage),
+
+  // Read-only media intelligence: build (or reuse) the clip's media index on
+  // the server and report the summary. Never changes the media.
+  analyze_media: async (args, videoFileData, setVideoFileData, addMessage, project) => {
+    try {
+      const targets = await resolveAnalysisClips(args || {}, videoFileData, project);
+      const parts = [];
+      for (const target of targets) {
+        const { summary, cached } = await mediaAnalysisExecutor.analyzeClip({
+          bytes: target.bytes,
+          mimeType: target.mimeType,
+          filename: target.label,
+          assetId: target.id,
+          features: args?.features,
+          range: args?.range,
+          transcriptSegments: captionSegmentsFor(target.bytes),
+        });
+        if (summary.status === 'failed') {
+          lastExecution = { executedOn: 'server', errorCode: 'analysis_failed' };
+          const detail = summary.featureDetails ? ` ${Object.values(summary.featureDetails)[0]}` : '';
+          const text = `Failed to analyze ${target.label === 'the open clip' ? 'the open clip' : `"${target.label}"`}: the media could not be measured.${detail} Nothing was changed.`;
+          addMessage({ text });
+          return text;
+        }
+        parts.push(formatAnalyzeSummary(summary, target.label, { cached }));
+      }
+      lastExecution = { executedOn: 'server', errorCode: null };
+      const text = parts.join(' ');
+      addMessage({ text });
+      return text;
+    } catch (error) {
+      lastExecution = { executedOn: 'server', errorCode: error?.code || null };
+      addMessage({ text: 'Error analyzing media: ' + error.message });
+      return 'Failed to analyze media: ' + error.message;
+    }
+  },
+
+  // Read-only: query the index analyze_media built for the clip and return
+  // evidence (IDs, intervals, snippets). Never changes the media.
+  search_media: async (args, videoFileData, setVideoFileData, addMessage, project) => {
+    try {
+      const targets = await resolveAnalysisClips(args || {}, videoFileData, project);
+      const parts = [];
+      for (const target of targets) {
+        const body = await mediaAnalysisExecutor.searchClip({
+          bytes: target.bytes,
+          query: args?.query,
+          kinds: args?.kinds,
+          range: args?.range,
+          limit: args?.limit,
+          cursor: args?.cursor,
+        });
+        parts.push(formatSearchResults(body, target.label));
+      }
+      lastExecution = { executedOn: 'server', errorCode: null };
+      const text = parts.join(' ');
+      addMessage({ text });
+      return text;
+    } catch (error) {
+      lastExecution = { executedOn: 'server', errorCode: error?.code || null };
+      addMessage({ text: 'Error searching media: ' + error.message });
+      return 'Failed to search media: ' + error.message;
+    }
+  },
 
   generate_captions: async (args, inputVideoFileData, setVideoFileData, addMessage) => {
     try {

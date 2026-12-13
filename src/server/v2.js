@@ -379,10 +379,14 @@ export function webToolsFor({ mediaType } = {}) {
   return mediaType === 'image' ? withAnalysis : [...withAnalysis, searchCapabilitiesToolDefinition, runFfmpegToolDefinition];
 }
 
+export const WEB_MEDIA_ANALYSIS_GUIDANCE =
+  'analyze_media and search_media are the exception to local editing: the analysis runs on the server, so the browser asks the user before uploading the clip for it. ' +
+  'Their results are measurements (scene changes, silences, loudness, transcript evidence with timestamps) — present them as measured on the server, never as computed on the device.';
+
 export const WEB_PROFILE = {
   tools: webToolsFor,
   instructions: WEB_EXECUTION_INSTRUCTIONS,
-  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, EDIT_PLAN_PROMPT],
+  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, EDIT_PLAN_PROMPT],
   serverTools: { [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args) },
 };
 
