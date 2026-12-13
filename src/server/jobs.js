@@ -22,6 +22,9 @@ import {
   validateVideoOperation,
 } from './ffmpegOps.js';
 import { detectMediaType, MEDIA_TYPE_IMAGE, MEDIA_TYPE_VIDEO } from './mediaType.js';
+import { analyzeMediaFile, mediaAnalysisEnabled } from './mediaAnalysis.js';
+import { searchMediaIndex, summarizeMediaIndex } from './mediaIndex.js';
+import { validateEditRange } from './editTarget.js';
 
 /** @type {Map<string, object>} */
 const jobs = new Map();
@@ -198,6 +201,27 @@ export async function enqueueCustomJob(fields, runner) {
 
 export { JOBS_DIR, getJobBaseUrl };
 
+/**
+ * Search one analyze-media job's stored MediaIndex (the search_media query
+ * half, docs/api/MEDIA_ANALYSIS.md). Pure over the job object so it can be
+ * unit-tested without HTTP. Returns { status, body } for the route.
+ */
+export function mediaSearchForJob(job, args = {}) {
+  if (!job || job.operation !== 'analyze_media' || !job.mediaIndex) {
+    return { status: 404, body: { error: 'Media index not found', code: 'media_index_not_found' } };
+  }
+  const source = args && typeof args === 'object' ? args : {};
+  const result = searchMediaIndex(job.mediaIndex, {
+    query: source.query,
+    kinds: source.kinds,
+    range: source.range,
+    limit: source.limit,
+    cursor: source.cursor,
+  });
+  if (!result.ok) return { status: 400, body: { error: result.error, code: result.code } };
+  return { status: 200, body: result };
+}
+
 const router = express.Router();
 
 /**
@@ -315,6 +339,127 @@ router.post(
       console.error('Error enqueueing process-video job:', error);
       return res.status(500).json({ error: 'Failed to enqueue job' });
     }
+  }
+);
+
+/** Parse an optional JSON multipart field. Returns { value } or { error }. */
+function parseAnalysisJsonField(value, label) {
+  if (value === undefined || value === null || value === '') return { value: undefined };
+  if (typeof value !== 'string') return { value };
+  try {
+    return { value: JSON.parse(value) };
+  } catch {
+    return { error: `${label} must be valid JSON` };
+  }
+}
+
+/**
+ * Enqueue a media-analysis job (Phase A, docs/api/MEDIA_ANALYSIS.md).
+ * The upload is analyzed on the server into a MediaIndex; no new media is
+ * produced. Poll like any job; GET /api/jobs/:id/result returns the index
+ * JSON, and POST /api/jobs/:id/search queries it.
+ *
+ * POST /api/jobs/analyze-media
+ * multipart fields: video (file), features (JSON array, optional),
+ * range (JSON {start, end}, optional), transcript (JSON array of caption
+ * segments {start, end, speaker, text}, optional), assetId (string, optional)
+ * → 202 { jobId, status: "queued", pollUrl }
+ */
+router.post(
+  '/api/jobs/analyze-media',
+  videoProcessLimiter,
+  requireAuthenticatedUser,
+  requireInferenceAccess,
+  uploadSingle('video'),
+  async (req, res) => {
+    if (!mediaAnalysisEnabled()) return res.status(404).json({ error: 'Not found' });
+    let inputPath = null;
+    try {
+      if (!req.file) {
+        return res.status(400).json({ error: 'No media file provided (multipart field "video")' });
+      }
+      const featuresField = parseAnalysisJsonField(req.body?.features, 'features');
+      if (featuresField.error) return res.status(400).json({ error: featuresField.error, code: 'invalid_arguments' });
+      const features = featuresField.value;
+      if (features !== undefined && (!Array.isArray(features) || features.some(f => typeof f !== 'string'))) {
+        return res.status(400).json({ error: 'features must be an array of signal names', code: 'invalid_arguments' });
+      }
+      const rangeField = parseAnalysisJsonField(req.body?.range, 'range');
+      if (rangeField.error) return res.status(400).json({ error: rangeField.error, code: 'invalid_arguments' });
+      const range = rangeField.value;
+      if (range !== undefined && range !== null) {
+        const rangeError = validateEditRange(range);
+        if (rangeError) return res.status(400).json({ error: rangeError, code: 'invalid_arguments' });
+      }
+      const transcriptField = parseAnalysisJsonField(req.body?.transcript, 'transcript');
+      if (transcriptField.error) return res.status(400).json({ error: transcriptField.error, code: 'invalid_arguments' });
+      const transcript = transcriptField.value;
+      if (transcript !== undefined && !Array.isArray(transcript)) {
+        return res.status(400).json({ error: 'transcript must be an array of caption segments', code: 'invalid_arguments' });
+      }
+      const assetId = typeof req.body?.assetId === 'string' && req.body.assetId ? req.body.assetId.slice(0, 128) : undefined;
+
+      await ensureJobsDir();
+      inputPath = path.join(JOBS_DIR, `${randomUUID()}.in`);
+      await fs.writeFile(inputPath, req.file.buffer);
+      const baseUrl = getBaseUrlFromRequest(req);
+      const job = await enqueueCustomJob({
+        userId: req.user?.id ?? null,
+        sampleMode: isValidSampleModeRequest(req),
+        operation: 'analyze_media',
+        args: { features: features ?? null, range: range ?? null },
+        inputPath,
+        inputMime: req.file.mimetype || 'video/mp4',
+        baseUrl,
+      }, async (j) => {
+        const index = await analyzeMediaFile({
+          inputPath,
+          assetId,
+          features,
+          range: range ?? undefined,
+          transcriptSegments: transcript,
+        });
+        j.mediaIndex = index;
+        j.resultJson = index;
+        j.resultContentType = 'application/json';
+        j.summary = summarizeMediaIndex(index);
+      });
+      inputPath = null; // owned by the job now (deleted when it finishes)
+      return res.status(202).json({
+        jobId: job.id,
+        status: job.status,
+        pollUrl: `${baseUrl}/api/jobs/${job.id}`,
+      });
+    } catch (error) {
+      if (inputPath) fs.unlink(inputPath).catch(() => {});
+      console.error('Error enqueueing analyze-media job:', error);
+      return res.status(500).json({ error: 'Failed to enqueue analysis' });
+    }
+  }
+);
+
+/**
+ * Search the MediaIndex of an analyze-media job (the search_media query).
+ * POST /api/jobs/:id/search with a JSON body { query, kinds, range, limit, cursor }.
+ * Ownership rules match the poll route: another user's job is a 404.
+ */
+router.post(
+  '/api/jobs/:id/search',
+  apiLimiter,
+  requireAuthenticatedUser,
+  requireActiveSubscription,
+  async (req, res) => {
+    if (!mediaAnalysisEnabled()) return res.status(404).json({ error: 'Not found' });
+    const job = jobs.get(req.params.id);
+    if (!job) {
+      return res.status(404).json(jobNotFoundBody(req.params.id));
+    }
+    const sample = isValidSampleModeRequest(req);
+    if (!sample && job.userId != null && req.user?.id != null && job.userId !== req.user.id) {
+      return res.status(404).json({ error: 'Media index not found', code: 'media_index_not_found' });
+    }
+    const { status, body } = mediaSearchForJob(job, req.body);
+    return res.status(status).json(body);
   }
 );
 
