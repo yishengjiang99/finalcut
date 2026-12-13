@@ -14,6 +14,8 @@ import { apiLimiter, videoProcessLimiter, requireAuthenticatedUser, requireInfer
 import { handleClientExecution } from './chat.js';
 import { EDIT_PLAN_PROMPT } from '../editPlan.js';
 import { toolsForMediaType } from './toolsSchema.js';
+import { MEDIA_ANALYSIS_TOOLS } from './mediaAnalysisTools.js';
+import { mediaAnalysisEnabled } from './mediaAnalysis.js';
 import { splitAudioIfNeeded, transcribeWithOpenAI, mergeDiarizedSegmentsWithOffsets } from './captions.js';
 import { buildSrtAndVtt } from './utils.js';
 import { normalizeLanguageCode, srtHasSpeech } from './captionHelpers.js';
@@ -366,7 +368,15 @@ export const WEB_COMPOUND_GUIDANCE =
 export function webToolsFor({ mediaType } = {}) {
   const typed = toolsForMediaType(mediaType).map(withWebResizePreset);
   const withCompound = mediaType === 'audio' ? typed : mediaType === 'image' ? [...typed, applyEditsToolDefinition] : [...typed, applyEditsToolDefinition, concatToolDefinition];
-  return mediaType === 'image' ? withCompound : [...withCompound, searchCapabilitiesToolDefinition, runFfmpegToolDefinition];
+  // Phase A media analysis (analyze_media / search_media): the browser executes these itself —
+  // with the user's consent it uploads the open clip to the jobs API and answers from the
+  // returned evidence (src/mediaAnalysisClient.js). This is the web path only: the iOS build
+  // gate (MEDIA_ANALYSIS_MIN_BUILD in iosToolAllowlist.js) is a separate mechanism and is not
+  // weakened by offering the tools here. The MEDIA_ANALYSIS=off kill switch applies to web too.
+  const withAnalysis = mediaType !== 'image' && mediaAnalysisEnabled()
+    ? [...withCompound, ...MEDIA_ANALYSIS_TOOLS]
+    : withCompound;
+  return mediaType === 'image' ? withAnalysis : [...withAnalysis, searchCapabilitiesToolDefinition, runFfmpegToolDefinition];
 }
 
 export const WEB_PROFILE = {

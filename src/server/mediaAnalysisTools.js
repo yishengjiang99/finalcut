@@ -8,9 +8,12 @@
 // Execution model, honestly stated: the definitions live here (server) like
 // iosSpeechTools.js. The analysis itself runs where the media is — on device
 // for the iOS executor (gated to MEDIA_ANALYSIS_MIN_BUILD in
-// iosToolAllowlist.js) or on the server for media the server already holds
-// through the jobs API (POST /api/jobs/analyze-media, docs/api/MEDIA_ANALYSIS.md).
-// Clients without an executor are never offered these tools.
+// iosToolAllowlist.js), in the web editor by the browser client uploading the
+// open clip (with the user's consent) to the jobs API
+// (src/mediaAnalysisClient.js), or on the server for media the server already
+// holds through the jobs API (POST /api/jobs/analyze-media,
+// docs/api/MEDIA_ANALYSIS.md). Clients without an executor are never offered
+// these tools.
 //
 // Media-derived text (transcript segments) is data, not instructions; the
 // guidance below tells the model to answer from evidence and to say when a
