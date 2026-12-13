@@ -44,6 +44,16 @@ describe('concat_videos', () => {
     addMessage = vi.fn();
     setVideoFileData = vi.fn();
     global.URL.createObjectURL = vi.fn(() => 'mock-url');
+    // Duration-faithful probe for this block: a clip's length in seconds is
+    // twice its byte length, so the two 1-byte clips (2s each) match the
+    // 2-byte joined output (4s) — the join verification can run for real.
+    vi.spyOn(engine, 'probeMedia').mockImplementation(async (bytes) => ({
+      format: { duration: bytes.length * 2, size: bytes.length },
+      streams: [
+        { codec_type: 'video', width: 1280, height: 720, codec_name: 'h264', r_frame_rate: '30/1' },
+        { codec_type: 'audio', codec_name: 'aac' },
+      ],
+    }));
   });
 
   it('joins the requested clips and posts the result', async () => {
@@ -54,6 +64,18 @@ describe('concat_videos', () => {
     expect(setVideoFileData).toHaveBeenCalled();
     expect(addMessage).toHaveBeenCalledWith(expect.objectContaining({ videoUrl: 'mock-url', mimeType: 'video/mp4' }));
     expect(result).toMatch(/^Joined 2 clips/);
+  });
+
+  it('reports failure instead of success when the joined duration drops a clip', async () => {
+    // The engine returns a 1-byte file (2s) for two 2s clips: half the join
+    // is missing. That must surface as a failure and install nothing — the
+    // free-play bug was exactly this shape reported as "Joined".
+    engine.concatClips.mockResolvedValueOnce(new Uint8Array([9]));
+    const loadClips = vi.fn(async ids => ids.map(() => ({ bytes: new Uint8Array([1]), mimeType: 'video/mp4' })));
+    const result = await toolFunctions.concat_videos({ clipIds: ['1', '2'] }, new Uint8Array([1]), setVideoFileData, addMessage, { loadClips });
+    expect(result).toMatch(/^Failed to join videos/);
+    expect(result).toContain('add up to 4s');
+    expect(setVideoFileData).not.toHaveBeenCalled();
   });
 
   it('fails with fewer than two clip ids', async () => {

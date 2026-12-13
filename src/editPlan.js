@@ -10,7 +10,7 @@ export const EDIT_PLAN_MAX_STEPS = 20;
 
 /** Tools whose project duration (or the file's duration) is different afterwards. */
 export const DURATION_CHANGING_TOOLS = Object.freeze(new Set([
-  'remove_silences',
+  'remove_silences', 'remove_range',
   'trim', 'trim_clip', 'trim_video', 'trim_video_clip', 'trim_audio_clip',
   'speed', 'adjust_speed', 'set_clip_speed',
   'split', 'split_clip', 'split_video_clip',
@@ -68,7 +68,7 @@ export function durationBeforeRangeIssue(steps) {
   for (const step of steps) {
     if (rangeStepId && isDurationChangingTool(step?.tool)) {
       return `Step "${step.id}" (${step.tool}) changes duration after range edit "${rangeStepId}". `
-        + 'Put remove_silences, trim, speed, and split before steps that use range {start, end}, so timestamps do not shift.';
+        + 'Put remove_silences, remove_range, trim, speed, and split before steps that use range {start, end}, so timestamps do not shift.';
     }
     if (stepHasRange(step)) rangeStepId = step.id;
   }

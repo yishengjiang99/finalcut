@@ -11,7 +11,8 @@ export class TrimArgsError extends Error {
   }
 }
 
-function toSeconds(v, name) {
+/** Seconds from a number, a numeric string, or HH:MM:SS; null when absent/empty. */
+export function parseTimeToSeconds(v, name) {
   if (v === undefined || v === null || v === '') return null;
   if (typeof v === 'string' && /^\d{1,2}:\d{2}(:\d{2})?(\.\d+)?$/.test(v.trim())) {
     return v.trim().split(':').reduce((acc, part) => acc * 60 + Number(part), 0);
@@ -29,8 +30,8 @@ const fmt = (n) => String(+n.toFixed(3));
  * @returns {string[]} ffmpeg argv (no leading "ffmpeg")
  */
 export function buildTrimArgs({ start, end, precise = false } = {}, { input, output, duration, threads } = {}) {
-  const s = toSeconds(start, 'start');
-  const e = toSeconds(end, 'end');
+  const s = parseTimeToSeconds(start, 'start');
+  const e = parseTimeToSeconds(end, 'end');
   if (s === null && e === null) throw new TrimArgsError('trim_video requires a start and/or end time (seconds or HH:MM:SS)');
   if (s !== null && e !== null && e <= s) throw new TrimArgsError('trim_video end must be greater than start');
   if (s !== null && Number.isFinite(duration) && s >= duration) throw new TrimArgsError('start is past the end of the clip');

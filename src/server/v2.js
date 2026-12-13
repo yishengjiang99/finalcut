@@ -360,6 +360,31 @@ export const WEB_CONCAT_GUIDANCE =
   `To join clips use ${CONCAT_TOOL_NAME} with the ids from the clips list, in the order the user wants (upload order unless they say otherwise). ` +
   'Only say a second clip is needed when the clips list is missing or has one clip.';
 
+export const REMOVE_RANGE_TOOL_NAME = 'remove_range';
+
+export const removeRangeToolDefinition = {
+  type: 'function',
+  function: {
+    name: REMOVE_RANGE_TOOL_NAME,
+    description: 'Remove the part of the open video between start and end and join the parts before and after it into one video, in a single step. ' +
+      'Use for "cut out X–Y", "remove the middle", "delete the dead air / black part from X to Y and join the rest". It applies to the open clip. ' +
+      'This is NOT trim_video: trim_video keeps only the window it is given and discards everything else, so it can never remove a middle section. ' +
+      'The result is verified against the kept parts before it replaces the clip; a mismatch is reported as a failure, not a join.',
+    parameters: {
+      type: 'object',
+      properties: {
+        start: { type: 'number', description: 'Start of the range to remove, in seconds from the beginning of the open clip.' },
+        end: { type: 'number', description: 'End of the range to remove, in seconds. Everything outside [start, end] is kept and joined.' },
+      },
+      required: ['start', 'end'],
+    },
+  },
+};
+
+export const WEB_REMOVE_RANGE_GUIDANCE =
+  `To remove a section from the middle of the open clip and join the rest ("cut out 8–14s", "remove the boring/dead part"), call ${REMOVE_RANGE_TOOL_NAME} ONCE with the range to remove — it keeps both sides and joins them. ` +
+  'Never simulate it with a single trim_video (that keeps only one side and throws the other away), never claim a join happened when only a trim ran, and never ask the user for clip ids: remove_range works on the open clip directly.';
+
 export const WEB_COMPOUND_GUIDANCE =
   `When one request asks for two or more frame edits (color look, resize/aspect, crop, rotate, flip, brightness, contrast, hue, saturation), use a single ${APPLY_EDITS_TOOL_NAME} call listing them in order instead of separate tools. ` +
   'Edits that change timing or audio (trim, speed, volume, captions, audio effects) are not part of it: call their own tools, in the order the user wants, before or after it.';
@@ -367,7 +392,7 @@ export const WEB_COMPOUND_GUIDANCE =
 /** Tools offered to the web app: every tool in src/tools.js for the media type, then the FFmpeg fallback pair. */
 export function webToolsFor({ mediaType } = {}) {
   const typed = toolsForMediaType(mediaType).map(withWebResizePreset);
-  const withCompound = mediaType === 'audio' ? typed : mediaType === 'image' ? [...typed, applyEditsToolDefinition] : [...typed, applyEditsToolDefinition, concatToolDefinition];
+  const withCompound = mediaType === 'audio' ? typed : mediaType === 'image' ? [...typed, applyEditsToolDefinition] : [...typed, applyEditsToolDefinition, concatToolDefinition, removeRangeToolDefinition];
   // Phase A media analysis (analyze_media / search_media): the browser executes these itself —
   // with the user's consent it uploads the open clip to the jobs API and answers from the
   // returned evidence (src/mediaAnalysisClient.js). This is the web path only: the iOS build
@@ -386,7 +411,7 @@ export const WEB_MEDIA_ANALYSIS_GUIDANCE =
 export const WEB_PROFILE = {
   tools: webToolsFor,
   instructions: WEB_EXECUTION_INSTRUCTIONS,
-  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, EDIT_PLAN_PROMPT],
+  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, EDIT_PLAN_PROMPT],
   serverTools: { [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args) },
 };
 

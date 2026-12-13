@@ -18,6 +18,7 @@ import { abortableFetch as fetch, getFetchAbortSignal } from './abortableFetch.j
 import { readProgressStream } from './progressStream.js';
 import * as engine from './wasm/ffmpegEngine.js';
 import { SUPPORTED_VIDEO_CODECS, SUPPORTED_AUDIO_BITRATES, PHOTO_OUTPUT_FORMATS } from './wasm/ops/process.js';
+import { parseTimeToSeconds } from './wasm/ops/trim.js';
 import { CLI_MIME_TYPES } from './wasm/ops/multi.js';
 import { requestUploadConsent, UploadDeclinedError, getCloudCaptions } from './engineMode.js';
 import { createMediaAnalysisExecutor, formatAnalyzeSummary, formatSearchResults } from './mediaAnalysisClient.js';
@@ -200,6 +201,39 @@ async function processMedia(operation, args, videoFileData) {
     return data;
   }, () => processVideoOnServer(operation, args, videoFileData), isPhoto ? 'photo' : 'video');
 }
+
+// ─── Result verification ─────────────────────────────────────────────────────
+// An edit that changes duration must be checked against the duration it was
+// supposed to produce before it is reported as a success: a join that
+// silently dropped a segment once came back "Joined" at half the expected
+// length, and the chat repeated the claim. The probe is the same one the
+// engine already runs for the chat loop's media summary. When either side
+// cannot be measured the check is skipped (null) — verification must never
+// block an edit it cannot measure — but a measured gross mismatch is a
+// failure result, not a success the model can parrot.
+
+/** The duration of in-memory media in seconds, or null when it cannot be probed. */
+export async function probeDurationSeconds(bytes, mimeType) {
+  try {
+    const { duration } = engine.summarizeProbe(await engine.probeMedia(bytes, mimeType));
+    return Number.isFinite(duration) && duration > 0 ? duration : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Compare a measured duration with the expected one.
+ * @returns {null | {actual: number, expected: number, tolerance: number}} null when they
+ * agree within tolerance (or either side is unmeasured), else the mismatch.
+ */
+export function durationMismatch(actual, expected, { floor = 1, ratio = 0.06 } = {}) {
+  if (!Number.isFinite(actual) || !Number.isFinite(expected)) return null;
+  const tolerance = Math.max(floor, expected * ratio);
+  return Math.abs(actual - expected) <= tolerance ? null : { actual, expected, tolerance };
+}
+
+const round1 = (n) => Math.round(n * 10) / 10;
 
 const AUDIO_EXT_BY_SUBTYPE = { mpeg: 'mp3', mp3: 'mp3', wav: 'wav', 'x-wav': 'wav', aac: 'aac', ogg: 'ogg', flac: 'flac', mp4: 'm4a', 'x-m4a': 'm4a', webm: 'webm' };
 
@@ -837,6 +871,20 @@ export const toolFunctions = {
       }
 
       const data = await processMedia('trim_video', args, videoFileData);
+      // Verify before installing the result: the trimmed length must match
+      // the requested window. The tolerance is generous because the default
+      // trim is a stream copy that snaps to keyframes — it exists to catch a
+      // gross mismatch (the wrong window entirely), not frame drift.
+      const start = parseTimeToSeconds(args.start, 'start');
+      const end = parseTimeToSeconds(args.end, 'end');
+      if (start !== null && end !== null && end > start) {
+        const actual = await probeDurationSeconds(data, lastResultContentType || currentFileMimeType);
+        const mismatch = durationMismatch(actual, end - start, { floor: 2, ratio: 0.2 });
+        if (mismatch) {
+          addMessage({ text: `Error trimming video: the result is ${round1(mismatch.actual)}s but the requested window is ${round1(mismatch.expected)}s, so it was not applied.` });
+          return `Failed to trim video: the result is ${round1(mismatch.actual)}s but the requested window is ${round1(mismatch.expected)}s. Nothing was changed.`;
+        }
+      }
       setVideoFileData(data); // Update video data for subsequent edits
       const videoUrl = URL.createObjectURL(new Blob([data], { type: 'video/mp4' }));
       addMessage({ text: 'Processed video (trimmed):', videoUrl: videoUrl, mimeType: 'video/mp4' });
@@ -1438,12 +1486,76 @@ export const toolFunctions = {
       const clips = await project.loadClips(ids);
       const data = await engine.concatClips(clips);
       lastExecution.executedOn = 'browser';
+      // Verify before installing the result: the joined length must be the
+      // sum of the clips. A join that dropped a clip once reported success
+      // at half the expected length — that is a failure, not a join.
+      const durations = [];
+      for (const clip of clips) durations.push(await probeDurationSeconds(clip.bytes, clip.mimeType));
+      if (durations.every(d => d !== null)) {
+        const expected = durations.reduce((sum, d) => sum + d, 0);
+        const actual = await probeDurationSeconds(data, 'video/mp4');
+        const mismatch = durationMismatch(actual, expected);
+        if (mismatch) {
+          addMessage({ text: `Error joining videos: the joined video is ${round1(mismatch.actual)}s but the ${clips.length} clips add up to ${round1(mismatch.expected)}s, so it was not applied.` });
+          return `Failed to join videos: the joined video is ${round1(mismatch.actual)}s but the ${clips.length} clips add up to ${round1(mismatch.expected)}s — a clip was likely dropped. Nothing was changed.`;
+        }
+      }
       setVideoFileData(data);
       addMessage({ text: `Joined ${clips.length} clips:`, videoUrl: URL.createObjectURL(new Blob([data], { type: 'video/mp4' })), mimeType: 'video/mp4' });
       return `Joined ${clips.length} clips into one video.`;
     } catch (error) {
       addMessage({ text: 'Error joining videos: ' + error.message });
       return 'Failed to join videos: ' + error.message;
+    }
+  },
+
+  // Remove the [start, end] range from the open clip and join what remains —
+  // the "cut out the middle" operation — as ONE step: precise trims of the
+  // kept segments, then the same concat the join tool uses. The alternative
+  // the model used to improvise (one trim_video, which keeps only one side,
+  // reported as a join) silently discarded the far segment. The result is
+  // duration-verified against the kept segments before it is installed.
+  remove_range: async (args, videoFileData, setVideoFileData, addMessage) => {
+    try {
+      const start = parseTimeToSeconds(args?.start, 'start');
+      const end = parseTimeToSeconds(args?.end, 'end');
+      if (start === null || end === null) throw new Error('Start and end times are required for removing a range');
+      if (end <= start) throw new Error('The end of the range to remove must be after its start');
+      const mimeType = currentFileMimeType || 'video/mp4';
+      const total = await probeDurationSeconds(videoFileData, mimeType);
+      if (total === null) throw new Error('The clip length could not be measured, so the range cannot be removed safely');
+      const removeEnd = Math.min(end, total);
+      const segments = [];
+      if (start > 0.05) segments.push({ start: 0, end: start });
+      if (removeEnd < total - 0.05) segments.push({ start: removeEnd, end: total });
+      if (!segments.length) throw new Error('That range covers the whole clip — nothing would be left to join');
+
+      const parts = [];
+      for (const segment of segments) {
+        // Precise (re-encoded) trims: a stream copy would snap the cut to a
+        // keyframe and could keep seconds of the removed range.
+        parts.push(await processMedia('trim_video', { start: segment.start, end: segment.end, precise: true }, videoFileData));
+      }
+      let data = parts[0];
+      if (parts.length > 1) {
+        data = await engine.concatClips(parts.map(bytes => ({ bytes, mimeType: lastResultContentType || mimeType })));
+        lastExecution.executedOn = 'browser';
+      }
+
+      const expected = segments.reduce((sum, s) => sum + (s.end - s.start), 0);
+      const actual = await probeDurationSeconds(data, lastResultContentType || mimeType);
+      const mismatch = durationMismatch(actual, expected, { floor: 1.5, ratio: 0.08 });
+      if (mismatch) {
+        addMessage({ text: `Error removing range: the result is ${round1(mismatch.actual)}s but the kept parts add up to ${round1(mismatch.expected)}s, so it was not applied.` });
+        return `Failed to remove range: the result is ${round1(mismatch.actual)}s but the parts outside ${round1(start)}–${round1(removeEnd)}s add up to ${round1(mismatch.expected)}s. Nothing was changed.`;
+      }
+      setVideoFileData(data);
+      const videoUrl = URL.createObjectURL(new Blob([data], { type: lastResultContentType || 'video/mp4' }));
+      addMessage({ text: `Processed video (removed ${round1(start)}–${round1(removeEnd)}s and joined the rest):`, videoUrl, mimeType: lastResultContentType || 'video/mp4' });
+      return `Removed ${round1(start)}–${round1(removeEnd)}s and joined the remaining parts into one video${actual !== null ? ` (${round1(actual)}s)` : ''}.`;
+    } catch (error) {
+      addMessage({ text: 'Error removing range: ' + error.message });
+      return 'Failed to remove range: ' + error.message;
     }
   },
 
