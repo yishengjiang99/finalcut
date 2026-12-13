@@ -1,7 +1,7 @@
 // One chat turn of the in-browser editor. Grok plans on the server (POST /api/v2/chat); every
 // tool call comes back here and runs in ffmpeg.wasm; only small results (ok/error, duration,
 // frame size) go back for the next round. The media is not part of any request.
-import { toolFunctions, getCurrentFileMimeType, resetLastExecution, getLastExecution, setToolStatusListener } from './toolFunctions.js';
+import { toolFunctions, getCurrentFileMimeType, resetLastExecution, getLastExecution, setToolStatusListener, noteMediaAnalysisTurnStart } from './toolFunctions.js';
 import { track, trackOnce, msBucket } from './telemetry.js';
 import { noteDerivedVideo } from './captionLineage.js';
 import { priorHistory } from './chatHistory.js';
@@ -138,6 +138,9 @@ export async function runClientTurn({ messages, videoFileData, post, signal, ui 
   const report = status => { if (status) onStatus?.(status); };
   const latestUser = [...messages].reverse().find(m => m?.role === 'user' && !m?.excludeFromAPI && !m?.apiContent);
   if (!latestUser) return 'done';
+  // New turn: an analysis-upload decline from an earlier turn stops muting
+  // the consent prompt (grants are remembered for the session regardless).
+  noteMediaAnalysisTurnStart();
 
   let working = videoFileData;
   const setWorking = data => {

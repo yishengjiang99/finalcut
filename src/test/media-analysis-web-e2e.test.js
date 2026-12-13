@@ -37,7 +37,7 @@ vi.mock('../db.js', () => ({
 }));
 
 import { runClientTurn } from '../clientTurn.js';
-import { toolFunctions, setSampleModeEnabled, setSampleModeAccessToken, getLastExecution } from '../toolFunctions.js';
+import { toolFunctions, setSampleModeEnabled, setSampleModeAccessToken, getLastExecution, resetMediaAnalysisConsentMemory } from '../toolFunctions.js';
 import { createMediaAnalysisExecutor, formatAnalyzeSummary } from '../mediaAnalysisClient.js';
 import { setUploadConsentHandler } from '../engineMode.js';
 import { setTrack } from '../captionTrack.js';
@@ -286,6 +286,9 @@ describe.skipIf(!hasFfmpeg)('web media analysis — full loop', () => {
   }, 60_000);
 
   it('declined upload consent skips the tool without any upload', async () => {
+    // A fresh session: earlier tests granted consent, and a grant is now
+    // remembered for the session — reset so this scenario starts un-asked.
+    resetMediaAnalysisConsentMemory();
     setUploadConsentHandler(() => false);
     try {
       const before = analyzePosts;

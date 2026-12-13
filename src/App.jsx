@@ -505,6 +505,16 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     setUploadConsent(null);
   };
 
+  // The consent dialog must never trap the user: Escape dismisses it (as a
+  // decline), so there is always a way out even though the modal backdrop
+  // covers the rest of the UI, including the composer's Stop button.
+  useEffect(() => {
+    if (!uploadConsent) return undefined;
+    const onKey = (event) => { if (event.key === 'Escape') answerUploadConsent(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [uploadConsent]);
+
   // Server status for the top bar (unauthenticated endpoint)
   useEffect(() => {
     let ignore = false;
@@ -784,6 +794,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   handleSendRef.current = handleSend;
 
   const cancelRunning = () => {
+    // A step waiting on the consent dialog is not holding the abort
+    // controller: answer the dialog (as a decline) so Stop actually stops it
+    // instead of leaving the turn hanging on a promise nobody resolves.
+    if (uploadConsent) answerUploadConsent(false);
     currentJobRef.current?.controller.abort();
   };
 

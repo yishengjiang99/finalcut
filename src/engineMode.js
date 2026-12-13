@@ -33,7 +33,19 @@ export function setUploadConsentHandler(handler) {
   consentHandler = typeof handler === 'function' ? handler : null;
 }
 
-export async function requestUploadConsent(request) {
+// Consent requests are serialized: the UI keeps a single pending request, so
+// two overlapping asks would orphan the first one's resolver and hang that
+// step forever. Queueing means the handler is only ever invoked for one
+// request at a time, in order.
+let consentQueue = Promise.resolve();
+
+export function requestUploadConsent(request) {
+  const run = consentQueue.then(() => askUploadConsent(request));
+  consentQueue = run.then(() => {}, () => {});
+  return run;
+}
+
+async function askUploadConsent(request) {
   if (!consentHandler) return false;
   try {
     return (await consentHandler(request)) === true;

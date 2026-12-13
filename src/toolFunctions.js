@@ -689,6 +689,20 @@ const mediaAnalysisExecutor = createMediaAnalysisExecutor({
   }),
 });
 
+/**
+ * A new user turn starts (called by the chat loop): a decline from an earlier
+ * turn no longer mutes the analysis consent prompt, so an explicit new
+ * request asks again. Grants stay remembered for the whole session.
+ */
+export function noteMediaAnalysisTurnStart() {
+  mediaAnalysisExecutor.resetDeclinedConsent();
+}
+
+/** Test seam: simulate a fresh page session for the analysis consent memory. */
+export function resetMediaAnalysisConsentMemory() {
+  mediaAnalysisExecutor.resetConsentMemory();
+}
+
 /** Caption segments for exactly these bytes, when the clip already has a caption track. */
 function captionSegmentsFor(bytes) {
   const track = getTrack(bytes);

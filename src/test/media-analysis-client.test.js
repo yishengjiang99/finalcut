@@ -204,6 +204,44 @@ describe('createMediaAnalysisExecutor', () => {
     expect(calls.posts).toHaveLength(0);
   });
 
+  // The free-play consent loop: every cache miss used to re-ask, and cache
+  // misses are routine mid-flow — a wider feature set, a different range,
+  // another clip of the project, the next step of a plan — so the dialog
+  // came back after every run. A grant must be asked for exactly once.
+  it('asks for consent exactly once per session across re-runs, ranges and clips', async () => {
+    let prompts = 0;
+    const { deps, calls } = stubDeps({ requestConsent: async () => { prompts += 1; return true; } });
+    const executor = createMediaAnalysisExecutor(deps);
+    // Plan shape: two analysis steps in one plan — first a narrow pass, then
+    // a wider one over a range (a cache miss and a union re-run).
+    await executor.analyzeClip({ bytes, mimeType: 'video/mp4', features: ['scenes'] });
+    await executor.analyzeClip({ bytes, mimeType: 'video/mp4', features: ['scenes', 'silence'], range: { start: 1, end: 4 } });
+    // Project shape: a second clip analyzed in the same turn.
+    await executor.analyzeClip({ bytes: patternedBytes(2048), mimeType: 'video/mp4' });
+    expect(calls.posts).toHaveLength(3); // the analyses still ran…
+    expect(prompts).toBe(1); // …but the user was asked only once
+  });
+
+  it('remembers a decline for the rest of the turn, then asks again after the turn reset', async () => {
+    let prompts = 0;
+    let answer = false;
+    const { deps, calls } = stubDeps({ requestConsent: async () => { prompts += 1; return answer; } });
+    const executor = createMediaAnalysisExecutor(deps);
+    await expect(executor.analyzeClip({ bytes, mimeType: 'video/mp4' })).rejects.toMatchObject({ code: 'skipped_by_user' });
+    // A model retry in the same turn (even for another clip) must not re-ask.
+    await expect(executor.analyzeClip({ bytes: patternedBytes(2048), mimeType: 'video/mp4' })).rejects.toMatchObject({ code: 'skipped_by_user' });
+    expect(prompts).toBe(1);
+    expect(calls.posts).toHaveLength(0);
+    // Next turn: the user can be asked again, and a grant then sticks.
+    executor.resetDeclinedConsent();
+    answer = true;
+    const granted = await executor.analyzeClip({ bytes, mimeType: 'video/mp4' });
+    expect(granted.cached).toBe(false);
+    expect(prompts).toBe(2);
+    await executor.analyzeClip({ bytes: patternedBytes(2048), mimeType: 'video/mp4', features: ['loudness'] });
+    expect(prompts).toBe(2);
+  });
+
   it('searches the cached job and refuses to search before any analysis', async () => {
     const { deps, calls } = stubDeps();
     const executor = createMediaAnalysisExecutor(deps);

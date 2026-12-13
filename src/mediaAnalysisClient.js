@@ -185,6 +185,27 @@ export function createMediaAnalysisExecutor(deps = {}) {
   const requestConsent = deps.requestConsent || (async () => false);
   const cache = new Map();
 
+  // Consent memory. Without it, every cache miss below re-asked the user —
+  // and cache misses are routine mid-flow (a wider feature set, a different
+  // range, another clip of the project, the next step of a plan) — so the
+  // dialog came back after every analysis run and looked like a loop. A grant
+  // is therefore remembered for the whole session: once the user has agreed
+  // to upload for analysis, later analyses never prompt again. A decline is
+  // remembered for the rest of the turn, so a model retry inside the same
+  // turn cannot badger the user; the chat loop calls resetDeclinedConsent()
+  // when a new user message starts, so a later explicit request asks again.
+  let consentGranted = false;
+  let consentDeclined = false;
+
+  async function askUploadConsent() {
+    if (consentGranted) return true;
+    if (consentDeclined) return false;
+    const granted = (await requestConsent({ tool: 'analyze_media', uploads: 'video' })) === true;
+    if (granted) consentGranted = true;
+    else consentDeclined = true;
+    return granted;
+  }
+
   async function analyzeClip({ bytes, mimeType, filename = 'clip', features, range, transcriptSegments, assetId } = {}) {
     if (!bytes) throw new Error('analyzeClip: no media bytes to analyze');
     const fingerprint = await fingerprintBytes(bytes, { sha256 });
@@ -199,8 +220,10 @@ export function createMediaAnalysisExecutor(deps = {}) {
       return { jobId: hit.jobId, summary: hit.summary, fingerprint, cached: true };
     }
 
-    // Analysis uploads the clip: never silent (the app's consent rule).
-    if (!(await requestConsent({ tool: 'analyze_media', uploads: 'video' }))) {
+    // Analysis uploads the clip: never silent (the app's consent rule). The
+    // ask goes through the session consent memory above, so a grant given for
+    // an earlier analysis in this session is reused instead of re-prompting.
+    if (!(await askUploadConsent())) {
       const error = new Error('"analyze_media" was skipped: media analysis runs on the server and you chose not to upload the clip.');
       error.code = 'skipped_by_user';
       throw error;
@@ -273,5 +296,11 @@ export function createMediaAnalysisExecutor(deps = {}) {
     searchClip,
     cacheSize: () => cache.size,
     clearCache: () => cache.clear(),
+    /** A new user turn starts: a decline from an earlier turn no longer mutes the prompt. */
+    resetDeclinedConsent: () => { consentDeclined = false; },
+    /** Forget grants too. A page session never calls this — the executor's
+     * lifetime IS the session — but tests sharing one executor across
+     * scenarios use it to simulate a fresh session. */
+    resetConsentMemory: () => { consentGranted = false; consentDeclined = false; },
   };
 }
