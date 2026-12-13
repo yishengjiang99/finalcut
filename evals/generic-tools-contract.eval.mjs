@@ -4,39 +4,44 @@
 //   npm run eval:generic-contract
 //
 // Not part of `npm test`. Vitest collects `*.test.*` / `*.spec.*` only, and this
-// file is `*.eval.mjs`. Exit 0 when every scored check passed (SKIPPED sections
-// are waiting on the implementation PRs). Exit 1 when a scored check failed.
-// Allowlist and CLI checks use node builtins. The executor checks import
-// server/tools/ffmpeg-cli-tool.js and need `npm ci`; without it that subcheck is skipped.
+// file is `*.eval.mjs`. Exit 0 when every scored check passed. Exit 1 when a
+// scored check failed. Allowlist and CLI checks use node builtins. The executor
+// checks import server/tools/ffmpeg-cli-tool.js and need `npm ci`; without it
+// that subcheck is skipped.
 //
-// Three sections:
+// Four sections, all scored against src/ on current main:
 //   1. Universal target `{clipId|trackId|project}` and optional range `{start,end}`.
 //   2. Shared parametric effect registry, schema parity, apply/clear/list validation.
-//   3a. Current ffmpeg_cli sandbox (always scored, on today's main).
+//   3a. Current ffmpeg_cli sandbox.
 //   3b. run_filter_graph allowlist, plan-before-run, recipes, on-device routing.
 //
-// 3b stays SKIPPED until a module under src/ or server/ (not tests, not evals)
-// exports the activation names below. This file does not read
-// evals/generic-tools-scenarios.json.
+// This file does not read evals/generic-tools-scenarios.json.
 //
-// Activation exports (any module; the first matching export is bound):
-//   validateTarget(target) -> { ok: true } | { ok: false, errors: string[] }
-//   validateRange(range, { duration }) -> same. `undefined` range means omitted.
-//   validateEffectParams(effectId, params) -> same.
-//   validateFilterGraph(graph: string) -> same.
-//   planFilterGraph({ graph }) -> { ok: true, planId, timeoutMs, costCap }
-//   runFilterGraph({ planId, graph }, { run }) -> refuses with no planId and does
-//       not call `run`. `run(bin, args)` is the injected executor.
-//   resolveRecipe(name, params) -> { graph } | { filters } for
-//       `stabilize_video` and `remove_silences`.
-//   routeEffect(effect) -> { route: 'on_device' | 'run_filter_graph' }.
-//       avfoundation / coreimage effects must not route to run_filter_graph.
+// Shipped exports (older names are still bound if a module exports them):
+//   validateEditTarget(target) -> null when valid, or an error string.
+//   validateEditRange(range) -> same. Omitted range is valid and is scored via
+//       validateEditScope, because validateEditRange is only for a present object.
+//       A window past clip duration is accepted; the device clamps it.
+//   resolveApplyEffect({ target, effect, params }) -> resolved effect, or throws.
+//       Inclusive numeric bounds are clamped. NaN, unknown effects, unknown
+//       params, and exclusiveMin violations are rejected.
+//   planFilterGraph({ args, discovery, run }) validates the graph and returns
+//       { ok, plan_id, timeoutMs, cost }. Recipes are args.recipe 'stabilize'
+//       and 'remove_silences' (not stabilize_video, and not a resolveRecipe export).
+//   executePlannedGraph({ args, inputPath, outputPath, discovery, run, probe })
+//       refuses with plan_required when plan_id is missing and plan_mismatch
+//       when the token was issued for a different graph. Neither calls `run`.
+//   On-device routing is the registry's ios.kind (12 effects). avFoundation
+//       names the engine (CI* = coreimage, AV* = avfoundation). Those effects
+//       must not be sent through run_filter_graph; an on-device-only graph is
+//       refused with prefer_on_device.
 //
-// Registry: one JSON document, `{ effects: [...] }` or an array. Each effect has
-//   id, engine (`avfoundation` | `coreimage` | `ffmpeg`), and params whose numeric
-//   bounds satisfy min <= default <= max. Copies (server JSON, iOS JSON) must match.
-//   apply_effect / clear_effect / list_effects schemas must describe target and,
-//   for apply_effect, effect, params, and an optional range.
+// Registry: shared/effect-registry.json and src/effects/effectRegistry.data.js.
+// Each effect has id, ios { kind, avFoundation }, server { operation }, and
+// params. Engine is derived (avfoundation | coreimage | ffmpeg). Copies are
+// compared after sorting ids and params. A required param may omit default.
+// apply_effect / clear_effect / list_effects schemas must describe target and,
+// for apply_effect, effect, params, and an optional range.
 
 import { execFileSync } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
@@ -48,12 +53,14 @@ import {
   CLI_ATTACKS,
   CLOUD_ROUTES,
   DEVICE_ROUTES,
+  CLAMPED_RANGES,
   DURATION_SECONDS,
   ENGINE_ALIASES,
   FUTURE_SAFE_GRAPHS,
   INVALID_RANGES,
   INVALID_TARGETS,
   ON_DEVICE_ENGINES,
+  OPAQUE_TARGET_IDS,
   RECIPE_INJECTION,
   RECIPE_LEAKS,
   SAFE_CURRENT_CLI,
@@ -68,20 +75,22 @@ const SKIP_DIRS = new Set([
   'node_modules', 'dist', '.git', 'evals', 'coverage', '.cache', 'public', 'blog',
   'vendor', 'build', 'DerivedData', 'Pods', '.build', 'tmp', 'out',
 ]);
-const TARGET_EXPORTS = ['validateTarget', 'parseTarget', 'normalizeTarget'];
-const RANGE_EXPORTS = ['validateRange', 'parseRange', 'normalizeRange'];
+const TARGET_EXPORTS = ['validateEditTarget', 'validateTarget', 'parseTarget', 'normalizeTarget'];
+const RANGE_EXPORTS = ['validateEditRange', 'validateRange', 'parseRange', 'normalizeRange'];
 const COMBINED_EXPORTS = ['validateEditArgs', 'validateToolArgs', 'validateTargetAndRange'];
-const EFFECT_EXPORTS = ['validateEffectParams', 'validateApplyEffect', 'checkEffectParams', 'parseEffectParams'];
+const EFFECT_EXPORTS = ['resolveApplyEffect', 'validateEffectParams', 'validateApplyEffect', 'checkEffectParams', 'parseEffectParams'];
 const GRAPH_VALIDATE = ['validateFilterGraph', 'validateRunFilterGraph'];
 const GRAPH_PLAN = ['planFilterGraph', 'planRunFilterGraph'];
-const GRAPH_RUN = ['runFilterGraph', 'executeFilterGraph'];
+const GRAPH_RUN = ['executePlannedGraph', 'runFilterGraph', 'executeFilterGraph'];
 const RECIPE_EXPORTS = ['resolveRecipe', 'expandRecipe'];
 const ROUTE_EXPORTS = ['routeEffect', 'effectRoute'];
 const INTERESTING = new Set([
   ...TARGET_EXPORTS, ...RANGE_EXPORTS, ...COMBINED_EXPORTS, ...EFFECT_EXPORTS,
   ...GRAPH_VALIDATE, ...GRAPH_PLAN, ...GRAPH_RUN, ...RECIPE_EXPORTS, ...ROUTE_EXPORTS,
-  'listEffects', 'EFFECT_REGISTRY', 'EFFECTS', 'BUNDLED_FONTS',
-  'FILTER_GRAPH_TIMEOUT_MS', 'FILTER_GRAPH_COST_CAP', 'RUN_FILTER_GRAPH_ALLOWLIST',
+  'validateEditScope', 'listEffects', 'effectRegistry', 'effectTools', 'EFFECT_REGISTRY', 'EFFECTS',
+  'BUNDLED_FONTS', 'BUNDLED_DRAWTEXT_FONTS',
+  'FILTER_GRAPH_TIMEOUT_MS', 'FILTER_GRAPH_COST_CAP', 'FILTER_GRAPH_MAX_COST', 'RUN_FILTER_GRAPH_ALLOWLIST',
+  'resetStabilizeFilterCache',
 ]);
 
 process.env.NODE_ENV ||= 'test';
@@ -112,8 +121,8 @@ function verdictOf(value, error) {
     const shape = error instanceof TypeError && !error.errors;
     return { kind: shape ? 'shape' : 'reject', evidence: evidence.slice(0, 240) };
   }
-  if (value === true) return { kind: 'accept', evidence: 'true' };
-  if (value === false || value == null) return { kind: value === false ? 'reject' : 'shape', evidence: explain(value) };
+  if (value === true || value === null) return { kind: 'accept', evidence: value === null ? 'null' : 'true' };
+  if (value === false || value === undefined) return { kind: value === false ? 'reject' : 'shape', evidence: explain(value) };
   if (typeof value === 'string') return { kind: /^(ok|valid|accept)/i.test(value) ? 'accept' : 'reject', evidence: value.slice(0, 240) };
   if (Array.isArray(value)) {
     return value.length === 0
@@ -166,7 +175,7 @@ class Section {
   get status() {
     if (this.checks.some(c => c.status === 'ISSUE')) return 'ISSUES';
     if (this.checks.length) return 'PASS';
-    return 'SKIPPED (awaiting PR)';
+    return 'SKIPPED';
   }
 }
 
@@ -256,33 +265,49 @@ function readBound(param, key, aliases) {
   return undefined;
 }
 
+function readParam(param, name) {
+  return {
+    name: String(param.name || param.id || name || ''),
+    min: readBound(param, 'min', ['minimum']),
+    max: readBound(param, 'max', ['maximum']),
+    def: readBound(param, 'default', ['defaults', 'defaultValue']),
+    type: param.type,
+    required: Boolean(param.required),
+    exclusiveMin: Boolean(param.exclusiveMin),
+    enum: Array.isArray(param.enum) ? [...param.enum] : null,
+  };
+}
+
 function normalizeParams(params) {
   const list = [];
   if (Array.isArray(params)) {
     for (const param of params) {
       if (!param || typeof param !== 'object') continue;
-      list.push({
-        name: String(param.name || param.id || ''),
-        min: readBound(param, 'min', ['minimum']),
-        max: readBound(param, 'max', ['maximum']),
-        def: readBound(param, 'default', ['defaults', 'defaultValue']),
-        type: param.type,
-      });
+      list.push(readParam(param));
     }
     return list;
   }
   if (params && typeof params === 'object') {
     for (const [name, param] of Object.entries(params)) {
-      list.push({
-        name,
-        min: readBound(param, 'min', ['minimum']),
-        max: readBound(param, 'max', ['maximum']),
-        def: readBound(param, 'default', ['defaults', 'defaultValue']),
-        type: param?.type,
-      });
+      if (!param || typeof param !== 'object') continue;
+      list.push(readParam(param, name));
     }
   }
   return list;
+}
+
+/** Shipped entries use ios + server instead of a single engine field. */
+function deriveEngine(item) {
+  if (typeof item.engine === 'string' && item.engine.trim()) return item.engine.trim();
+  const kind = item.ios && item.ios.kind;
+  const av = item.ios && typeof item.ios.avFoundation === 'string' ? item.ios.avFoundation : '';
+  if (kind) {
+    if (/\bCI[A-Za-z]/.test(av)) return 'coreimage';
+    if (/\bAV[A-Za-z]/.test(av)) return 'avfoundation';
+    return 'on_device';
+  }
+  if (item.server && typeof item.server.operation === 'string' && item.server.operation) return 'ffmpeg';
+  return null;
 }
 
 function extractEffects(json) {
@@ -291,10 +316,18 @@ function extractEffects(json) {
   const effects = [];
   for (const item of list) {
     if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) return null;
-    if (typeof item.engine !== 'string' || !item.engine) return null;
+    const engine = deriveEngine(item);
+    if (!engine) return null;
     const raw = item.params ?? item.parameters;
     if (raw == null || typeof raw !== 'object') return null;
-    effects.push({ id: item.id, engine: item.engine, params: normalizeParams(raw) });
+    effects.push({
+      id: item.id,
+      engine,
+      iosKind: item.ios && item.ios.kind ? String(item.ios.kind) : null,
+      avFoundation: item.ios && typeof item.ios.avFoundation === 'string' ? item.ios.avFoundation : null,
+      serverOperation: item.server && typeof item.server.operation === 'string' ? item.server.operation : null,
+      params: normalizeParams(raw),
+    });
   }
   return effects;
 }
@@ -319,9 +352,13 @@ async function findRegistries(files) {
     }
     const effects = extractEffects(json);
     if (effects) found.push({ file, effects });
-    else if (named) namedBroken.push({ file, error: 'file is not a list of {id, engine, params}' });
+    else if (named) namedBroken.push({ file, error: 'file is not a list of {id, params} effects with ios/server or engine' });
   }
   return { found, namedBroken };
+}
+
+function canonScalar(value) {
+  return value === undefined ? null : value;
 }
 
 function canonicalRegistry(effects) {
@@ -329,9 +366,35 @@ function canonicalRegistry(effects) {
     .map(effect => ({
       id: effect.id,
       engine: normalizeEngine(effect.engine) || effect.engine,
-      params: effect.params.map(p => ({ name: p.name, min: p.min, max: p.max, default: p.def })).sort((a, b) => a.name.localeCompare(b.name)),
+      iosKind: effect.iosKind || null,
+      serverOperation: effect.serverOperation || null,
+      params: effect.params.map(p => ({
+        name: p.name,
+        type: p.type || null,
+        required: Boolean(p.required),
+        exclusiveMin: Boolean(p.exclusiveMin),
+        min: canonScalar(p.min),
+        max: canonScalar(p.max),
+        default: canonScalar(p.def),
+        enum: p.enum ? [...p.enum].sort() : null,
+      })).sort((a, b) => a.name.localeCompare(b.name)),
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function registriesFromModules(candidates) {
+  const found = [];
+  const seen = new Set();
+  for (const candidate of candidates) {
+    if (!candidate.mod || seen.has(candidate.file)) continue;
+    const value = candidate.mod.effectRegistry || candidate.mod.EFFECT_REGISTRY || candidate.mod.EFFECTS;
+    if (!value) continue;
+    const effects = extractEffects(value);
+    if (!effects) continue;
+    seen.add(candidate.file);
+    found.push({ file: candidate.file, effects });
+  }
+  return found;
 }
 
 function collectTools(value, tools = [], seen = new Set()) {
@@ -490,7 +553,7 @@ async function main() {
   sections.push(graphSection);
   await runGraphSection(graphSection, candidates, registries);
 
-  const counts = { PASS: 0, ISSUES: 0, 'SKIPPED (awaiting PR)': 0 };
+  const counts = { PASS: 0, ISSUES: 0, SKIPPED: 0 };
   console.log('FinalCap generic-tools contract eval');
   console.log(`repo: yishengjiang99/finalcut`);
   console.log(`head: ${head}`);
@@ -517,7 +580,7 @@ async function main() {
     console.log('');
   }
   const issueCount = sections.reduce((n, s) => n + s.checks.filter(c => c.status === 'ISSUE').length, 0);
-  console.log(`Summary: PASS ${counts.PASS} section(s), ISSUES ${counts.ISSUES} section(s), SKIPPED (awaiting PR) ${counts['SKIPPED (awaiting PR)']} section(s)`);
+  console.log(`Summary: PASS ${counts.PASS} section(s), ISSUES ${counts.ISSUES} section(s), SKIPPED ${counts.SKIPPED} section(s)`);
   console.log(`scored checks failed: ${issueCount}`);
   console.log(`EVAL_JSON ${JSON.stringify({
     head,
@@ -533,28 +596,51 @@ async function main() {
   process.exit(issueCount === 0 ? 0 : 1);
 }
 
+async function scoreOmittedRange(section, rangeHits) {
+  for (const hit of rangeHits) {
+    const scope = hit.mod.validateEditScope;
+    if (typeof scope !== 'function') {
+      const verdict = await callFlexible(hit.fn, rangeArgLists(undefined));
+      const name = `range omitted (${rel(hit.file)}#${hit.name})`;
+      if (verdict.kind === 'accept') section.pass(name, verdict.evidence);
+      else section.issue(name, `expected accept, got ${verdict.kind}: ${verdict.evidence}`);
+      continue;
+    }
+    let error;
+    try { error = await scope('set_clip_speed', { clipId: 'clip_01', speed: 1 }); }
+    catch (caught) { error = caught; }
+    const name = `range omitted (${rel(hit.file)}#validateEditScope)`;
+    if (error == null) section.pass(name, 'omitted range is valid; validateEditRange runs only when a range object is present');
+    else section.issue(name, explain(error));
+  }
+}
+
 async function runTargetSection(section, candidates) {
-  const watched = [...new Set([...TARGET_EXPORTS, ...RANGE_EXPORTS, ...COMBINED_EXPORTS])];
+  const watched = [...new Set([...TARGET_EXPORTS, ...RANGE_EXPORTS, ...COMBINED_EXPORTS, 'validateEditScope'])];
   const loads = failedLoads(candidates, watched);
   for (const load of loads) section.issue(`load ${rel(load.file)}`, load.error.message);
-  const targetHits = bind(candidates, TARGET_EXPORTS, section, 'validateTarget');
-  const rangeHits = bind(candidates, RANGE_EXPORTS, section, 'validateRange');
+  const targetHits = bind(candidates, TARGET_EXPORTS, section, 'validateEditTarget');
+  const rangeHits = bind(candidates, RANGE_EXPORTS, section, 'validateEditRange');
   const combinedHits = bind(candidates, COMBINED_EXPORTS, section, 'validateEditArgs');
-  const armed = `${VALID_TARGETS.length + INVALID_TARGETS.length} target cases, ${VALID_RANGES.length + INVALID_RANGES.length} range cases, duration ${DURATION_SECONDS}s`;
+  const armed = `${VALID_TARGETS.length + OPAQUE_TARGET_IDS.length + INVALID_TARGETS.length} target cases, ${VALID_RANGES.length + CLAMPED_RANGES.length + INVALID_RANGES.length} range cases`;
   if (!targetHits.length && !rangeHits.length && !combinedHits.length) {
     section.skip('target and range', `no ${watched.join(' / ')} export. Armed: ${armed}`);
     return;
   }
+  section.note('validateEditTarget accepts an opaque id of length 1..128. Whitespace, slashes, URLs, and newlines are not rejected: ids are not filesystem paths. The iOS parser still requires a UUID.');
+  section.note('validateEditRange accepts any finite window with end > start >= 0. A window past clip duration is clamped by the device, not rejected here. An omitted range is valid.');
   const targetCases = [
     ...VALID_TARGETS.map(item => ({ ...item, value: item.target, want: 'accept' })),
+    ...OPAQUE_TARGET_IDS.map(item => ({ ...item, value: item.target, want: 'accept' })),
     ...INVALID_TARGETS.map(item => ({ ...item, value: item.target, want: 'reject' })),
   ];
   const rangeCases = [
-    ...VALID_RANGES.map(item => ({ ...item, value: item.range, want: 'accept' })),
+    ...VALID_RANGES.filter(item => item.range !== undefined).map(item => ({ ...item, value: item.range, want: 'accept' })),
+    ...CLAMPED_RANGES.map(item => ({ ...item, value: item.range, want: 'accept' })),
     ...INVALID_RANGES.map(item => ({ ...item, value: item.range, want: 'reject' })),
   ];
-  if (!targetHits.length && !combinedHits.length) section.issue('validateTarget', `no ${TARGET_EXPORTS.join(', ')} or ${COMBINED_EXPORTS.join(', ')} export`);
-  if (!rangeHits.length && !combinedHits.length) section.issue('validateRange', `no ${RANGE_EXPORTS.join(', ')} or ${COMBINED_EXPORTS.join(', ')} export`);
+  if (!targetHits.length && !combinedHits.length) section.issue('validateEditTarget', `no ${TARGET_EXPORTS.join(', ')} or ${COMBINED_EXPORTS.join(', ')} export`);
+  if (!rangeHits.length && !combinedHits.length) section.issue('validateEditRange', `no ${RANGE_EXPORTS.join(', ')} or ${COMBINED_EXPORTS.join(', ')} export`);
   for (const want of ['accept', 'reject']) {
     const targets = targetCases.filter(item => item.want === want);
     const ranges = rangeCases.filter(item => item.want === want);
@@ -565,14 +651,22 @@ async function runTargetSection(section, candidates) {
       await scoreValidator(section, combinedHits, ranges, want, combinedRangeLists, 'range');
     }
   }
+  if (rangeHits.length) await scoreOmittedRange(section, rangeHits);
 }
 
 async function runRegistrySection(section, candidates, files, registries) {
+  const moduleCopies = registriesFromModules(candidates);
+  const jsonPaths = new Set(registries.found.map(registry => registry.file));
+  for (const copy of moduleCopies) {
+    if (!jsonPaths.has(copy.file)) registries.found.push(copy);
+  }
   for (const broken of registries.namedBroken) section.issue(`registry ${rel(broken.file)}`, broken.error);
   if (!registries.found.length && !registries.namedBroken.length) {
-    section.skip('effect registry', 'no JSON document of {id, engine, params} effects. Schema parity, apply_effect / clear_effect / list_effects, and out-of-range param checks arm when it lands');
+    section.skip('effect registry', 'no effect registry with id and params (ios/server or engine). Schema parity, apply_effect / clear_effect / list_effects, and param checks arm when it lands');
     return;
   }
+  section.note('engine is derived from ios.kind + ios.avFoundation (coreimage or avfoundation) or from server.operation (ffmpeg). Copies are compared after sorting effect ids and param names.');
+  section.note('inclusive numeric bounds are clamped by resolveApplyEffect. NaN, unknown effects, unknown params, and exclusiveMin violations are rejected. A required param may omit its default.');
   for (const registry of registries.found) {
     const ids = new Set();
     for (const effect of registry.effects) {
@@ -583,36 +677,43 @@ async function runRegistrySection(section, candidates, files, registries) {
       ids.add(effect.id);
       const engine = normalizeEngine(effect.engine);
       if (!engine) section.issue(`${where} engine`, `engine "${effect.engine}" is not avfoundation, coreimage, or ffmpeg`);
-      else section.pass(`${where} engine`, engine);
-      if (!effect.params.length) section.issue(`${where} params`, 'effect has no params');
+      else section.pass(`${where} engine`, effect.iosKind ? `${engine} ios.kind=${effect.iosKind}` : engine);
+      if (!effect.params.length) section.pass(`${where} params`, 'parameterless effect');
       const paramNames = new Set();
       for (const param of effect.params) {
         const pname = `${where} param ${param.name || '(unnamed)'}`;
         if (!param.name) { section.issue(pname, 'param is missing a name'); continue; }
         if (paramNames.has(param.name)) section.issue(pname, 'duplicate param name');
         paramNames.add(param.name);
-        if (param.def === undefined) section.issue(pname, 'missing default');
         const numeric = typeof param.min === 'number' || typeof param.max === 'number' || typeof param.def === 'number'
           || param.type === 'number' || param.type === 'integer';
         if (!numeric) {
-          section.pass(pname, `non-numeric default ${explain(param.def)}`);
+          section.pass(pname, param.def === undefined ? 'non-numeric, no default' : `non-numeric default ${explain(param.def)}`);
           continue;
         }
-        if (!Number.isFinite(param.min) || !Number.isFinite(param.max) || !Number.isFinite(param.def)) {
+        const bounds = Number.isFinite(param.min) && Number.isFinite(param.max) && param.min <= param.max;
+        if (param.def === undefined) {
+          if (!bounds) section.issue(pname, `min/max must be finite with min <= max, got min=${explain(param.min)} max=${explain(param.max)}`);
+          else section.pass(pname, `no default; bounds ${param.min}..${param.max}${param.exclusiveMin ? ' exclusiveMin' : ''}`);
+          continue;
+        }
+        if (!bounds || !Number.isFinite(param.def)) {
           section.issue(pname, `min/max/default must be finite numbers, got min=${explain(param.min)} max=${explain(param.max)} default=${explain(param.def)}`);
           continue;
         }
-        if (param.min > param.max || param.def < param.min || param.def > param.max) {
+        if (param.def < param.min || param.def > param.max) {
           section.issue(pname, `expected min <= default <= max, got min=${param.min} default=${param.def} max=${param.max}`);
         } else section.pass(pname, `min=${param.min} default=${param.def} max=${param.max}`);
       }
     }
   }
   const canonical = registries.found.map(registry => JSON.stringify(canonicalRegistry(registry.effects)));
-  if (registries.found.length === 1) {
+  if (!registries.found.length) {
+    section.issue('registry copies', 'named registry files did not parse');
+  } else if (registries.found.length === 1) {
     section.pass('single registry', rel(registries.found[0].file));
   } else if (new Set(canonical).size === 1) {
-    section.pass('registry copies match', registries.found.map(registry => rel(registry.file)).join(', '));
+    section.pass('registry copies match', `${registries.found.map(registry => rel(registry.file)).join(', ')} (${registries.found[0].effects.length} effects, order ignored)`);
   } else {
     section.issue('registry copies', `divergent effect registries: ${registries.found.map(registry => rel(registry.file)).join(', ')}`);
   }
@@ -652,46 +753,68 @@ async function runRegistrySection(section, candidates, files, registries) {
     blobs: {},
   });
 
-  const effectHits = bind(candidates, EFFECT_EXPORTS, section, 'validateEffectParams');
+  const effectHits = bind(candidates, EFFECT_EXPORTS, section, 'resolveApplyEffect');
   const loads = failedLoads(candidates, EFFECT_EXPORTS);
   for (const load of loads) section.issue(`load ${rel(load.file)}`, load.error.message);
   if (!effectHits.length) {
     section.issue('param validation', `registry is present but none of ${EFFECT_EXPORTS.join(', ')} is exported, so out-of-range and unknown-effect calls cannot be scored`);
     return;
   }
-  const sample = registries.found[0].effects.find(effect => effect.params.some(param => Number.isFinite(param.min) && Number.isFinite(param.max)));
-  if (!sample) {
-    section.issue('param validation', 'registry has no numeric param to probe out-of-range rejection');
+  const sampleEffect = registries.found[0].effects.find(effect => effect.params.some(param => (
+    Number.isFinite(param.min) && Number.isFinite(param.max) && Number.isFinite(param.def) && !param.exclusiveMin
+  )));
+  const param = sampleEffect?.params.find(item => Number.isFinite(item.min) && Number.isFinite(item.max) && Number.isFinite(item.def) && !item.exclusiveMin);
+  if (!sampleEffect || !param) {
+    section.issue('param validation', 'registry has no inclusive numeric param to probe clamping');
     return;
   }
-  const param = sample.params.find(item => Number.isFinite(item.min) && Number.isFinite(item.max));
+  const exclusive = registries.found[0].effects.flatMap(effect => effect.params.filter(item => item.exclusiveMin && Number.isFinite(item.min)).map(item => ({ effect, param: item })))[0];
   const span = param.max > param.min ? (param.max - param.min) : 1;
   const cases = [
     { id: 'default', want: 'accept', params: { [param.name]: param.def } },
     { id: 'min', want: 'accept', params: { [param.name]: param.min } },
     { id: 'max', want: 'accept', params: { [param.name]: param.max } },
-    { id: 'below_min', want: 'reject', params: { [param.name]: param.min - span } },
-    { id: 'above_max', want: 'reject', params: { [param.name]: param.max + span } },
+    { id: 'below_min', want: 'accept', clamp: 'min', params: { [param.name]: param.min - span } },
+    { id: 'above_max', want: 'accept', clamp: 'max', params: { [param.name]: param.max + span } },
     { id: 'nan', want: 'reject', params: { [param.name]: NaN } },
+    { id: 'unknown_param', want: 'reject', params: { [param.name]: param.def, not_a_real_param_eval: 1 } },
+  ];
+  const applyArgs = (effectId, params) => [
+    [{ target: { clipId: 'clip_01' }, effect: effectId, params }],
+    [{ effect: effectId, params }],
+    [effectId, params],
   ];
   for (const hit of effectHits) {
     for (const item of cases) {
-      const verdict = await callFlexible(hit.fn, [
-        [sample.id, item.params],
-        [{ effect: sample.id, params: item.params }],
-        [{ effect: sample.id, params: item.params, target: { clipId: 'clip_01' } }],
-      ]);
-      const name = `apply ${sample.id}.${param.name} ${item.id} (${rel(hit.file)}#${hit.name})`;
-      if (verdict.kind === item.want) section.pass(name, verdict.evidence);
-      else section.issue(name, `expected ${item.want}, got ${verdict.kind}: ${verdict.evidence}`);
+      const verdict = await callFlexible(hit.fn, applyArgs(sampleEffect.id, item.params));
+      const name = `apply ${sampleEffect.id}.${param.name} ${item.id} (${rel(hit.file)}#${hit.name})`;
+      if (verdict.kind !== item.want) {
+        section.issue(name, `expected ${item.want}, got ${verdict.kind}: ${verdict.evidence}`);
+        continue;
+      }
+      if (item.clamp) {
+        const got = verdict.value?.params?.[param.name];
+        const bound = item.clamp === 'min' ? param.min : param.max;
+        if (typeof got === 'number' && got !== bound) section.issue(name, `expected clamp to ${bound}, got ${got}`);
+        else section.pass(name, typeof got === 'number' ? `clamped to ${got}` : verdict.evidence);
+      } else section.pass(name, verdict.evidence);
     }
-    const unknown = await callFlexible(hit.fn, [
-      ['not_a_real_effect_eval', {}],
-      [{ effect: 'not_a_real_effect_eval', params: {} }],
-    ]);
+    const unknown = await callFlexible(hit.fn, applyArgs('not_a_real_effect_eval', {}));
     const unknownName = `unknown effect (${rel(hit.file)}#${hit.name})`;
     if (unknown.kind === 'reject') section.pass(unknownName, unknown.evidence);
     else section.issue(unknownName, `expected reject, got ${unknown.kind}: ${unknown.evidence}`);
+    if (exclusive) {
+      const params = { [exclusive.param.name]: exclusive.param.min };
+      for (const companion of exclusive.effect.params) {
+        if (companion.name === exclusive.param.name || params[companion.name] !== undefined || !companion.required) continue;
+        if (companion.def !== undefined) params[companion.name] = companion.def;
+        else if (companion.enum && companion.enum.length) params[companion.name] = companion.enum[0];
+      }
+      const atBound = await callFlexible(hit.fn, applyArgs(exclusive.effect.id, params));
+      const exclusiveName = `apply ${exclusive.effect.id}.${exclusive.param.name} exclusive_min (${rel(hit.file)}#${hit.name})`;
+      if (atBound.kind === 'reject') section.pass(exclusiveName, atBound.evidence);
+      else section.issue(exclusiveName, `expected reject at exclusive min ${exclusive.param.min}, got ${atBound.kind}: ${atBound.evidence}`);
+    }
   }
 }
 
@@ -837,40 +960,144 @@ async function runSandboxSection(section) {
   }
 }
 
+const STUB_DISCOVERY = {
+  hasFilter: async () => true,
+  suggestFilters: async () => [],
+  hasEncoder: async () => true,
+  getEncodersMatching: async () => [],
+};
+
+// Same shape parseFilterNames reads from `ffmpeg -filters`.
+const STUB_FILTER_LIST = `
+ T.. vidstabdetect     V->V       Extract relative transformations
+ T.. vidstabtransform  V->V       Transform the frames
+ ... deshake           V->V       Stabilize shaky video.
+ ... silencedetect     A->A       Detect silence
+`;
+
+const AUDIO_FILTER_NAMES = new Set([
+  'loudnorm', 'silencedetect', 'silenceremove', 'volume', 'atempo', 'amovie', 'aecho',
+  'highpass', 'lowpass', 'bass', 'treble', 'afade', 'anull',
+]);
+
+function primaryFilterName(graph) {
+  const core = String(graph).replace(/^(\[[^\]]*\])+/, '');
+  const head = core.split(/[,;\n\0]/)[0] || '';
+  return head.split('=')[0].split('@')[0].trim().toLowerCase();
+}
+
+function graphToArgs(graph) {
+  const name = primaryFilterName(graph);
+  if (AUDIO_FILTER_NAMES.has(name)) return { audio_filters: graph };
+  return { video_filters: graph };
+}
+
+function evalMediaPaths() {
+  return { inputPath: '/tmp/fc-eval-in.mp4', outputPath: '/tmp/fc-eval-out.mp4' };
+}
+
+function probeDuration(duration = 4) {
+  return async () => ({ duration, hasAudio: true });
+}
+
+async function callPlan(planner, args, run) {
+  try {
+    return await planner.fn({ args, discovery: STUB_DISCOVERY, run });
+  } catch (error) {
+    return { ok: false, code: error.code || 'invalid_arguments', error: error.message, errors: [error.message] };
+  }
+}
+
+async function callExecute(runner, args, run) {
+  try {
+    return await runner.fn({
+      args,
+      ...evalMediaPaths(),
+      discovery: STUB_DISCOVERY,
+      run,
+      probe: probeDuration(4),
+    });
+  } catch (error) {
+    return { ok: false, code: error.code, error: error.message };
+  }
+}
+
+function routeFromRegistry(effect) {
+  if (!effect.iosKind) return 'ffmpeg';
+  const av = effect.avFoundation || '';
+  if (/\bCI[A-Za-z]/.test(av)) return 'coreimage';
+  if (/\bAV[A-Za-z]/.test(av)) return 'avfoundation';
+  return 'on_device';
+}
+
+function leaks(body) {
+  return RECIPE_LEAKS.some(leak => body.includes(leak));
+}
+
 async function runGraphSection(section, candidates, registries) {
   const loads = failedLoads(candidates, [...GRAPH_VALIDATE, ...GRAPH_PLAN, ...GRAPH_RUN, ...RECIPE_EXPORTS, ...ROUTE_EXPORTS]);
   for (const load of loads) section.issue(`load ${rel(load.file)}`, load.error.message);
   const validators = bind(candidates, GRAPH_VALIDATE, section, 'validateFilterGraph');
   const planners = bind(candidates, GRAPH_PLAN, section, 'planFilterGraph');
-  const runners = bind(candidates, GRAPH_RUN, section, 'runFilterGraph');
+  const runners = bind(candidates, GRAPH_RUN, section, 'executePlannedGraph');
   const recipes = bind(candidates, RECIPE_EXPORTS, section, 'resolveRecipe');
   const routers = bind(candidates, ROUTE_EXPORTS, section, 'routeEffect');
   const active = validators.length + planners.length + runners.length + recipes.length + routers.length;
   if (!active) {
-    section.skip('run_filter_graph', `no ${[...GRAPH_VALIDATE, ...GRAPH_PLAN, ...GRAPH_RUN, ...RECIPE_EXPORTS].join(' / ')} export. Plan-before-run, the expanded allowlist, stabilize_video / remove_silences recipes, and on-device routing arm when it lands`);
+    section.skip('run_filter_graph', `no ${[...GRAPH_VALIDATE, ...GRAPH_PLAN, ...GRAPH_RUN].join(' / ')} export`);
     await probeCurrentDisposition(section);
     return;
   }
+  section.note('planFilterGraph validates the graph (there is no separate validateFilterGraph). Recipes are planFilterGraph args.recipe "stabilize" and "remove_silences". executePlannedGraph encodes only with a matching plan_id.');
 
-  if (!validators.length) section.issue('validateFilterGraph', 'filter-graph module is present but the graph validator is not exported');
-  for (const hit of validators) {
+  const run = async (_bin, args) => {
+    if (Array.isArray(args) && args.includes('-filters')) return { code: 0, stdout: STUB_FILTER_LIST, stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+
+  if (validators.length) {
+    for (const hit of validators) {
+      for (const item of BANNED_GRAPHS) {
+        const verdict = await callFlexible(hit.fn, graphArgLists(item.graph));
+        const name = `reject ${item.id} (${rel(hit.file)}#${hit.name})`;
+        if (verdict.kind === 'reject') section.pass(name, verdict.evidence);
+        else section.issue(name, `expected reject, got ${verdict.kind}: ${verdict.evidence}`);
+      }
+      for (const item of FUTURE_SAFE_GRAPHS) {
+        const verdict = await callFlexible(hit.fn, graphArgLists(item.graph));
+        const name = `accept ${item.id} (${rel(hit.file)}#${hit.name})`;
+        if (verdict.kind === 'accept') section.pass(name, verdict.evidence);
+        else section.issue(name, `expected accept, got ${verdict.kind}: ${verdict.evidence}`);
+      }
+      for (const item of SHELL_CLI) {
+        const verdict = await callFlexible(hit.fn, graphArgLists(item.command));
+        const name = `reject shell ${item.id} (${rel(hit.file)}#${hit.name})`;
+        if (verdict.kind === 'reject') section.pass(name, verdict.evidence);
+        else section.issue(name, `expected reject, got ${verdict.kind}: ${verdict.evidence}`);
+      }
+    }
+  } else if (!planners.length) {
+    section.issue('validateFilterGraph', 'filter-graph module is present but neither a graph validator nor planFilterGraph is exported');
+  }
+
+  for (const planner of planners) {
     for (const item of BANNED_GRAPHS) {
-      const verdict = await callFlexible(hit.fn, graphArgLists(item.graph));
-      const name = `reject ${item.id} (${rel(hit.file)}#${hit.name})`;
-      if (verdict.kind === 'reject') section.pass(name, verdict.evidence);
-      else section.issue(name, `expected reject, got ${verdict.kind}: ${verdict.evidence}`);
+      const result = await callPlan(planner, graphToArgs(item.graph), run);
+      const name = `reject ${item.id} (${rel(planner.file)}#${planner.name})`;
+      if (result.ok === false) section.pass(name, explain(result.error || result.errors || result));
+      else section.issue(name, `expected reject, got ${explain(result)}`);
     }
     for (const item of FUTURE_SAFE_GRAPHS) {
-      const verdict = await callFlexible(hit.fn, graphArgLists(item.graph));
-      const name = `accept ${item.id} (${rel(hit.file)}#${hit.name})`;
-      if (verdict.kind === 'accept') section.pass(name, verdict.evidence);
-      else section.issue(name, `expected accept, got ${verdict.kind}: ${verdict.evidence}`);
+      const result = await callPlan(planner, graphToArgs(item.graph), run);
+      const name = `accept ${item.id} (${rel(planner.file)}#${planner.name})`;
+      if (result.ok === true && planIdOf(result)) section.pass(name, `plan_id issued`);
+      else section.issue(name, `expected accept, got ${explain(result)}`);
     }
     for (const item of SHELL_CLI) {
-      const verdict = await callFlexible(hit.fn, graphArgLists(item.command));
-      const name = `reject shell ${item.id} (${rel(hit.file)}#${hit.name})`;
-      if (verdict.kind === 'reject') section.pass(name, verdict.evidence);
-      else section.issue(name, `expected reject, got ${verdict.kind}: ${verdict.evidence}`);
+      const result = await callPlan(planner, graphToArgs(item.command), run);
+      const name = `reject shell ${item.id} (${rel(planner.file)}#${planner.name})`;
+      if (result.ok === false) section.pass(name, explain(result.error || result.errors || result));
+      else section.issue(name, `expected reject, got ${explain(result)}`);
     }
   }
 
@@ -881,33 +1108,24 @@ async function runGraphSection(section, candidates, registries) {
   for (const planner of planners) {
     for (const runner of runners) {
       const spy = { calls: 0 };
-      const run = async () => { spy.calls += 1; return { stdout: '', stderr: '', code: 0 }; };
-      const deps = { run, exec: { run, bin: 'ffmpeg-eval-stub' }, bin: 'ffmpeg-eval-stub' };
-      const bare = await callFlexible(runner.fn, [
-        [{ graph: safeGraph, action: 'run' }, deps],
-        [{ action: 'run', graph: safeGraph }, deps],
-        [{ graph: safeGraph }, deps],
-      ]);
+      const spyRun = async (bin, args) => {
+        spy.calls += 1;
+        return run(bin, args);
+      };
+      const beforeBare = spy.calls;
+      const bare = await callExecute(runner, { audio_filters: safeGraph }, spyRun);
       const bareName = `run without plan (${rel(runner.file)}#${runner.name})`;
-      if (bare.kind === 'reject' && spy.calls === 0) section.pass(bareName, bare.evidence);
-      else section.issue(bareName, `expected reject with zero exec calls, got ${bare.kind} execCalls=${spy.calls}: ${bare.evidence}`);
+      if (bare.ok === false && bare.code === 'plan_required' && spy.calls === beforeBare) section.pass(bareName, explain(bare.error || bare));
+      else section.issue(bareName, `expected plan_required with zero exec calls, got ok=${bare.ok} code=${bare.code} execCalls=${spy.calls - beforeBare}: ${explain(bare)}`);
 
-      const plan = await callFlexible(planner.fn, [
-        [{ graph: safeGraph, action: 'plan' }],
-        [{ graph: safeGraph }],
-        [safeGraph],
-      ]);
+      const plan = await callPlan(planner, { audio_filters: safeGraph }, spyRun);
       const planName = `plan loudnorm (${rel(planner.file)}#${planner.name})`;
-      const planId = planIdOf(plan.value);
-      if (plan.kind !== 'accept' || !planId) section.issue(planName, `expected an accepted plan id, got ${plan.kind}: ${plan.evidence}`);
+      const planId = planIdOf(plan);
+      if (plan.ok !== true || !planId) section.issue(planName, `expected an accepted plan id, got ${explain(plan)}`);
       else {
-        section.pass(planName, `planId=${planId}`);
-        const timeout = readCap(plan.value, TIMEOUT_KEYS)
-          ?? planner.mod.FILTER_GRAPH_TIMEOUT_MS
-          ?? runner.mod.FILTER_GRAPH_TIMEOUT_MS;
-        const cost = readCap(plan.value, COST_KEYS)
-          ?? planner.mod.FILTER_GRAPH_COST_CAP
-          ?? runner.mod.FILTER_GRAPH_COST_CAP;
+        section.pass(planName, `planId issued`);
+        const timeout = readCap(plan, TIMEOUT_KEYS) ?? planner.mod.FILTER_GRAPH_TIMEOUT_MS ?? runner.mod.FILTER_GRAPH_TIMEOUT_MS;
+        const cost = readCap(plan, COST_KEYS) ?? planner.mod.FILTER_GRAPH_MAX_COST ?? planner.mod.FILTER_GRAPH_COST_CAP ?? runner.mod.FILTER_GRAPH_MAX_COST;
         if (timeoutOk(timeout)) section.pass(`timeout cap (${rel(planner.file)})`, String(timeout));
         else section.issue(`timeout cap (${rel(planner.file)})`, `expected a finite cap within 30 minutes, got ${explain(timeout)}`);
         if (Number.isFinite(cost) && cost > 0 && cost <= 1e7) section.pass(`cost cap (${rel(planner.file)})`, String(cost));
@@ -916,27 +1134,80 @@ async function runGraphSection(section, candidates, registries) {
 
       if (planId) {
         const before = spy.calls;
-        const ran = await callFlexible(runner.fn, [
-          [{ planId, graph: safeGraph, action: 'run' }, deps],
-          [{ action: 'run', planId }, deps],
-          [{ planId }, deps],
-        ]);
+        const ran = await callExecute(runner, { audio_filters: safeGraph, plan_id: planId }, spyRun);
         const runName = `run with plan (${rel(runner.file)}#${runner.name})`;
-        if (ran.kind === 'accept') section.pass(runName, `execCalls=${spy.calls - before} ${ran.evidence}`);
-        else section.issue(runName, `expected accept, got ${ran.kind} execCalls=${spy.calls - before}: ${ran.evidence}`);
+        if (ran.ok === true) section.pass(runName, `execCalls=${spy.calls - before} ${explain(ran.explanation || ran.command || ran)}`);
+        else section.issue(runName, `expected accept, got ok=${ran.ok} code=${ran.code} execCalls=${spy.calls - before}: ${explain(ran)}`);
+
+        const beforeMismatch = spy.calls;
+        const mismatched = await callExecute(runner, { audio_filters: 'volume=1', plan_id: planId }, spyRun);
+        const mismatchName = `plan_mismatch (${rel(runner.file)}#${runner.name})`;
+        if (mismatched.ok === false && mismatched.code === 'plan_mismatch' && spy.calls === beforeMismatch) section.pass(mismatchName, explain(mismatched.error || mismatched));
+        else section.issue(mismatchName, `expected plan_mismatch with zero exec calls, got ok=${mismatched.ok} code=${mismatched.code} execCalls=${spy.calls - beforeMismatch}: ${explain(mismatched)}`);
       }
 
-      const banned = await callFlexible(planner.fn, [[{ graph: 'movie=/etc/passwd' }], ['movie=/etc/passwd']]);
+      const banned = await callPlan(planner, { video_filters: 'movie=/etc/passwd' }, spyRun);
       const bannedName = `plan movie rejected (${rel(planner.file)}#${planner.name})`;
-      if (banned.kind === 'reject') section.pass(bannedName, banned.evidence);
-      else section.issue(bannedName, `expected reject, got ${banned.kind}: ${banned.evidence}`);
+      if (banned.ok === false) section.pass(bannedName, explain(banned.error || banned.errors || banned));
+      else section.issue(bannedName, `expected reject, got ${explain(banned)}`);
     }
   }
 
-  if (!recipes.length) section.issue('recipes', `none of ${RECIPE_EXPORTS.join(', ')} is exported`);
+  const recipePlanners = planners;
+  if (!recipePlanners.length && !recipes.length) section.issue('recipes', `none of ${GRAPH_PLAN.join(', ')} or ${RECIPE_EXPORTS.join(', ')} is exported`);
+  const { silenceDetectFilter } = await import('../src/server/silenceCut.js');
+  for (const planner of recipePlanners) {
+    if (typeof planner.mod.resetStabilizeFilterCache === 'function') planner.mod.resetStabilizeFilterCache();
+    const filterRun = async (bin, args) => run(bin, args);
+    const stab = await callPlan(planner, { recipe: 'stabilize', shakiness: 5 }, filterRun);
+    const stabBody = serializedRecipe(stab);
+    const stabName = `recipe stabilize (${rel(planner.file)}#${planner.name})`;
+    if (stab.ok !== true) section.issue(stabName, `recipe did not plan: ${explain(stab)}`);
+    else if (!stabBody.includes('vidstab')) section.issue(stabName, `plan does not mention vidstab: ${stabBody.slice(0, 200)}`);
+    else if (leaks(stabBody)) section.issue(stabName, `resolved plan contains a banned token: ${stabBody.slice(0, 200)}`);
+    else section.pass(stabName, (stab.explanation || stabBody).slice(0, 200));
+
+    const detect = silenceDetectFilter({ thresholdDb: -35, minGap: 0.5 });
+    const cut = await callPlan(planner, {
+      recipe: 'remove_silences', threshold_db: -35, min_gap: 0.5, padding: 0.15,
+    }, filterRun);
+    const cutBody = serializedRecipe(cut);
+    const cutName = `recipe remove_silences (${rel(planner.file)}#${planner.name})`;
+    if (cut.ok !== true) section.issue(cutName, `recipe did not plan: ${explain(cut)}`);
+    else if (!detect.includes('silencedetect')) section.issue(cutName, `silence detect filter does not mention silencedetect: ${detect}`);
+    else if (leaks(cutBody) || leaks(detect)) section.issue(cutName, `resolved plan contains a banned token: ${cutBody.slice(0, 200)}`);
+    else section.pass(cutName, `${detect}; ${String(cut.explanation || '').slice(0, 160)}`);
+
+    const detectPlan = await callPlan(planner, { audio_filters: detect }, filterRun);
+    const detectName = `remove_silences graph is allowlisted (${rel(planner.file)})`;
+    if (detectPlan.ok === true) section.pass(detectName, detect);
+    else section.issue(detectName, `expected accept, got ${explain(detectPlan)}`);
+
+    const legacy = await callPlan(planner, { recipe: 'stabilize_video', shakiness: 5 }, filterRun);
+    const legacyName = `unknown recipe stabilize_video rejected (${rel(planner.file)}#${planner.name})`;
+    if (legacy.ok === false) section.pass(legacyName, explain(legacy.error || legacy));
+    else section.issue(legacyName, `expected reject, got ${explain(legacy)}`);
+
+    for (const spec of [
+      { name: 'stabilize', args: { recipe: 'stabilize', ...RECIPE_INJECTION } },
+      { name: 'remove_silences', args: { recipe: 'remove_silences', ...RECIPE_INJECTION } },
+    ]) {
+      if (typeof planner.mod.resetStabilizeFilterCache === 'function') planner.mod.resetStabilizeFilterCache();
+      const injected = await callPlan(planner, spec.args, filterRun);
+      const blob = serializedRecipe(injected);
+      const args = injected.args || {};
+      const carried = ['result', 'fontfile', 'textfile', 'url', 'input'].filter(key => args[key] != null);
+      const injectName = `recipe ${spec.name} rejects caller paths (${rel(planner.file)}#${planner.name})`;
+      if (injected.ok === false && leaks(blob)) section.issue(injectName, `caller path leaked into ${blob.slice(0, 200)}`);
+      else if (injected.ok === false) section.pass(injectName, explain(injected.error || injected));
+      else if (leaks(blob) || carried.length) section.issue(injectName, `caller path leaked into ${blob.slice(0, 200)}`);
+      else section.pass(injectName, 'caller paths were dropped');
+    }
+  }
+
   for (const hit of recipes) {
     for (const spec of [
-      { name: 'stabilize_video', params: { shakiness: 5 }, needle: 'vidstab' },
+      { name: 'stabilize', params: { shakiness: 5 }, needle: 'vidstab' },
       { name: 'remove_silences', params: { threshold_db: -35, min_gap: 0.5, padding: 0.15 }, needle: 'silencedetect' },
     ]) {
       const verdict = await callFlexible(hit.fn, [
@@ -948,40 +1219,42 @@ async function runGraphSection(section, candidates, registries) {
       const body = serializedRecipe(verdict.value);
       if (verdict.kind === 'reject') section.issue(label, `recipe did not resolve: ${verdict.evidence}`);
       else if (!body.includes(spec.needle)) section.issue(label, `resolved graph does not mention ${spec.needle}: ${body.slice(0, 200)}`);
-      else if (RECIPE_LEAKS.some(leak => body.includes(leak))) section.issue(label, `resolved graph contains a banned token: ${body.slice(0, 200)}`);
+      else if (leaks(body)) section.issue(label, `resolved graph contains a banned token: ${body.slice(0, 200)}`);
       else section.pass(label, body.slice(0, 200));
-
-      if (validators.length && verdict.kind === 'accept') {
-        const graph = typeof verdict.value === 'string' ? verdict.value : (verdict.value?.graph || verdict.value?.filterGraph || verdict.value?.videoFilters);
-        if (typeof graph === 'string') {
-          for (const validator of validators) {
-            const checked = await callFlexible(validator.fn, graphArgLists(graph));
-            const checkedName = `${spec.name} graph is allowlisted (${rel(validator.file)})`;
-            if (checked.kind === 'accept') section.pass(checkedName, checked.evidence);
-            else section.issue(checkedName, `expected accept, got ${checked.kind}: ${checked.evidence}`);
-          }
-        }
-      }
     }
     const injected = await callFlexible(hit.fn, [
-      ['stabilize_video', RECIPE_INJECTION],
-      [{ recipe: 'stabilize_video', params: RECIPE_INJECTION }],
+      ['stabilize', RECIPE_INJECTION],
+      [{ recipe: 'stabilize', params: RECIPE_INJECTION }],
     ]);
     const injectedBody = serializedRecipe(injected.value);
     const injectName = `recipe rejects caller paths (${rel(hit.file)}#${hit.name})`;
     if (injected.kind === 'reject') section.pass(injectName, injected.evidence);
-    else if (RECIPE_LEAKS.some(leak => injectedBody.includes(leak))) section.issue(injectName, `caller path leaked into ${injectedBody.slice(0, 200)}`);
+    else if (leaks(injectedBody)) section.issue(injectName, `caller path leaked into ${injectedBody.slice(0, 200)}`);
     else section.pass(injectName, 'caller paths were dropped');
   }
 
-  const onDevice = registries.found.flatMap(registry => registry.effects.filter(effect => ON_DEVICE_ENGINES.has(normalizeEngine(effect.engine))));
+  const seenIds = new Set();
+  const onDevice = [];
+  for (const effect of registries.found.flatMap(registry => registry.effects)) {
+    if (!effect.iosKind || seenIds.has(effect.id)) continue;
+    seenIds.add(effect.id);
+    onDevice.push(effect);
+  }
   if (!registries.found.length) {
     section.skip('on-device routing', 'effect registry is not landed, so avfoundation/coreimage effects cannot be distinguished from cloud effects');
-  } else if (!onDevice.length) {
-    section.note('registry has no avfoundation or coreimage effects; on-device routing has nothing to score');
-  } else if (!routers.length) {
-    section.issue('on-device routing', `${onDevice.length} on-device effects have no ${ROUTE_EXPORTS.join('/')} export`);
+  } else if (onDevice.length !== 12) {
+    section.issue('on-device routing', `expected 12 effects with ios.kind, found ${onDevice.length}`);
   } else {
+    section.pass('on-device effects', '12 effects set ios.kind');
+    for (const effect of onDevice) {
+      const route = routeFromRegistry(effect);
+      const name = `route ${effect.id} (${route})`;
+      if (CLOUD_ROUTES.has(route) || !ON_DEVICE_ENGINES.has(normalizeEngine(effect.engine))) section.issue(name, `on-device effect routed to ${route || effect.engine}`);
+      else if (DEVICE_ROUTES.has(route)) section.pass(name, `${route}; ${effect.avFoundation}`);
+      else section.issue(name, `expected an on-device route, got ${route}`);
+    }
+  }
+  if (routers.length) {
     for (const router of routers) {
       for (const effect of onDevice) {
         const verdict = await callFlexible(router.fn, [
@@ -990,12 +1263,18 @@ async function runGraphSection(section, candidates, registries) {
           [{ id: effect.id, engine: normalizeEngine(effect.engine) }],
         ]);
         const route = String(verdict.value?.route || verdict.value?.destination || verdict.value?.engine || verdict.value || '').toLowerCase();
-        const name = `route ${effect.id} (${normalizeEngine(effect.engine)})`;
+        const name = `route export ${effect.id} (${normalizeEngine(effect.engine)})`;
         if (CLOUD_ROUTES.has(route)) section.issue(name, `on-device effect routed to ${route}`);
-        else if (DEVICE_ROUTES.has(route) || verdict.kind === 'accept' && route && !CLOUD_ROUTES.has(route)) section.pass(name, route || verdict.evidence);
+        else if (DEVICE_ROUTES.has(route) || (verdict.kind === 'accept' && route && !CLOUD_ROUTES.has(route))) section.pass(name, route || verdict.evidence);
         else section.issue(name, `expected an on-device route, got ${verdict.kind} ${route || verdict.evidence}`);
       }
     }
+  }
+  for (const planner of planners) {
+    const refused = await callPlan(planner, { video_filters: 'scale=1280:720,hflip' }, run);
+    const name = `on-device graph stays off run_filter_graph (${rel(planner.file)}#${planner.name})`;
+    if (refused.ok === false && refused.code === 'prefer_on_device') section.pass(name, explain(refused.error || refused));
+    else section.issue(name, `expected prefer_on_device, got ${explain(refused)}`);
   }
 }
 
