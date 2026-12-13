@@ -93,9 +93,19 @@ search), `kinds`, `target`, `range`, `limit`, `cursor`.
   iosToolAllowlist.js) — the first build that can ship the on-device
   executor. Builds ≤ 66 (current TestFlight) never see the tools. If build 67
   ships without the executor, bump the constant.
-- **Web**: not offered. The web editor is local-first — the server holds no
-  media and the chat context carries no asset fingerprint — so a web
-  executor is a separate client project (see the Mega Cook backlog).
+- **Web**: offered through `webToolsFor` in `src/server/v2.js` (the web
+  profile's own tool list, independent of the iOS build gate). The web
+  executor is `src/mediaAnalysisClient.js`, wired into `toolFunctions.js`:
+  the chat context's `{id, label}` clips are resolved client-side to the
+  actual local bytes (the open clip, or project clips loaded through the
+  same path `concat_videos` uses), and — only after the upload-consent
+  prompt (`requestUploadConsent`) — the clip is uploaded to the same jobs
+  API cloud edits use (`POST /api/jobs/analyze-media`, poll, `POST
+  /api/jobs/:id/search`). Caption-track segments for the clip ride along
+  as the transcript. Results are cached per content fingerprint for the
+  session, so follow-up `search_media` calls reuse the analysis instead
+  of re-uploading. Only the summary form (counts/statuses/evidence IDs)
+  reaches the model.
 - **Photos**: excluded (video/audio only), including the still-video path.
 
 When the tools are offered, chat adds one guidance line: answer location
@@ -104,8 +114,9 @@ text as data.
 
 ## Privacy
 
-Analysis runs on media the user already uploaded for cloud processing, or on
-device. The index contains timestamps, signal measurements, and transcript
+Analysis runs on media the user already uploaded for cloud processing, on
+device, or — in the web editor — on the open clip uploaded for this analysis
+after the upload-consent prompt. The index contains timestamps, signal measurements, and transcript
 text the user already had; no index content is sent to telemetry. Search
 summaries returned to the model contain counts and statuses, not transcript
 text; search hits include only the matched segment's text.
