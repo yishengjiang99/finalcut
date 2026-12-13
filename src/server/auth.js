@@ -449,7 +449,7 @@ router.get('/auth/google/callback',
 // it, and it carries no subscription or Stripe state. The token is never logged.
 export const SANDBOX_USER_EMAIL = 'sandbox@muse.test';
 
-router.get('/sandbox-login', apiLimiter, async (req, res) => {
+router.get('/auth/sandbox-login', apiLimiter, async (req, res) => {
   const expected = process.env.FINALCAP_SANDBOX_TOKEN || '';
   const presented = typeof req.query.token === 'string' ? req.query.token : '';
   const presentedBuf = Buffer.from(presented);

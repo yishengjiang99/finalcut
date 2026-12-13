@@ -1,5 +1,5 @@
 // @vitest-environment node
-// GET /sandbox-login: token-gated E2E sandbox sign-in. Exists only while
+// GET /auth/sandbox-login: token-gated E2E sandbox sign-in. Exists only while
 // FINALCAP_SANDBOX_TOKEN is set; otherwise (and on any token mismatch) it 404s.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 
@@ -56,9 +56,9 @@ function get(pathname) {
   return realFetch(`${base}${pathname}`, { redirect: 'manual' });
 }
 
-describe('GET /sandbox-login', () => {
+describe('GET /auth/sandbox-login', () => {
   it('404s while FINALCAP_SANDBOX_TOKEN is unset, without touching the user store', async () => {
-    const res = await get(`/sandbox-login?token=${TOKEN}`);
+    const res = await get(`/auth/sandbox-login?token=${TOKEN}`);
     expect(res.status).toBe(404);
     expect(db.findUserByEmail).not.toHaveBeenCalled();
     expect(db.createUser).not.toHaveBeenCalled();
@@ -67,9 +67,9 @@ describe('GET /sandbox-login', () => {
 
   it('404s on a wrong or absent token while the token is set', async () => {
     process.env.FINALCAP_SANDBOX_TOKEN = TOKEN;
-    expect((await get('/sandbox-login?token=wrong-token-of-wrong-length')).status).toBe(404);
-    expect((await get(`/sandbox-login?token=${TOKEN}x`)).status).toBe(404);
-    expect((await get('/sandbox-login')).status).toBe(404);
+    expect((await get('/auth/sandbox-login?token=wrong-token-of-wrong-length')).status).toBe(404);
+    expect((await get(`/auth/sandbox-login?token=${TOKEN}x`)).status).toBe(404);
+    expect((await get('/auth/sandbox-login')).status).toBe(404);
     expect(db.findUserByEmail).not.toHaveBeenCalled();
     expect(loggedInUser).toBeNull();
   });
@@ -77,7 +77,7 @@ describe('GET /sandbox-login', () => {
   it('signs in the existing sandbox user and redirects to the app on a token match', async () => {
     process.env.FINALCAP_SANDBOX_TOKEN = TOKEN;
     db.findUserByEmail.mockResolvedValue({ ...SANDBOX_USER });
-    const res = await get(`/sandbox-login?token=${TOKEN}`);
+    const res = await get(`/auth/sandbox-login?token=${TOKEN}`);
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/');
     expect(db.findUserByEmail).toHaveBeenCalledWith(SANDBOX_USER_EMAIL);
@@ -89,7 +89,7 @@ describe('GET /sandbox-login', () => {
     process.env.FINALCAP_SANDBOX_TOKEN = TOKEN;
     db.findUserByEmail.mockResolvedValue(null);
     db.createUser.mockResolvedValue({ ...SANDBOX_USER });
-    const res = await get(`/sandbox-login?token=${TOKEN}`);
+    const res = await get(`/auth/sandbox-login?token=${TOKEN}`);
     expect(res.status).toBe(302);
     expect(db.createUser).toHaveBeenCalledWith({
       email: SANDBOX_USER_EMAIL,
