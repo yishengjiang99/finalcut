@@ -14,14 +14,14 @@ FinalCap is built by Yisheng Jiang (GrepAwk). It is free to try, with a paid pla
 
 ## Key pages
 
-- [FinalCap home: edit video by describing it, no upload](https://grepawk.com/): the browser editor and landing page.
+- [FinalCap home: edit video by describing it, no upload to edit](https://grepawk.com/): the browser editor and landing page. Edits run in the browser; media analysis (scenes, silences, black frames, loudness) runs on the server and only after the editor shows an upload prompt and the user agrees.
 - [About FinalCap](https://grepawk.com/about): what FinalCap is, how it works, its privacy model, and who built it.
 - [Edit video without uploading](https://grepawk.com/edit-video-without-uploading): how private, no-upload editing works and what data leaves the device.
 - [Add subtitles to a video](https://grepawk.com/add-subtitles): auto captions burned in, or SRT and VTT files, without uploading the video.
 - [Translate subtitles](https://grepawk.com/translate-subtitles): bilingual captions with the translation on top and the original below.
 - [Add lyrics to a video](https://grepawk.com/add-lyrics-to-video): lyric captions with a translation under each line.
 - [How FinalCap turns plain-English requests into FFmpeg edits](https://grepawk.com/blog/finalcap-plain-english-ffmpeg-edits): the architecture: the model picks a tool, it does not write video, and FFmpeg runs in the browser.
-- [FinalCap vs CapCut](https://grepawk.com/finalcap-vs-capcut): chat editing with no upload, compared honestly with CapCut's timeline, templates and cloud web editor.
+- [FinalCap vs CapCut](https://grepawk.com/finalcap-vs-capcut): chat editing that runs in the browser, compared honestly with CapCut's timeline, templates and cloud web editor.
 - [FinalCap vs Descript](https://grepawk.com/finalcap-vs-descript): private chat editing with on-device captions, compared with Descript's cloud transcription and transcript editing.
 - [FinalCap privacy policy](https://grepawk.com/legal/privacy.html): exactly what is sent, what stays on the device, and what asks first.
 - [FinalCap for iPhone](https://apps.apple.com/us/app/finalcap-ai-video-editor/id6815060815): the same chat-to-edit workflow on iPhone, with edits applied on the phone.
@@ -30,5 +30,5 @@ FinalCap is built by Yisheng Jiang (GrepAwk). It is free to try, with a paid pla
 
 - Does FinalCap upload your video? No. For normal edits the video file is not uploaded; FFmpeg runs in the browser and the file stays on the device.
 - How do captions work without uploading? A Whisper speech model runs in the browser (WebGPU or WebAssembly) and transcribes the audio on the device.
-- What does the AI see? The typed request and up to four small still frames from the video. It never receives the video file to plan an edit.
+- What does the AI see? The typed request and up to four small still frames from the video. It never receives the video file to plan an edit. When the user approves a media analysis, our server measures the clip (scenes, silences, black frames, loudness) and the AI answers from those measurements, with timestamps.
 - Is FinalCap free? It is free to try, including a sample video with no sign-in. Editing your own videos uses a paid plan.
