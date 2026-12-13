@@ -105,6 +105,16 @@ export const EFFECT_REGISTRY_MIN_BUILD = 65;
  */
 export const EDIT_PLAN_MIN_BUILD = 66;
 
+/**
+ * First FinalCap-iOS build whose chat executor can run analyze_media and
+ * search_media (Phase A media index; definitions in mediaAnalysisTools.js,
+ * contract in docs/api/MEDIA_ANALYSIS.md). Latest successful ios-testflight
+ * run on main was 66 (2026-12-13). The server contract ships ahead of the
+ * on-device executor: if build 67 ships without the executor, bump this —
+ * no shipped build may be offered a tool it cannot run.
+ */
+export const MEDIA_ANALYSIS_MIN_BUILD = 67;
+
 /** Inclusive range that ends the build before the effect registry ships. */
 const untilEffectRegistry = (minBuild) => Object.freeze({ minBuild, maxBuild: EFFECT_REGISTRY_MIN_BUILD - 1 });
 
@@ -207,6 +217,9 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   seek_playhead: TIMELINE_TOOLS_MIN_BUILD,
   // Read the spoken words into chat. Does not burn captions. See iosSpeechTools.js.
   read_speech: READ_SPEECH_MIN_BUILD,
+  // Read-only media index: analyze once, then search evidence. See mediaAnalysisTools.js.
+  analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
+  search_media: MEDIA_ANALYSIS_MIN_BUILD,
   // Cloud jobs on the shipped TestFlight binaries (62, and 63 in flight).
   // Build RUN_FILTER_GRAPH_MIN_BUILD runs these as run_filter_graph recipes instead.
   stabilize_video: { minBuild: CLOUD_MEDIA_EDITS_MIN_BUILD, maxBuild: RUN_FILTER_GRAPH_MIN_BUILD - 1 },

@@ -50,6 +50,7 @@ import { CAPTION_STYLE_GUIDANCE } from '../lyricShared.js';
 import { issueTurnToken, turnIdFor } from './turnToken.js';
 import { filterToolsForUserAgent, EFFECT_REGISTRY_MIN_BUILD, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
+import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
 import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 import { RUN_FILTER_GRAPH_GUIDANCE, runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
@@ -558,6 +559,10 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   }
   if (editPlanOffered && !profile && !(project && timelineToolsOffered)) {
     contextLines.push(EDIT_PLAN_PROMPT);
+  }
+  // Evidence-grounded media questions, only when the analysis tools are offered.
+  if (offeredTools.some(t => t.function.name === ANALYZE_MEDIA_TOOL_NAME)) {
+    contextLines.push(MEDIA_ANALYSIS_GUIDANCE);
   }
   if (roundCapReached) {
     contextLines.push(toolRoundStopMessage(roundBudget));

@@ -8,6 +8,7 @@ import { withEditScope } from './editTarget.js';
 import { IOS_TIMELINE_TOOLS, IOS_TIMELINE_TOOL_MEDIA_TYPES } from './iosTimelineTools.js';
 import { IOS_LEGACY_EFFECT_TOOLS } from './iosLegacyEffectTools.js';
 import { IOS_SPEECH_TOOLS, READ_SPEECH_TOOL_NAME } from './iosSpeechTools.js';
+import { MEDIA_ANALYSIS_TOOLS, MEDIA_ANALYSIS_TOOL_NAMES } from './mediaAnalysisTools.js';
 import { HEAVY_EDIT_TOOL_NAMES, IOS_HEAVY_EDIT_TOOLS } from './iosHeavyEdits.js';
 import { filterToolsForUserAgent, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
 import { ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
@@ -41,6 +42,7 @@ const EFFECT_TOOLS = new Set(['apply_effect', 'clear_effect', 'list_effects']);
 /** Which media types each tool accepts. */
 export function mediaTypesForTool(name) {
   if (name === 'run_edit_plan') return ['video', 'image', 'audio'];
+  if (MEDIA_ANALYSIS_TOOL_NAMES.includes(name)) return ['video', 'audio'];
   if (Object.prototype.hasOwnProperty.call(IOS_TIMELINE_TOOL_MEDIA_TYPES, name)) return [...IOS_TIMELINE_TOOL_MEDIA_TYPES[name]];
   if (Object.prototype.hasOwnProperty.call(IOS_GROUPED_TOOL_MEDIA_TYPES, name)) return [...IOS_GROUPED_TOOL_MEDIA_TYPES[name]];
   if (EFFECT_TOOLS.has(name)) return ['video', 'image', 'audio'];
@@ -76,6 +78,7 @@ const VIDEOS_ONLY_SUFFIX = /(?: Videos only — not supported for photos\.| Vide
 function isStillVideoAnnotatable(name) {
   if (!name || PHOTO_AND_VIDEO_TOOLS.has(name) || PHOTO_ONLY_TOOLS.has(name) || EFFECT_TOOLS.has(name)) return false;
   if (name === FFMPEG_CLI_TOOL_NAME || name === RUN_FILTER_GRAPH_TOOL_NAME || name === READ_SPEECH_TOOL_NAME) return false;
+  if (MEDIA_ANALYSIS_TOOL_NAMES.includes(name)) return false;
   if (HEAVY_EDIT_TOOL_NAMES.includes(name)) return false;
   if (Object.prototype.hasOwnProperty.call(IOS_TIMELINE_TOOL_MEDIA_TYPES, name)) return false;
   return true;
@@ -102,7 +105,7 @@ export function offeredToolsFor({ userAgent, mediaType } = {}) {
   // Grouped effect tools gain optional target + range on the copy the model
   // sees. The source definitions stay equal to the build-11 proposal.
   const candidates = isIos
-    ? [...shared, ...IOS_LEGACY_EFFECT_TOOLS, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
+    ? [...shared, ...IOS_LEGACY_EFFECT_TOOLS, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...MEDIA_ANALYSIS_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
     : shared;
   if (supportsStillVideoFromPhotos(userAgent) && mediaType === 'image') {
     const timeline = new Set(IOS_TIMELINE_TOOLS.map(t => t.function.name));
@@ -110,8 +113,9 @@ export function offeredToolsFor({ userAgent, mediaType } = {}) {
       filterToolsForUserAgent(
         candidates.filter(t => {
           const n = t?.function?.name;
-          // A photo has no speech to read. Captions still promote it to a still video.
+          // A photo has no speech to read and no timeline to analyze. Captions still promote it to a still video.
           return n && n !== FFMPEG_CLI_TOOL_NAME && n !== RUN_FILTER_GRAPH_TOOL_NAME && n !== READ_SPEECH_TOOL_NAME
+            && !MEDIA_ANALYSIS_TOOL_NAMES.includes(n)
             && !HEAVY_EDIT_TOOL_NAMES.includes(n) && !timeline.has(n);
         }),
         userAgent,
