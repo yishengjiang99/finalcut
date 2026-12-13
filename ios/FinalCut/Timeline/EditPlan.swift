@@ -51,12 +51,12 @@ enum EditPlan {
         return text.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
     }
 
-    static func parseSteps(_ args: [String: JSONValue]) -> Result<[EditPlanStep], String> {
+    static func parseSteps(_ args: [String: JSONValue]) -> Result<[EditPlanStep], EditPlanError> {
         guard let raw = args["steps"]?.arrayValue, !raw.isEmpty else {
-            return .failure("steps must be an array of 1 to \(maxSteps) edits")
+            return .failure(.message("steps must be an array of 1 to \(maxSteps) edits"))
         }
         if raw.count > maxSteps {
-            return .failure("steps allows at most \(maxSteps) edits")
+            return .failure(.message("steps allows at most \(maxSteps) edits"))
         }
         var steps: [EditPlanStep] = []
         var seen = Set<String>()
@@ -65,14 +65,14 @@ enum EditPlan {
                   let id = object["id"]?.stringValue, !id.isEmpty,
                   let tool = object["tool"]?.stringValue, !tool.isEmpty,
                   let arguments = object["arguments"]?.objectValue else {
-                return .failure("steps[\(index)] needs id, tool, and arguments")
+                return .failure(.message("steps[\(index)] needs id, tool, and arguments"))
             }
-            if seen.contains(id) { return .failure("duplicate step id \(id)") }
+            if seen.contains(id) { return .failure(.message("duplicate step id \(id)")) }
             seen.insert(id)
             steps.append(EditPlanStep(id: id, tool: tool, arguments: arguments))
         }
-        if let order = durationOrderIssue(steps) { return .failure(order) }
-        if let refs = forwardRefIssue(steps) { return .failure(refs) }
+        if let order = durationOrderIssue(steps) { return .failure(.message(order)) }
+        if let refs = forwardRefIssue(steps) { return .failure(.message(refs)) }
         return .success(steps)
     }
 

@@ -19,9 +19,9 @@ final class EditPlanTests: XCTestCase {
     }
 
     func testParseRefAndResolveStepFields() throws {
-        XCTAssertEqual(EditPlan.parseRef("$s1.rightClipId")?.step, "s1")
-        XCTAssertEqual(EditPlan.parseRef("$s1.rightClipId")?.field, "rightClipId")
-        XCTAssertEqual(EditPlan.parseRef("$s2.clipId")?.field, "clipId")
+        XCTAssertEqual(EditPlan.parseRef("$s1.rightClipId")?.step, Optional("s1"))
+        XCTAssertEqual(EditPlan.parseRef("$s1.rightClipId")?.field, Optional("rightClipId"))
+        XCTAssertEqual(EditPlan.parseRef("$s2.clipId")?.field, Optional("clipId"))
         XCTAssertNil(EditPlan.parseRef("clip-2"))
         XCTAssertNil(EditPlan.parseRef("use $s1.clipId later"))
 
@@ -40,15 +40,15 @@ final class EditPlanTests: XCTestCase {
 
         XCTAssertThrowsError(try EditPlan.resolve(
             .string("$s2.clipId"), outputs: outputs, priorIDs: ["s1"], allIDs: ["s1", "s2"])) { error in
-            XCTAssertEqual((error as? EditPlanError)?.text.contains("has not run yet"), true)
+            XCTAssertTrue(((error as? EditPlanError)?.text.contains("has not run yet")) == true)
         }
         XCTAssertThrowsError(try EditPlan.resolve(
             .string("$missing.clipId"), outputs: outputs, priorIDs: ["s1"], allIDs: ["s1"])) { error in
-            XCTAssertEqual((error as? EditPlanError)?.text.contains("unknown step"), true)
+            XCTAssertTrue(((error as? EditPlanError)?.text.contains("unknown step")) == true)
         }
         XCTAssertThrowsError(try EditPlan.resolve(
             .string("$s1.nope"), outputs: outputs, priorIDs: ["s1"], allIDs: ["s1"])) { error in
-            XCTAssertEqual((error as? EditPlanError)?.text.contains("did not produce"), true)
+            XCTAssertTrue(((error as? EditPlanError)?.text.contains("did not produce")) == true)
         }
     }
 
@@ -152,10 +152,10 @@ final class EditPlanTests: XCTestCase {
                 ]),
             ]),
         ]
-        guard case .failure(let message) = EditPlan.parseSteps(args) else {
+        guard case .failure(let error) = EditPlan.parseSteps(args) else {
             return XCTFail("expected the order error")
         }
-        XCTAssertTrue(message.contains("changes duration after range edit"))
+        XCTAssertTrue(error.text.contains("changes duration after range edit"))
     }
 
     func testFreshMutationStateAndConflictSnapshot() throws {

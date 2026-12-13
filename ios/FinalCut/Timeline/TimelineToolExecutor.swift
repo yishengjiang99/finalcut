@@ -498,8 +498,8 @@ extension EditorViewModel {
         let parsed = EditPlan.parseSteps(args)
         let steps: [EditPlanStep]
         switch parsed {
-        case .failure(let message):
-            return failure("invalid_arguments", output: ["message": .string(message)])
+        case .failure(let error):
+            return failure("invalid_arguments", output: ["message": .string(error.text)])
         case .success(let value):
             steps = value
         }
