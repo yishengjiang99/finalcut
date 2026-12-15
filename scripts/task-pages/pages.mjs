@@ -157,7 +157,7 @@ export const pages = [
       'For normal edits, your video file is not uploaded, and FinalCap asks before uploading anything.',
     ],
     faq: [
-      ['Does FinalCap upload my video?', 'No, not for normal edits. The video file stays on your device and FFmpeg runs the edit in your browser. FinalCap asks for explicit confirmation before any media upload, and the only routine exception is lyric captions, which send the audio track (never the video) after you agree.'],
+      ['Does FinalCap upload my video?', 'No, not for normal edits. The video file stays on your device and FFmpeg runs the edit in your browser. FinalCap asks for explicit confirmation before any media upload, and the only routine exceptions are lyric captions, which send the audio track (never the video) after you agree, and media analysis, which uploads the clip to our server for measurement after you agree.'],
       ['What does the AI see?', 'Your typed request and up to four small still frames from the video, so it can plan the edit. It never receives the video file, and it can only choose from the edits FinalCap knows how to run, with the parameters those edits accept.'],
       ['How do captions work without uploading?', 'A Whisper speech model downloads once, runs in your browser (WebGPU or WebAssembly) and transcribes the audio on your device. Translating the captions sends only the caption text to the server.'],
       ['What if an edit cannot run in my browser?', 'FinalCap asks before uploading anything to do that step on the server. If you say no, the edit does not run that way; for captions you can take the SRT and VTT subtitle files instead of a burned-in video.'],
@@ -203,7 +203,7 @@ export const pages = [
       'FinalCap does not upload your video file for normal edits. That is the core constraint the product is built around.',
       'What is sent is small and named: your typed request and up to four small still frames to plan an edit, and caption text when you ask for a translation.',
       'Captions are transcribed by default with Whisper running on your device, so the audio is not uploaded for transcription.',
-      'If a step cannot run on your device, FinalCap asks for explicit confirmation before uploading any media, and lyric captions send only the audio track.',
+      'If a step cannot run on your device, FinalCap asks for explicit confirmation before uploading any media. Lyric captions send only the audio track, and media analysis uploads the clip to our server for measurement — both only after you agree.',
       'For normal edits, your video file is not uploaded, and FinalCap asks before uploading anything.',
     ],
     faq: [

@@ -1,6 +1,6 @@
 // Server-side ad conversions (X Conversions API + Reddit Conversions API v3). One module, two callers:
-//  1. forwardConversion(): FinalCut web telemetry events, from POST /api/telemetry. No client pixels: the
-//     site serves COEP require-corp for ffmpeg wasm, so third-party pixel scripts are avoided.
+//  1. forwardConversion(): FinalCut web telemetry events, from POST /api/telemetry. Conversions are
+//     forwarded server-side so they count even when a browser pixel is blocked or absent.
 //     Env: X_ADS_PIXEL_ID, X_ADS_EVENT_IDS, REDDIT_ADS_PIXEL_ID, REDDIT_ADS_EVENTS, REDDIT_ADS_TEST_ID.
 //     Fire-and-forget: never throws and never awaits on the request path.
 //  2. sendConversion(): Stripe purchases / trial starts (music, compose), from the Stripe webhook, so they

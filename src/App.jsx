@@ -1274,8 +1274,8 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         </nav>
         <div className="spacer"></div>
         {onDevice && (
-          <div className="status-pill device-badge" title="Edits run in this browser with FFmpeg (WebAssembly). Your video is not sent to our servers.">
-            🔒 Processed on your device, nothing uploaded
+          <div className="status-pill device-badge" title="Edits run in this browser with FFmpeg (WebAssembly). Analysis and other server steps ask before uploading.">
+            🔒 Edits processed on your device
           </div>
         )}
         <div className="status-pill">

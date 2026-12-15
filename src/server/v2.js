@@ -241,7 +241,7 @@ export const searchCapabilitiesToolDefinition = {
 };
 
 export const WEB_EXECUTION_INSTRUCTIONS =
-  'Tool calls in this conversation run in the user\'s browser with FFmpeg (WebAssembly); the media never leaves their device. ' +
+  'Tool calls in this conversation run in the user\'s browser with FFmpeg (WebAssembly); media is uploaded only for steps the user explicitly agrees to (e.g. media analysis). ' +
   'Each tool result arrives as a role "tool" message whose content is JSON: ' +
   '{ ok, error?, message?, executedOn: "browser"|"server", output?: { type, duration, width, height, fps, hasAudio, sizeBytes } }. ' +
   'If ok is false, explain the error or try an alternative; do not repeat the same failing call. ' +

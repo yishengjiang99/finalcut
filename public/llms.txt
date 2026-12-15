@@ -28,7 +28,7 @@ FinalCap is built by Yisheng Jiang (GrepAwk). It is free to try, with a paid pla
 
 ## Common questions
 
-- Does FinalCap upload your video? No. For normal edits the video file is not uploaded; FFmpeg runs in the browser and the file stays on the device.
+- Does FinalCap upload your video? Not to edit. For normal edits the video file is not uploaded; FFmpeg runs in the browser and the file stays on the device. Media analysis is the exception: it runs on our server, only after an upload prompt you agree to.
 - How do captions work without uploading? A Whisper speech model runs in the browser (WebGPU or WebAssembly) and transcribes the audio on the device.
 - What does the AI see? The typed request and up to four small still frames from the video. It never receives the video file to plan an edit. When the user approves a media analysis, our server measures the clip (scenes, silences, black frames, loudness) and the AI answers from those measurements, with timestamps.
 - Is FinalCap free? It is free to try, including a sample video with no sign-in. Editing your own videos uses a paid plan.
