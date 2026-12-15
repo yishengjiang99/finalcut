@@ -118,3 +118,19 @@ YouTube changes break extractors regularly and updates must be deliberate.
 - Missing/broken binary behavior: the endpoint answers
   `503 youtube_audio_unavailable`; the client reports the failure in chat and
   applies nothing. Nothing else on the server depends on yt-dlp.
+- **Deno (JS runtime):** yt-dlp 2026.x deprecates extraction without a JavaScript
+  runtime (EJS). Deno 2.9.9 is installed at `/usr/local/bin/deno` on the server
+  (from the official GitHub release zip); yt-dlp finds it on PATH automatically.
+  Not strictly required today, but keep it when updating the box.
+- **Datacenter-IP bot wall (observed 2026-12-15):** YouTube answers most videos
+  from this server's IP with `Sign in to confirm you're not a bot`, across every
+  yt-dlp player client tried (default, web, ios, android, tv, visionos, mweb,
+  web_embedded). A minority of videos still extract anonymously (e.g.
+  `dQw4w9WgXcQ` via the visionos client + m3u8). A bgutil PO-token provider was
+  stood up and tested the same day: yt-dlp loaded the plugin but never requested
+  a token on these paths, and fetches kept failing — it was removed again, so do
+  not re-add it without new evidence it helps here. The endpoint classifies the
+  refusal explicitly ("YouTube refused the download from our server (sign-in
+  check) — try a different video") so users are not told the fetch merely
+  "failed". Passing account cookies would lift the wall but is deliberately not
+  done (credential + account risk on a shared production box).
