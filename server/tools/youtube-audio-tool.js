@@ -99,8 +99,19 @@ function classifyYtDlpFailure(res) {
   if (res.spawnError) return unavailable();
   if (res.timedOut) return fetchFailed('Reading that YouTube video timed out');
   const text = `${res.stderr || ''}\n${res.stdout || ''}`;
-  if (/video unavailable|private video|has been removed|no longer available|account associated with this video has been terminated/i.test(text)) {
+  // yt-dlp's real phrasings: "This video is unavailable", "Video unavailable",
+  // "This video is private", "Private video", "... has been removed ...".
+  // (The bare "video unavailable" alternative alone misses the common
+  // "This video is unavailable" sentence, which used to fall through to the
+  // generic 502 and read like a server failure.)
+  if (/video (?:is )?unavailable|(?:this )?video is private|private video|has been removed|no longer available|account associated with this video has been terminated/i.test(text)) {
     return new YouTubeAudioError('youtube_video_unavailable', 404, 'That YouTube video is unavailable');
+  }
+  // YouTube sometimes refuses anonymous downloads from server IPs outright
+  // ("Sign in to confirm you're not a bot", age sign-in). Say so plainly
+  // instead of the generic fetch failure.
+  if (/sign in to confirm|not a bot|confirm your age|age[- ]restricted|login required/i.test(text)) {
+    return fetchFailed('YouTube refused the download from our server (sign-in check) — try a different video');
   }
   return fetchFailed();
 }

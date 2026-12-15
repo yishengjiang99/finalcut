@@ -159,6 +159,27 @@ describe('fetchYouTubeAudio', () => {
       .rejects.toMatchObject({ code: 'youtube_video_unavailable', status: 404 });
   });
 
+  it('maps yt-dlp\'s "This video is unavailable" sentence to 404 (production phrasing)', async () => {
+    // Exact stderr yt-dlp 2026.10.21 prints for a removed/private/dead id —
+    // the wording that used to fall through to the generic 502.
+    const { run } = makeRun({ metaError: `ERROR: [youtube] ${ID}: This video is unavailable` });
+    await expect(fetchYouTubeAudio({ url: WATCH }, deps(run)))
+      .rejects.toMatchObject({ code: 'youtube_video_unavailable', status: 404 });
+  });
+
+  it('maps a private video to 404 youtube_video_unavailable', async () => {
+    const { run } = makeRun({ metaError: `ERROR: [youtube] ${ID}: This video is private` });
+    await expect(fetchYouTubeAudio({ url: WATCH }, deps(run)))
+      .rejects.toMatchObject({ code: 'youtube_video_unavailable', status: 404 });
+  });
+
+  it('names the sign-in check when YouTube refuses server downloads', async () => {
+    const { run } = makeRun({ metaError: `ERROR: [youtube] ${ID}: Sign in to confirm you're not a bot. This helps protect our community.` });
+    const err = await fetchYouTubeAudio({ url: WATCH }, deps(run)).catch(e => e);
+    expect(err).toMatchObject({ code: 'youtube_fetch_failed', status: 502 });
+    expect(err.message).toMatch(/sign-in check/);
+  });
+
   it('maps other yt-dlp failures to 502 youtube_fetch_failed', async () => {
     const { run } = makeRun({ metaError: 'ERROR: Unable to download webpage: HTTP Error 503' });
     await expect(fetchYouTubeAudio({ url: WATCH }, deps(run)))
