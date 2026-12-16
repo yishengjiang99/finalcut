@@ -335,7 +335,7 @@ function withWebSoundtrackRange(tool) {
             type: 'number',
             description: 'Length of the soundtrack range in seconds, starting at start_offset (e.g. 20 for "the first 20 seconds"). Default: from start_offset to the end of the track.',
             minimum: 0,
-            exclusiveMinimum: true,
+            exclusiveMinimum: 0,
             maximum: 600,
           },
         },
