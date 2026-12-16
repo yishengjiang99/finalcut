@@ -115,6 +115,15 @@ export const EDIT_PLAN_MIN_BUILD = 66;
  */
 export const MEDIA_ANALYSIS_MIN_BUILD = 67;
 
+/**
+ * First FinalCap-iOS build whose chat executor runs make_highlight_reel:
+ * on-device scoring (motion, faces, audio energy, scene changes, plus a
+ * stored media index when analyze_media has one) assembled as one
+ * run_edit_plan undo. The next TestFlight is 67. Builds through 66 are
+ * not offered the tool.
+ */
+export const HIGHLIGHT_REEL_MIN_BUILD = 67;
+
 /** Inclusive range that ends the build before the effect registry ships. */
 const untilEffectRegistry = (minBuild) => Object.freeze({ minBuild, maxBuild: EFFECT_REGISTRY_MIN_BUILD - 1 });
 
@@ -220,6 +229,7 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   // Read-only media index: analyze once, then search evidence. See mediaAnalysisTools.js.
   analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
+  make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
   // Cloud jobs on the shipped TestFlight binaries (62, and 63 in flight).
   // Build RUN_FILTER_GRAPH_MIN_BUILD runs these as run_filter_graph recipes instead.
   stabilize_video: { minBuild: CLOUD_MEDIA_EDITS_MIN_BUILD, maxBuild: RUN_FILTER_GRAPH_MIN_BUILD - 1 },

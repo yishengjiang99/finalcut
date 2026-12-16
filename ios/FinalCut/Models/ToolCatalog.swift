@@ -108,6 +108,8 @@ enum ToolCatalog {
         "set_project_canvas": ["width", "height"],
         "batch_timeline_edits": ["operations"],
         "run_edit_plan": ["steps"],
+        // On-device highlight reel (build 67+). Scored and assembled in HighlightReelExecutor.
+        "make_highlight_reel": [],
         "select_timeline_clip": [],
         "seek_playhead": ["seconds"],
         "apply_color_filter": ["filter"],
@@ -286,6 +288,9 @@ enum ToolCatalog {
             return .ffmpegCli(arguments: arguments)
         case "lyric_captions":
             // Runs through `NativeToolParser` → `EditorViewModel.runLyricCaptions` (never the video upload path).
+            return .reject(error: "unsupported_on_device")
+        case "make_highlight_reel":
+            // Scored on device and assembled as one run_edit_plan. Never uploaded.
             return .reject(error: "unsupported_on_device")
         default:
             return .serverJob(operation: serverOperation[tool] ?? tool, args: arguments)
