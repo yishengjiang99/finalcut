@@ -19,6 +19,7 @@ export const DURATION_CHANGING_TOOLS = Object.freeze(new Set([
 /** Cloud jobs. They run before a plan, never inside the on-device transaction. */
 export const CLOUD_PLAN_TOOLS = Object.freeze(new Set([
   'remove_silences', 'stabilize_video', 'run_filter_graph', 'ffmpeg_cli', 'run_ffmpeg', 'search_capabilities',
+  'reframe_video',
 ]));
 
 /** Reads and view queries. They are not edits, so they are not plan steps. */
