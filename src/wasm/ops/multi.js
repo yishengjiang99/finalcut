@@ -118,10 +118,11 @@ export function buildConcatArgs(clips = [], { output, threads } = {}) {
  * video's length instead of cutting the video where the track ends. With none of them set the
  * argv is exactly what add_audio_track has always produced.
  */
-export function buildAddAudioTrackArgs({ mode = 'replace', volume = 1, startOffset = 0, originalVolume, padToVideoEnd = false } = {}, { video, audio, output, sourceHasAudio }) {
+export function buildAddAudioTrackArgs({ mode = 'replace', volume = 1, startOffset = 0, duration, originalVolume, padToVideoEnd = false } = {}, { video, audio, output, sourceHasAudio }) {
   if (mode !== 'replace' && mode !== 'mix') throw new OpArgsError('Mode must be either "replace" or "mix"');
   if (typeof volume !== 'number' || Number.isNaN(volume) || volume < 0 || volume > 2) throw new OpArgsError('Volume must be between 0.0 and 2.0');
   if (typeof startOffset !== 'number' || Number.isNaN(startOffset) || startOffset < 0) throw new OpArgsError('startOffset must be a number >= 0');
+  if (duration !== undefined && (typeof duration !== 'number' || Number.isNaN(duration) || duration <= 0)) throw new OpArgsError('duration must be a number > 0');
   if (originalVolume !== undefined && (typeof originalVolume !== 'number' || Number.isNaN(originalVolume) || originalVolume < 0 || originalVolume > 1)) throw new OpArgsError('originalVolume must be between 0.0 and 1.0');
   const mix = mode === 'mix' && sourceHasAudio;
   const newChain = `[1:a]volume=${volume}${padToVideoEnd && !mix ? ',apad' : ''}[newaudio]`;
@@ -133,7 +134,10 @@ export function buildAddAudioTrackArgs({ mode = 'replace', volume = 1, startOffs
     graph = newChain.replace('[newaudio]', '[outaudio]');
   }
   const seek = startOffset > 0 ? ['-ss', String(startOffset)] : [];
-  return [...HEAD, '-i', video, ...seek, '-i', audio, '-filter_complex', graph, '-map', '0:v:0', '-map', '[outaudio]', '-c:v', 'copy', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', output];
+  // A range on the soundtrack: -t as an input option reads only that much of the audio
+  // (counted from the -ss point). Reading past the end of the track is harmless.
+  const limit = duration !== undefined ? ['-t', String(duration)] : [];
+  return [...HEAD, '-i', video, ...seek, ...limit, '-i', audio, '-filter_complex', graph, '-map', '0:v:0', '-map', '[outaudio]', '-c:v', 'copy', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', output];
 }
 
 // ASS colour format is &HAABBGGRR. Alignment 2 = bottom centre, 8 = top centre.

@@ -41,6 +41,9 @@ enum ToolCatalog {
         "audio_silence_remove": [],
         "audio_pan": ["pan"],
         "resize_video_preset": ["preset"],
+        // Subject-tracked crop to 9:16, 1:1, or 4:5. The executor analyzes
+        // with Vision, then renders through the server when Cloud processing is on.
+        "reframe_video": ["preset"],
         "adjust_brightness": ["brightness"],
         "adjust_hue": ["degrees"],
         "adjust_saturation": ["saturation"],
@@ -169,7 +172,7 @@ enum ToolCatalog {
         "resize_video", "crop_video", "rotate_video", "flip_video_horizontal", "flip_video_vertical",
         "add_text", "adjust_brightness", "adjust_contrast", "adjust_hue", "adjust_saturation",
         "apply_color_filter", "convert_image_format",
-        "apply_effect", "clear_effect", "list_effects",
+        "apply_effect", "clear_effect", "list_effects", "reframe_video",
         "channel_mixer", "color_adjust", "apply_filter", "stylize",
         "blur_sharpen", "lut", "vignette_grain", "segment",
     ]
@@ -267,6 +270,15 @@ enum ToolCatalog {
                 "width": .number(Double(size.width)),
                 "height": .number(Double(size.height)),
             ])
+        case SmartReframe.toolName:
+            // Fallback when the executor did not attach a tracked path: the server
+            // center-crops. The chat path analyzes first and sends keyframes.
+            guard let preset = SmartReframe.canonicalPreset(arguments["preset"]?.stringValue) else {
+                return .reject(error: "invalid_arguments: preset must be 9:16, 1:1, or 4:5")
+            }
+            var args = arguments
+            args["preset"] = .string(preset)
+            return .serverJob(operation: SmartReframe.toolName, args: args)
         case "audio_fade":
             var args = arguments
             if args["start"] == nil {
