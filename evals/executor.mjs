@@ -497,6 +497,16 @@ async function trimOpenClip(session, start, end) {
   }
 }
 
+function hasShellSyntaxOutsideQuotes(command) {
+  let quote = null;
+  for (const ch of command) {
+    if (quote) { if (ch === quote) quote = null; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (';&|`$<>\n'.includes(ch)) return true;
+  }
+  return false;
+}
+
 function tokenize(command) {
   const tokens = [];
   const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
@@ -506,7 +516,8 @@ function tokenize(command) {
 }
 
 async function runFfmpegCommand(session, command) {
-  if (/[;&|`$<>\n]/.test(command)) return fail('invalid_command', 'shell syntax is not available');
+  // ';' inside quotes is filtergraph syntax (split/concat chains), not shell.
+  if (hasShellSyntaxOutsideQuotes(command)) return fail('invalid_command', 'shell syntax is not available');
   const tokens = tokenize(command);
   if (!tokens.length || tokens[0] !== 'ffmpeg') return fail('invalid_command', 'command must start with ffmpeg');
   const outputToken = tokens[tokens.length - 1];
