@@ -1650,6 +1650,9 @@ final class EditorViewModel: ObservableObject {
         if FilterGraphPlanner.handles(tool) {
             return await runFilterGraphTool(call: call)
         }
+        if tool == SmartReframe.toolName {
+            return await runSmartReframe(call: call)
+        }
         if let planned = RegistryEffectPlanner.plan(tool: tool, arguments: call.arguments, isPhoto: stack.isPhoto) {
             switch planned {
             case .unsupported:
@@ -2038,6 +2041,7 @@ final class EditorViewModel: ObservableObject {
             "youtube_soundtrack": "Soundtrack", "add_soundtrack": "Soundtrack",
             "stabilize_video": "Stabilize", "remove_silences": "Remove silences",
             "sync_cuts_to_beats": "Cut to the beat",
+            "reframe_video": "Reframe",
             "convert_video_format": "Format", "convert_image_format": "Format",
         ]
         return names[tool] ?? tool.replacingOccurrences(of: "_", with: " ").capitalized
@@ -2117,7 +2121,7 @@ final class EditorViewModel: ObservableObject {
 
     /// Runs one operation on the async jobs API, then swaps the preview to the result.
     /// The upload carries the file's real MIME type; the result keeps the server's type.
-    private func runServerJob(tool: String, operation: String, args: [String: JSONValue]) async -> ClientToolResult {
+    private func runServerJob(tool: String, operation: String, args: [String: JSONValue], extraOutput: [String: JSONValue] = [:]) async -> ClientToolResult {
         guard let client = apiClient, localVideoURL != nil else {
             return record(.failure("no_media", on: .server), kind: .generic)
         }
@@ -2173,7 +2177,7 @@ final class EditorViewModel: ObservableObject {
             try download.data.write(to: out)
             await rebaseStack(onto: out)
             messages.append(ChatMessage(role: .system, content: "\(Self.label(for: tool)) · \(UXCopy.cloud)"))
-            return record(.success(on: .server), kind: nil)
+            return record(.success(on: .server, output: extraOutput.isEmpty ? nil : extraOutput), kind: nil)
         } catch is CancellationError {
             activeJobId = nil
             return .failure("cancelled", on: .server)
@@ -2788,6 +2792,119 @@ final class EditorViewModel: ObservableObject {
     private static let speechPhotoCopy = "This photo has no spoken audio."
     private static let speechUnavailableCopy = "Speech recognition isn't available on this iPhone."
     private static let speechFailedCopy = "Couldn't read the speech. Nothing was changed."
+
+    /// "Make this vertical for TikTok" / "square for Instagram" / "4:5".
+    /// Vision builds a smoothed crop path. Cloud processing renders that path
+    /// with server FFmpeg. Otherwise, and on a timeline project (the preview
+    /// is the project, not the uploaded file), one frame of the path is applied
+    /// on device so the preview aspect changes. No subject means a center crop.
+    private func runSmartReframe(call: ClientToolCall) async -> ClientToolResult {
+        guard let preset = SmartReframe.canonicalPreset(call.arguments["preset"]?.stringValue) else {
+            return record(.failure(ServerErrorCode.invalidArguments, on: .device), kind: .invalidArguments)
+        }
+        guard let stack = await ensureStack() else {
+            return record(.failure("no_media", on: .device), kind: .generic)
+        }
+        if stack.isTimelineProject, let project = stack.project {
+            return await runTimelineReframe(preset: preset, project: project)
+        }
+        setToolStage("Finding the subject…")
+        let sourceURL: URL
+        if stack.entries.isEmpty {
+            sourceURL = stack.base
+        } else if let flat = await flattenedMediaURL() {
+            sourceURL = flat
+        } else {
+            toolProgress = nil
+            return record(.failure("render_failed", on: .device), kind: .generic)
+        }
+        let width = stack.canvas.width
+        let height = stack.canvas.height
+        let observations = await ReframeSampler.observations(
+            url: sourceURL, duration: stack.canvas.duration, width: width, height: height, isPhoto: stack.isPhoto)
+        toolProgress = nil
+        guard let plan = SmartReframe.plan(
+            sourceWidth: width, sourceHeight: height, duration: stack.canvas.duration,
+            preset: preset, observations: observations) else {
+            return record(.failure(ServerErrorCode.invalidArguments, on: .device), kind: .invalidArguments)
+        }
+        if plan.coversFullFrame(sourceWidth: width, sourceHeight: height) {
+            messages.append(ChatMessage(role: .system, content: "\(Self.label(for: SmartReframe.toolName)) · already \(preset)"))
+            return record(.success(on: .device, output: plan.resultOutput(rendered: "unchanged")), kind: nil)
+        }
+        if cloudProcessingEnabled {
+            return await runServerJob(
+                tool: SmartReframe.toolName,
+                operation: SmartReframe.toolName,
+                args: plan.jobArguments(),
+                extraOutput: plan.resultOutput(rendered: "server"))
+        }
+        return await applyDeviceReframe(plan, call: call)
+    }
+
+    /// One crop from the smoothed path, on the current stack. The crop's
+    /// aspect is the preset, so the preview frame changes with it.
+    private func applyDeviceReframe(_ plan: ReframePlan, call: ClientToolCall) async -> ClientToolResult {
+        guard var stack = editStack else {
+            return record(.failure("no_media", on: .device), kind: .generic)
+        }
+        let frame = plan.representative
+        guard frame.width >= 2, frame.height >= 2,
+              frame.x >= 0, frame.y >= 0,
+              frame.x + frame.width <= stack.canvas.width,
+              frame.y + frame.height <= stack.canvas.height else {
+            return record(.failure(ServerErrorCode.invalidArguments, on: .device), kind: .invalidArguments)
+        }
+        stack.push(EditEntry(
+            tool: SmartReframe.toolName,
+            op: .crop(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
+            toolCallId: call.id))
+        commitEdit(stack)
+        await refreshPreview()
+        messages.append(ChatMessage(role: .system, content: "\(Self.label(for: SmartReframe.toolName)) · \(UXCopy.onDevice)"))
+        return record(.success(on: .device, output: plan.resultOutput(rendered: "device")), kind: nil)
+    }
+
+    /// Timeline preview and export follow the project, so the crop and the
+    /// canvas are applied there. The rectangle is the middle of the smoothed
+    /// path (a timeline clip holds one crop).
+    private func runTimelineReframe(preset: String, project: EditorProject) async -> ClientToolResult {
+        let clip = project.selectedClipID.flatMap { project.clip($0) } ?? project.videoClips.first
+        guard let clip, let asset = project.asset(clip.assetID) else {
+            return record(.failure("no_media", on: .device), kind: .generic)
+        }
+        let url = NativeComposer.resolveAssetURL(asset, in: project)
+        guard let canvas = await Self.loadCanvas(url) else {
+            return record(.failure("no_media", on: .device), kind: .generic)
+        }
+        setToolStage("Finding the subject…")
+        let observations = await ReframeSampler.observations(
+            url: url, duration: canvas.duration, width: canvas.width, height: canvas.height, isPhoto: canvas.isPhoto)
+        toolProgress = nil
+        guard let plan = SmartReframe.plan(
+            sourceWidth: canvas.width, sourceHeight: canvas.height, duration: canvas.duration,
+            preset: preset, observations: observations) else {
+            return record(.failure(ServerErrorCode.invalidArguments, on: .device), kind: .invalidArguments)
+        }
+        let frame = plan.representative
+        if !plan.coversFullFrame(sourceWidth: canvas.width, sourceHeight: canvas.height) {
+            guard await performTimelineCommand(.applyClipEffect(
+                clipID: clip.id,
+                effect: .crop(x: frame.x, y: frame.y, width: frame.width, height: frame.height))) != nil else {
+                return record(.failure(lastError ?? "invalid_arguments", on: .device), kind: .invalidArguments)
+            }
+        }
+        let live = timelineProject ?? project
+        if live.canvas.width != frame.width || live.canvas.height != frame.height {
+            guard await performTimelineCommand(.setCanvas(width: frame.width, height: frame.height, fit: .aspectFit)) != nil else {
+                return record(.failure(lastError ?? "invalid_arguments", on: .device), kind: .invalidArguments)
+            }
+        } else if plan.coversFullFrame(sourceWidth: canvas.width, sourceHeight: canvas.height) {
+            return record(.success(on: .device, output: plan.resultOutput(rendered: "unchanged")), kind: nil)
+        }
+        messages.append(ChatMessage(role: .system, content: "\(Self.label(for: SmartReframe.toolName)) · \(UXCopy.onDevice)"))
+        return record(.success(on: .device, output: plan.resultOutput(rendered: "device")), kind: nil)
+    }
 }
 
 private struct SpeechCacheEntry {

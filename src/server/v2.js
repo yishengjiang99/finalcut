@@ -22,6 +22,7 @@ import { normalizeLanguageCode, srtHasSpeech } from './captionHelpers.js';
 import { DEFAULT_CLIP_LIMITS } from '../wasm/clipLimits.js';
 import { CLI_OUTPUT_FORMATS } from '../wasm/ops/multi.js';
 import { runProcess, FFMPEG_BIN } from '../../server/ffmpeg/ffmpeg-executor.js';
+import { searchYouTubeVideos } from '../../server/tools/youtube-search-tool.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 export const WASM_CATALOG_PATH = path.join(DIR, '..', '..', 'server', 'ffmpeg', 'wasm-capabilities.json');
@@ -240,6 +241,33 @@ export const searchCapabilitiesToolDefinition = {
   },
 };
 
+export const YOUTUBE_SEARCH_TOOL_NAME = 'youtube_search';
+
+export const youtubeSearchToolDefinition = {
+  type: 'function',
+  function: {
+    name: YOUTUBE_SEARCH_TOOL_NAME,
+    description: 'Search YouTube for a soundtrack when the user names a song, piece or artist but does NOT paste a link. ' +
+      'Returns matching videos with title, channel, duration and a url for each. Present the best few to the user and let them pick, ' +
+      'unless they told you to just choose (e.g. "the first one", "surprise me"). Then call youtube_soundtrack with the picked result\'s url ' +
+      '(or its videoId — both work). If the result is an error saying search is not set up, say so plainly and ask the user to paste a YouTube link instead. ' +
+      'Never invent a video, a link or a videoId that the search did not return.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'What to search for, in the user\'s terms: song/piece title, artist, or both, e.g. "Beethoven 5th symphony first movement".' },
+      },
+      required: ['query'],
+    },
+  },
+};
+
+export const WEB_YOUTUBE_GUIDANCE =
+  `Soundtrack from YouTube: when the user pastes a YouTube link, call youtube_soundtrack with it. When they only NAME the music ("Beethoven's Fifth", "that lo-fi track by ..."), call ${YOUTUBE_SEARCH_TOOL_NAME} first, present the best few results (title, channel, duration) and ask which one — unless they told you to just pick. ` +
+  'Then call youtube_soundtrack with the chosen result\'s url or videoId. ' +
+  'A range ("the first 20 seconds", "from 0:30 for half a minute") maps to youtube_soundtrack\'s start_offset and duration_seconds; without a range the whole track plays, trimmed to the video\'s length. ' +
+  'Videos over 10 minutes cannot be used as a soundtrack at all, even for a short range — if every good search result is over 10 minutes, say so and show the durations.';
+
 export const WEB_EXECUTION_INSTRUCTIONS =
   'Tool calls in this conversation run in the user\'s browser with FFmpeg (WebAssembly); media is uploaded only for steps the user explicitly agrees to (e.g. media analysis). ' +
   'Each tool result arrives as a role "tool" message whose content is JSON: ' +
@@ -281,6 +309,34 @@ function withWebResizePreset(tool) {
             type: 'string',
             description: 'How to fit a different shape: "pad" (default) keeps the whole picture with bars; "crop" fills the frame and trims the edges.',
             enum: ['pad', 'crop'],
+          },
+        },
+      },
+    },
+  };
+}
+
+// The web copy of youtube_soundtrack gains a range length: the shared src/tools.js definition
+// (and the versioned iOS schema built from it) stays untouched, so iOS builds keep exactly the
+// parameters they know. The browser executor honours duration_seconds when it mixes the track.
+function withWebSoundtrackRange(tool) {
+  if (tool.function?.name !== 'youtube_soundtrack') return tool;
+  const params = tool.function.parameters;
+  return {
+    ...tool,
+    function: {
+      ...tool.function,
+      description: tool.function.description + ' On web you may also pass duration_seconds to use only part of the track (together with start_offset: the soundtrack is the range [start_offset, start_offset + duration_seconds)).',
+      parameters: {
+        ...params,
+        properties: {
+          ...params.properties,
+          duration_seconds: {
+            type: 'number',
+            description: 'Length of the soundtrack range in seconds, starting at start_offset (e.g. 20 for "the first 20 seconds"). Default: from start_offset to the end of the track.',
+            minimum: 0,
+            exclusiveMinimum: 0,
+            maximum: 600,
           },
         },
       },
@@ -394,7 +450,7 @@ export const WEB_COMPOUND_GUIDANCE =
 
 /** Tools offered to the web app: every tool in src/tools.js for the media type, then the FFmpeg fallback pair. */
 export function webToolsFor({ mediaType } = {}) {
-  const typed = toolsForMediaType(mediaType).map(withWebResizePreset);
+  const typed = toolsForMediaType(mediaType).map(withWebResizePreset).map(withWebSoundtrackRange);
   const withCompound = mediaType === 'audio' ? typed : mediaType === 'image' ? [...typed, applyEditsToolDefinition] : [...typed, applyEditsToolDefinition, concatToolDefinition, removeRangeToolDefinition];
   // Phase A media analysis (analyze_media / search_media): the browser executes these itself —
   // with the user's consent it uploads the open clip to the jobs API and answers from the
@@ -404,18 +460,24 @@ export function webToolsFor({ mediaType } = {}) {
   const withAnalysis = mediaType !== 'image' && mediaAnalysisEnabled()
     ? [...withCompound, ...MEDIA_ANALYSIS_TOOLS]
     : withCompound;
-  return mediaType === 'image' ? withAnalysis : [...withAnalysis, searchCapabilitiesToolDefinition, runFfmpegToolDefinition];
+  return mediaType === 'image' ? withAnalysis : [...withAnalysis, searchCapabilitiesToolDefinition, youtubeSearchToolDefinition, runFfmpegToolDefinition];
 }
 
 export const WEB_MEDIA_ANALYSIS_GUIDANCE =
   'analyze_media and search_media are the exception to local editing: the analysis runs on the server, so the browser asks the user before uploading the clip for it. ' +
-  'Their results are measurements (scene changes, silences, loudness, transcript evidence with timestamps) — present them as measured on the server, never as computed on the device.';
+  'Their results are measurements (scene changes, silences, loudness, transcript evidence with timestamps) — present them as measured on the server, never as computed on the device. ' +
+  'Faces, people, animals, image labels, aesthetics, and horizon are skipped on the server (Vision runs on device only) and are never estimated; if the user asks where a dog or a face is, say this index does not contain that signal.';
 
 export const WEB_PROFILE = {
   tools: webToolsFor,
   instructions: WEB_EXECUTION_INSTRUCTIONS,
-  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, EDIT_PLAN_PROMPT],
-  serverTools: { [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args) },
+  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, WEB_YOUTUBE_GUIDANCE, EDIT_PLAN_PROMPT],
+  serverTools: {
+    [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args),
+    // Answered on the server like the capabilities lookup: results go back to the model,
+    // which presents them and then calls the client-executed youtube_soundtrack itself.
+    [YOUTUBE_SEARCH_TOOL_NAME]: async (args) => ({ ok: true, results: await searchYouTubeVideos(args?.query) }),
+  },
 };
 
 // ─── Routes ──────────────────────────────────────────────────────────────────

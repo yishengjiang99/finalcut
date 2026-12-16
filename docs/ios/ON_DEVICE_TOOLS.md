@@ -452,7 +452,7 @@ Apple's own photo looks (`CIPhotoEffectNoir`, `Chrome`, `Fade`, `Instant`, `Mono
 
 ## 5. Vision
 
-Availability and `supportedRevisions` are from the dump (both runtimes unless noted). **Min iOS is the API's introduction version (Apple docs)**; the app's floor is 17. Vision was not executed in the simulator, so cost is an estimate for an A15-class phone at the stated input size. Run Vision on a downscaled copy of the frame (for example 512 px on the long side) and scale the result back up; the mask outputs are low resolution anyway.
+Availability and `supportedRevisions` are from the dump (both runtimes unless noted). **Min iOS is the API's introduction version (Apple docs)**; the app's floor is 17. Vision was not executed in the simulator, so cost is an estimate for an A15-class phone at the stated input size. Run Vision on a downscaled copy of the frame (for example 512 px on the long side) and scale the result back up; the mask outputs are low resolution anyway. Measured Phase 0 timings live in §5.0 and stay `pending device run` until a device benchmark replaces them.
 
 | Request | Min iOS (Apple docs) | Revisions (dump) | What we use it for | Photo | Video | Cost per frame (estimate) |
 |---|---|---|---|---|---|---|
@@ -473,6 +473,36 @@ Availability and `supportedRevisions` are from the dump (both runtimes unless no
 | `VNCalculateImageAestheticsScoresRequest` | 18 | **absent on 17.5**, [1] on 26.5 | Pick the best frame for a cover/thumbnail (iOS 18+ only) | yes | sampled | medium |
 | `VNDetectLensSmudgeRequest` | 26 (Apple docs, unverified) | absent on 17.5; class present but **[]** revisions on 26.5 simulator | Not useful for editing | | | |
 | `CIPersonSegmentation` (Core Image) | 15 (dump) | – | CI wrapper around person segmentation: `inputQualityLevel` Integer 0…2, default 0 (dump). Output mask "may have a different size and aspect ratio" (Apple text in dump) | ok | prefer Vision so we control reuse and smoothing | heavy |
+
+### 5.0 Phase 0 device benchmark (pending)
+
+The cost column above is still an estimate. This table is the device measurement for the requests the later on-device analysis pass will time. Cells stay `pending device run` until someone pastes a device run over them. Do not invent numbers.
+
+The iOS screen that fills this table is hidden: Open Settings (tap the FinalCap title), then long-press the Privacy paragraph for one second. The screen is compiled into Debug and Release, so a TestFlight archive includes it. DEBUG builds and TestFlight installs (the receipt file is named `sandboxReceipt`) can open it. An App Store receipt is named `receipt`, and the same long-press does nothing. Run it on a device, then tap Run benchmark and Copy results. The simulator skips the run and does not produce timings (Vision is not executed there). Paste the copied table over the `pending device run` cells only.
+
+The screen generates a 1920×1080 H.264 clip, decodes it, scales each frame so the long side is 512 px, and times `VNImageRequestHandler.perform` only. One request instance is reused across frames (person segmentation uses `qualityLevel = .balanced`). `VNTrackObjectRequest` is seeded with a center box and then tracked. `VNCalculateImageAestheticsScoresRequest` runs on iOS 18 and later and is marked skipped on iOS 17. The copied table reports frame count, median ms/frame, nearest-rank p95 (`index = (95 * n + 99) / 100 - 1`, which is `ceil(0.95 * n) - 1`), peak `ProcessInfo.thermalState`, device model, and iOS version. On a short run the top rank is among the slowest frames, so a cold first call stays visible.
+
+| Field | Value |
+|---|---|
+| Device model | pending device run |
+| iOS version | pending device run |
+| Frames | pending device run |
+| Peak thermal state | pending device run |
+| Analysis sample rate | not chosen |
+
+| Request | Notes | Frames | Median ms/frame | p95 ms/frame | Status |
+|---|---|---|---|---|---|
+| `VNGeneratePersonSegmentationRequest` | `.balanced`, one instance reused across frames | pending device run | pending device run | pending device run | pending device run |
+| `VNGenerateForegroundInstanceMaskRequest` | one instance reused | pending device run | pending device run | pending device run | pending device run |
+| `VNDetectFaceRectanglesRequest` | one instance reused | pending device run | pending device run | pending device run | pending device run |
+| `VNTrackObjectRequest` | seeded center box, then tracked frame to frame | pending device run | pending device run | pending device run | pending device run |
+| `VNClassifyImageRequest` | built-in classifier, one instance reused | pending device run | pending device run | pending device run | pending device run |
+| `VNGenerateImageFeaturePrintRequest` | one instance reused | pending device run | pending device run | pending device run | pending device run |
+| `VNDetectHorizonRequest` | one instance reused | pending device run | pending device run | pending device run | pending device run |
+| `VNRecognizeAnimalsRequest` | cat/dog, one instance reused | pending device run | pending device run | pending device run | pending device run |
+| `VNCalculateImageAestheticsScoresRequest` | iOS 18+ only; skipped with a reason on iOS 17 | pending device run | pending device run | pending device run | pending device run |
+
+**Sample rate.** Not chosen yet. The offline analysis pass should sample at 2–5 fps. Once this table is filled from a device, pick the fastest rate in that band whose period is at least the p95 of the slowest request that pass will run (person segmentation `.balanced`, feature print, classify, animals, faces, horizon, and aesthetics on iOS 18+). If that p95 is longer than one period at 2 fps, 2 fps does not fit: run slower and write the rate down here. Until the cells are filled, leave the rate unchosen.
 
 ### 5.1 Segmentation on video: making it look right
 

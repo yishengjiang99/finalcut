@@ -151,3 +151,30 @@ audio mux, so for the two YouTube tasks (and `add_soundtrack`) the script
 executes the tool with the real client semantics — production fetch/generate
 endpoints plus the `buildAddAudioTrackArgs` argv — and grades the resulting
 artifact. `task-runner.mjs` is untouched.
+
+## Batch 3 — the Beethoven-soundtrack workflow (Dec 16, 2026)
+
+Six variations of the user's stated desired workflow — "add the first 20
+seconds of Beethoven's Fifth Symphony to these photos and make a
+collage/vignette with the sound track". All are `"live": true` and are run
+against production by `evals/batch3-live-e2e.mjs` (same driver as batch 2).
+The tasks encode DESIRED behavior: YouTube search, client-IP fetch and
+still-photo soundtrack support on web are still being built, so the baseline
+run is expected to fail where those features are missing. The checks are the
+spec; they are not weakened to match today's product.
+
+| task | checks | maps to |
+| --- | --- | --- |
+| beethoven-collage | `youtube_soundtrack` called; artifact is a 20s video with audio; sampled frames show all 3 photos (`frames_distinct`). Script: attached audio signature-matches the fetched recording's opening; fetched title names Beethoven's Fifth. | Search + still-photo soundtrack + a duration limit the tool does not have yet. |
+| beethoven-single-photo | Soundtrack call; the still becomes a 20s video with audio. Script: opening signature + Fifth provenance, as above. | Search + still-photo soundtrack. |
+| photos-vignette-link | Pasted (verified-fetchable) link: soundtrack call; 20s video with audio; all 3 photos visible; vignette measured (`vignette_present`, corner/centre luminance ≤ 0.8). Script: opening signature vs the fetched track. | Still-photo soundtrack (the fetch itself is known-good). |
+| video-first-20-soundtrack | Video keeps its 24s (attach semantics); original audio replaced (`audio_signature` differ). Script: output 2–12s matches the track's 2–12s, and output 21–23s does NOT match the track's 21–23s — only the first 20 seconds may be heard. | A soundtrack duration limit (today the track plays to the video's end). |
+| beethoven-segment-photos | Soundtrack call; 20s video with audio. Script: output 2–12s matches the recording's 32–42s and does NOT match its 2–12s (proves the 0:30–0:50 offset, not just the length); Fifth provenance. | Search + still-photo soundtrack + range offset. |
+| beethoven-vague-photos | Either/or, computed by the script: the reply asks a clarifying question (`reply_question`), OR a track is attached whose fetched title names Beethoven and the reply names Beethoven back. Generated music substituted for Beethoven always fails (`trace_call` absent on `add_soundtrack`). Judgment residue (how well the choice was surfaced beyond naming it) is recorded, not graded — see the task's source notes. | Search surfacing / clarification behavior. |
+
+New check support in batch 3: `frames_distinct` (evenly sampled frames
+clustered by mean colour; counts how many distinct pictures an artifact
+shows) and `vignette_present` (corner-box vs centre-box mean luminance
+ratio). New fixture: `photos` — three stills (`photoA` red, `photoB` green,
+`photoC` amber, 1280×720) whose mean colours are far apart, so the collage
+check can count them. Fixture version bumped to 3.
