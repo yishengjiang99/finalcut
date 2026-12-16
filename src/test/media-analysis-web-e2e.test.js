@@ -342,6 +342,9 @@ describe('web media analysis — gating', () => {
     try {
       const names = webToolsFor({ mediaType: 'video' }).map((t) => t.function.name);
       expect(names).not.toContain('analyze_media');
+      // The fixture server starts only when ffmpeg can build a clip. CI's full
+      // suite has no ffmpeg, so there is no route to 404.
+      if (!base) return;
       const res = await realFetch(`${base}/api/jobs/analyze-media`, {
         method: 'POST',
         headers: { 'sample-access-token': sampleToken },
