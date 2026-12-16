@@ -300,7 +300,8 @@ export const applyEditsToolDefinition = {
   function: {
     name: APPLY_EDITS_TOOL_NAME,
     description: 'Apply SEVERAL frame edits (color look, resize/aspect preset, crop, rotate, flip, brightness, contrast, hue, saturation) to the video or photo in ONE pass: ' +
-      'one filter graph, one encode, so it is faster and loses less quality than calling the single tools one after another. Edits apply in list order.',
+      'one filter graph, one encode, so it is faster and loses less quality than calling the single tools one after another. Edits apply in list order. ' +
+      'It edits the open clip only. For a look on another clip, on several clips, or on the whole project, use apply_effect with target { clipId } or { project: true } instead.',
     parameters: {
       type: 'object',
       properties: {
@@ -387,7 +388,9 @@ export const WEB_REMOVE_RANGE_GUIDANCE =
 
 export const WEB_COMPOUND_GUIDANCE =
   `When one request asks for two or more frame edits (color look, resize/aspect, crop, rotate, flip, brightness, contrast, hue, saturation), use a single ${APPLY_EDITS_TOOL_NAME} call listing them in order instead of separate tools. ` +
-  'Edits that change timing or audio (trim, speed, volume, captions, audio effects) are not part of it: call their own tools, in the order the user wants, before or after it.';
+  'Edits that change timing or audio (trim, speed, volume, captions, audio effects) are not part of it: call their own tools, in the order the user wants, before or after it. ' +
+  `${APPLY_EDITS_TOOL_NAME} only edits the open clip: when the user names another clip ("clip 1", "the first clip") or the whole project, all clips or every clip, use apply_effect with target { clipId } or { project: true } for each look instead. ` +
+  'Before the final answer, check every part of the request against the tool results: if a part failed or was skipped, retry it or say plainly which part did not happen.';
 
 /** Tools offered to the web app: every tool in src/tools.js for the media type, then the FFmpeg fallback pair. */
 export function webToolsFor({ mediaType } = {}) {

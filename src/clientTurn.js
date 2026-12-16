@@ -9,6 +9,9 @@ import { carryTrackOnEdit, CAPTIONS_CLEARED_NOTICE } from './captionTrack.js';
 import { probeMedia, summarizeProbe, subscribeEngine } from './wasm/ffmpegEngine.js';
 import { runEditPlan } from './editPlan.js';
 
+// Tools that read other clips of the project (the 5th argument is the project).
+const PROJECT_TOOLS = new Set(['concat_videos', 'analyze_media', 'search_media', 'apply_effect']);
+
 export const MAX_CLIENT_ROUNDS = 15;
 const MAX_RESULT_TEXT = 600;
 
@@ -95,8 +98,8 @@ async function executeBrowserEditPlan(call, ctx) {
       const before = ctx.working();
       resetLastExecution();
       const started = Date.now();
-      const text = tool === 'add_video_transition' || tool === 'concat_videos' || tool === 'analyze_media' || tool === 'search_media'
-        ? await toolFunction(args, before, ctx.setWorking, ctx.addMessage, tool === 'concat_videos' || tool === 'analyze_media' || tool === 'search_media' ? ctx.project : ctx.uploadedVideos)
+      const text = tool === 'add_video_transition' || PROJECT_TOOLS.has(tool)
+        ? await toolFunction(args, before, ctx.setWorking, ctx.addMessage, PROJECT_TOOLS.has(tool) ? ctx.project : ctx.uploadedVideos)
         : await toolFunction(args, before, ctx.setWorking, ctx.addMessage);
       if (ctx.signal?.aborted) throw new Error('Job cancelled');
       const changed = ctx.working() !== before;
@@ -217,8 +220,8 @@ export async function runClientTurn({ messages, videoFileData, post, signal, ui 
               resetLastExecution();
               const toolStartedAt = Date.now();
               const before = working;
-              const text = call.name === 'add_video_transition' || call.name === 'concat_videos' || call.name === 'analyze_media' || call.name === 'search_media'
-                ? await toolFunction(call.arguments, working, setWorking, addMessage, call.name === 'concat_videos' || call.name === 'analyze_media' || call.name === 'search_media' ? project : uploadedVideos)
+              const text = call.name === 'add_video_transition' || PROJECT_TOOLS.has(call.name)
+                ? await toolFunction(call.arguments, working, setWorking, addMessage, PROJECT_TOOLS.has(call.name) ? project : uploadedVideos)
                 : await toolFunction(call.arguments, working, setWorking, addMessage);
               running = null;
               if (signal?.aborted) throw new Error('Job cancelled');

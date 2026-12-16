@@ -1839,7 +1839,9 @@ export const toolFunctions = {
     }
   },
 
-  apply_effect: async (args, videoFileData, setVideoFileData, addMessage) => {
+  // target.clipId edits that clip, not whichever clip happens to be open: the
+  // edited copy becomes the open clip, like any other edit result.
+  apply_effect: async (args, videoFileData, setVideoFileData, addMessage, project) => {
     try {
       const resolved = resolveApplyEffect(args || {});
       const callArgs = { ...resolved.args };
@@ -1847,8 +1849,22 @@ export const toolFunctions = {
       const note = Object.keys(resolved.clamped).length
         ? ` (clamped ${Object.entries(resolved.clamped).map(([name, span]) => `${name} ${span.from}→${span.to}`).join(', ')})`
         : '';
-      return await runVisualEdit(resolved.operation, callArgs, videoFileData, setVideoFileData, addMessage, `${resolved.summary}${note}`);
+      const label = `${resolved.summary}${note}`;
+      const clipId = resolved.target.scope === 'clip' ? String(resolved.target.clipId) : null;
+      const clips = typeof project?.listClips === 'function' ? project.listClips() : [];
+      if (clipId && clips.length > 1) {
+        const clip = clips.find(item => String(item.id) === clipId);
+        if (!clip) throw Object.assign(new Error(`clip ${clipId} is not in the clips list; use one of: ${clips.map(item => item.id).join(', ')}`), { code: 'invalid_arguments' });
+        const [loaded] = await project.loadClips([clip.id]);
+        return await runVisualEdit(resolved.operation, callArgs, loaded.bytes, setVideoFileData, addMessage, `${label} on ${clip.label || clip.id}`);
+      }
+      const text = await runVisualEdit(resolved.operation, callArgs, videoFileData, setVideoFileData, addMessage, label);
+      if (resolved.target.scope === 'project' && clips.length > 1 && !/^Failed\b/i.test(text)) {
+        return `${text} It was applied to the open clip only: in this editor each clip is edited on its own, so call apply_effect with target { clipId } for each other clip the user means.`;
+      }
+      return text;
     } catch (error) {
+      lastExecution.errorCode = lastExecution.errorCode || error?.code || null;
       addMessage({ text: 'Error applying effect: ' + error.message });
       return 'Failed to apply effect: ' + error.message;
     }
@@ -1861,6 +1877,7 @@ export const toolFunctions = {
       addMessage({ text });
       return text;
     } catch (error) {
+      lastExecution.errorCode = lastExecution.errorCode || error?.code || null;
       addMessage({ text: 'Error clearing effect: ' + error.message });
       return 'Failed to clear effect: ' + error.message;
     }
