@@ -21,6 +21,7 @@ import { parseFinalCapIosUserAgent } from './clientInfo.js';
 import { APPLY_COLOR_FILTER_GROUPED_DESCRIPTION } from './iosGroupedTools.js';
 import { CLOUD_MEDIA_EDITS_MIN_BUILD, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
+import { REFRAME_MIN_BUILD, REFRAME_TOOL_NAME } from './reframeVideo.js';
 
 /**
  * First FinalCap-iOS build that runs the grouped effect tools (channel_mixer, color_adjust, ...).
@@ -114,6 +115,8 @@ export const EDIT_PLAN_MIN_BUILD = 66;
  * no shipped build may be offered a tool it cannot run.
  */
 export const MEDIA_ANALYSIS_MIN_BUILD = 67;
+
+export { REFRAME_MIN_BUILD };
 
 /**
  * First FinalCap-iOS build whose chat executor runs make_highlight_reel:
@@ -238,6 +241,8 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
   make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
+  // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
+  [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,
   // Saved looks: last on-device edit or plan, with targets and ranges removed.
   edit_recipe: EDIT_RECIPE_MIN_BUILD,
   // Cloud jobs on the shipped TestFlight binaries (62, and 63 in flight).

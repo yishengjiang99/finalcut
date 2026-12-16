@@ -1305,6 +1305,10 @@ export const toolFunctions = {
       if (typeof startOffset !== 'number' || Number.isNaN(startOffset) || startOffset < 0 || startOffset > 600) {
         throw new Error('start_offset must be between 0 and 600');
       }
+      const durationSeconds = args?.duration_seconds ?? undefined;
+      if (durationSeconds !== undefined && (typeof durationSeconds !== 'number' || Number.isNaN(durationSeconds) || durationSeconds <= 0 || durationSeconds > 600)) {
+        throw new Error('duration_seconds must be more than 0 and at most 600');
+      }
       const originalVolume = args?.original_volume ?? 0;
       if (typeof originalVolume !== 'number' || Number.isNaN(originalVolume) || originalVolume < 0 || originalVolume > 1) {
         throw new Error('original_volume must be between 0.0 and 1.0');
@@ -1315,7 +1319,7 @@ export const toolFunctions = {
         throw new Error(`Start offset ${startOffset}s is past the end of that audio (${Math.round(fetched.duration)}s)`);
       }
       const data = await engine.addAudioTrack(
-        { mode: originalVolume > 0 ? 'mix' : 'replace', volume: 1, startOffset, originalVolume, padToVideoEnd: true },
+        { mode: originalVolume > 0 ? 'mix' : 'replace', volume: 1, startOffset, originalVolume, padToVideoEnd: true, ...(durationSeconds !== undefined ? { duration: durationSeconds } : {}) },
         videoFileData,
         currentFileMimeType,
         { bytes: fetched.bytes, extension: 'm4a' }
@@ -1324,7 +1328,10 @@ export const toolFunctions = {
       setVideoFileData(data);
       const label = fetched.title || 'YouTube audio';
       addMessage({ text: `Processed video (soundtrack: ${label}):`, videoUrl: URL.createObjectURL(new Blob([data], { type: 'video/mp4' })), mimeType: 'video/mp4' });
-      return `Soundtrack applied: "${label}" from YouTube${startOffset > 0 ? `, starting at ${startOffset}s into the song` : ''}, trimmed to the video's length. The original audio is ${originalVolume > 0 ? `kept at ${Math.round(originalVolume * 100)}% under the music` : 'muted'}.`;
+      const rangeText = durationSeconds !== undefined
+        ? `, using ${startOffset}s–${startOffset + durationSeconds}s of the song`
+        : (startOffset > 0 ? `, starting at ${startOffset}s into the song` : '');
+      return `Soundtrack applied: "${label}" from YouTube${rangeText}, trimmed to the video's length. The original audio is ${originalVolume > 0 ? `kept at ${Math.round(originalVolume * 100)}% under the music` : 'muted'}.`;
     } catch (error) {
       lastExecution.errorCode = lastExecution.errorCode || error?.code || null;
       addMessage({ text: 'Error adding YouTube soundtrack: ' + error.message });

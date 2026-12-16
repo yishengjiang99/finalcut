@@ -198,7 +198,7 @@ final class EditRoutingAndMediaTypeTests: XCTestCase {
     }
 
     func testCatalogCoversAllSchemaV1Tools() {
-        XCTAssertEqual(ToolCatalog.requiredArgs.count, 100)  // 98, plus make_highlight_reel and edit_recipe
+        XCTAssertEqual(ToolCatalog.requiredArgs.count, 101)  // 98, plus make_highlight_reel, edit_recipe, and reframe_video
         XCTAssertEqual(ToolCatalog.requiredArgs["crop_video"], ["x", "y", "width", "height"])
         XCTAssertEqual(ToolCatalog.requiredArgs["adjust_contrast"], ["contrast"])
     }

@@ -207,6 +207,8 @@ export const CHECK_TYPES = Object.freeze([
   'loudness_lufs',
   'container_format',
   'soundtrack_added',
+  'frames_distinct',
+  'vignette_present',
 ]);
 
 export async function runCheck(check, ctx) {
@@ -312,6 +314,10 @@ export async function runCheck(check, ctx) {
       return checkContainerFormat(check, ctx);
     case 'soundtrack_added':
       return checkSoundtrack(check, ctx);
+    case 'frames_distinct':
+      return checkFramesDistinct(check, ctx);
+    case 'vignette_present':
+      return checkVignettePresent(check, ctx);
     default:
       return fail(`unknown check ${check.type}`);
   }
@@ -816,6 +822,84 @@ async function checkArtifactMedia(check, ctx) {
     pass,
     evidence: `video=${hasVideo ? 'yes' : 'no'} audio=${info.hasAudio ? 'yes' : 'no'} duration=${info.duration == null ? 'none' : round1(info.duration)}`,
   };
+}
+
+/**
+ * How many visually distinct pictures the artifact shows over its duration:
+ * frames are sampled evenly, each reduced to its mean RGB, and greedily
+ * clustered — a frame starts a new picture when its mean colour is more than
+ * `minMeanDelta` (mean absolute RGB distance) from every cluster so far.
+ * Grades a collage/slideshow claim mechanically: a single-photo artifact, or
+ * one that never changes picture, scores 1. Params: `minDistinct` (default 2),
+ * `samples` (default 12), `minMeanDelta` (default 20).
+ */
+async function checkFramesDistinct(check, ctx) {
+  if (!ctx.artifactPath || !(await exists(ctx.artifactPath))) return fail('distinct=missing');
+  const info = await ffprobe(ctx.artifactPath);
+  if (!(info.duration > 0) || !info.width) return fail('distinct=no-video');
+  const samples = check.samples ?? 12;
+  const minDelta = check.minMeanDelta ?? 20;
+  const centers = [];
+  for (let i = 0; i < samples; i += 1) {
+    const t = ((i + 0.5) / samples) * info.duration;
+    let stats;
+    try {
+      stats = meanRgb(await readFrame(ctx.artifactPath, t));
+    } catch {
+      continue;
+    }
+    const color = [stats.r, stats.g, stats.b];
+    const known = centers.some(c => (Math.abs(c[0] - color[0]) + Math.abs(c[1] - color[1]) + Math.abs(c[2] - color[2])) / 3 <= minDelta);
+    if (!known) centers.push(color);
+  }
+  const pass = centers.length >= (check.minDistinct ?? 2);
+  const desc = centers.map(c => c.map(v => Math.round(v)).join(',')).join('|') || 'none';
+  return { pass, evidence: `distinct=${centers.length} samples=${samples} colors=${desc}` };
+}
+
+/**
+ * A vignette darkens the corners relative to the centre. Samples frames and
+ * compares the mean luminance of the four corner boxes (20% of width/height
+ * each) with the centre box (middle 30%): pass when the corner/centre ratio
+ * is at most `maxRatio` (default 0.8). A uniform picture scores ~1.0, so the
+ * check cannot pass on an un-vignetted artifact. Params: `times` (seconds;
+ * default the 25/50/75% points of the duration).
+ */
+async function checkVignettePresent(check, ctx) {
+  if (!ctx.artifactPath || !(await exists(ctx.artifactPath))) return fail('vignette=missing');
+  const info = await ffprobe(ctx.artifactPath);
+  if (!(info.duration > 0) || !info.width || !info.height) return fail('vignette=no-video');
+  const times = check.times ?? [0.25, 0.5, 0.75].map(f => f * info.duration);
+  const luma = (stats) => 0.299 * stats.r + 0.587 * stats.g + 0.114 * stats.b;
+  const ratios = [];
+  for (const t of times) {
+    let frame;
+    try {
+      frame = await readFrame(ctx.artifactPath, t);
+    } catch {
+      continue;
+    }
+    const { width, height } = frame;
+    const cw = Math.floor(width * 0.2);
+    const ch = Math.floor(height * 0.2);
+    const corners = [
+      meanRgb(frame, { x: 0, y: 0, w: cw, h: ch }),
+      meanRgb(frame, { x: width - cw, y: 0, w: cw, h: ch }),
+      meanRgb(frame, { x: 0, y: height - ch, w: cw, h: ch }),
+      meanRgb(frame, { x: width - cw, y: height - ch, w: cw, h: ch }),
+    ];
+    const center = meanRgb(frame, {
+      x: Math.floor(width * 0.35), y: Math.floor(height * 0.35),
+      w: Math.floor(width * 0.3), h: Math.floor(height * 0.3),
+    });
+    const centerL = luma(center);
+    if (!(centerL > 0)) continue;
+    ratios.push((corners.reduce((sum, c) => sum + luma(c), 0) / corners.length) / centerL);
+  }
+  if (!ratios.length) return fail('vignette=no-frames');
+  const mean = ratios.reduce((sum, r) => sum + r, 0) / ratios.length;
+  const pass = mean <= (check.maxRatio ?? 0.8);
+  return { pass, evidence: `cornerCenterRatio=${round3(mean)} frames=${ratios.map(r => round3(r)).join(',')}` };
 }
 
 function checkReplyQuestion(check, ctx) {
