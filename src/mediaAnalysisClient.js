@@ -21,6 +21,13 @@ import { pollJob } from './lyricCaptionsClient.js';
 
 export const MEDIA_ANALYSIS_FEATURES = Object.freeze(['scenes', 'silence', 'loudness', 'black', 'transcript']);
 
+/**
+ * Schema v2 visual signals. Kept in the same order as VISION_FEATURES in
+ * mediaIndex.js (a vitest locks the two lists together). The browser does not
+ * import that module: it uses Node's crypto.
+ */
+export const VISION_FEATURE_NAMES = Object.freeze(['faces', 'people', 'animals', 'label', 'aesthetic', 'horizon']);
+
 const FINGERPRINT_CHUNK_BYTES = 1024 * 1024;
 const MAX_RESULT_TEXT = 560; // the chat loop caps tool-result text at 600 chars
 
@@ -63,6 +70,15 @@ export function summarizeIndex(index) {
     const feature = index.features?.[name];
     features[name] = feature?.status || 'skipped';
     if (feature?.detail && feature.status !== 'complete') featureDetails[name] = String(feature.detail).slice(0, 240);
+  }
+  // Visual signals are statuses only. The server skip detail is the same
+  // sentence six times; copying it into the model-facing summary would blow
+  // the 600-character tool-result cap. A failed visual signal (not the
+  // ordinary server skip) still keeps its detail.
+  for (const name of VISION_FEATURE_NAMES) {
+    const feature = index.features?.[name];
+    features[name] = feature?.status || 'skipped';
+    if (feature?.detail && feature.status === 'failed') featureDetails[name] = String(feature.detail).slice(0, 240);
   }
   return {
     assetId: index.assetId,
@@ -114,7 +130,8 @@ export function formatAnalyzeSummary(summary, label = 'the clip', { cached = fal
     parts.push(`Loudness ${round1(summary.loudness.integratedLufs)} LUFS${summary.loudness.truePeakDbtp != null ? `, true peak ${round1(summary.loudness.truePeakDbtp)} dBTP` : ''}.`);
   }
   const features = summary.features || {};
-  parts.push(`Signals: ${MEDIA_ANALYSIS_FEATURES.map(f => `${f} ${features[f] || 'skipped'}`).join(', ')}.`);
+  const signalNames = [...MEDIA_ANALYSIS_FEATURES, ...VISION_FEATURE_NAMES];
+  parts.push(`Signals: ${signalNames.map(f => `${f} ${features[f] || 'skipped'}`).join(', ')}.`);
   if (summary.featureDetails) {
     for (const [feature, detail] of Object.entries(summary.featureDetails)) {
       parts.push(`${feature}: ${detail}`);
@@ -128,7 +145,8 @@ export function formatAnalyzeSummary(summary, label = 'the clip', { cached = fal
 function formatHit(item) {
   const span = `${round1(item.start)}–${round1(item.end)}s`;
   let text = `${item.evidenceId} [${span}] ${item.kind}`;
-  if (item.kind === 'transcript' && typeof item.text === 'string' && item.text) {
+  const quotesText = item.kind === 'transcript' || item.kind === 'label' || item.kind === 'animals';
+  if (quotesText && typeof item.text === 'string' && item.text) {
     text += ` "${item.text.slice(0, 60)}"`;
   } else if (item.rationale) {
     text += ` — ${String(item.rationale).slice(0, 80)}`;
@@ -263,7 +281,7 @@ export function createMediaAnalysisExecutor(deps = {}) {
       error.code = 'no_summary';
       throw error;
     }
-    const featuresRun = new Set(runFeatures || MEDIA_ANALYSIS_FEATURES);
+    const featuresRun = new Set(runFeatures || [...MEDIA_ANALYSIS_FEATURES, ...VISION_FEATURE_NAMES]);
     cache.set(key, { jobId: started.jobId, summary, features: featuresRun });
     return { jobId: started.jobId, summary, fingerprint, cached: false };
   }

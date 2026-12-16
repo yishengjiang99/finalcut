@@ -113,6 +113,7 @@ jobs:
               -only-testing:FinalCutTests/ProjectModelTests
               -only-testing:FinalCutTests/SpeechQuestionTests
               -only-testing:FinalCutTests/SuggestionSelectionTests
+              -only-testing:FinalCutTests/VisionBenchmarkTests
             )
           fi
           echo "Suite: ${SUITE:-smoke} -> ${ONLY_TESTING[*]}"

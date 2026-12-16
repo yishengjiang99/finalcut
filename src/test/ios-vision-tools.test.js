@@ -52,8 +52,8 @@ describe('level_horizon definition', () => {
 
 describe('level_horizon build gate', () => {
   it('gates at VISION_TOOLS_MIN_BUILD and not one build earlier', () => {
-    // Latest successful ios-testflight run on main was 67 (run 49929129968, 2026-12-16).
-    expect(VISION_TOOLS_MIN_BUILD).toBe(68);
+    // Run 68 shipped from cdb61e9 and run 69 is queued from a3bcaae; neither has this executor.
+    expect(VISION_TOOLS_MIN_BUILD).toBe(70);
     expect(IOS_TOOL_ALLOWLIST.level_horizon).toBe(VISION_TOOLS_MIN_BUILD);
     expect(isToolAllowedForIosBuild(LEVEL_HORIZON_TOOL_NAME, VISION_TOOLS_MIN_BUILD - 1)).toBe(false);
     expect(isToolAllowedForIosBuild(LEVEL_HORIZON_TOOL_NAME, VISION_TOOLS_MIN_BUILD)).toBe(true);

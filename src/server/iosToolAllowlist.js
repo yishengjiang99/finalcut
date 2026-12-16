@@ -121,12 +121,14 @@ export { REFRAME_MIN_BUILD };
 /**
  * First FinalCap-iOS build whose chat executor runs level_horizon
  * (VNDetectHorizonRequest → one CIStraightenFilter; iosVisionTools.js).
- * Latest successful ios-testflight run on main was 67
- * (https://github.com/yishengjiang99/finalcut/actions/runs/49929129968, 2026-12-16).
- * This executor ships in the next TestFlight build, 68. Older builds are not
- * offered the tool. If build 68 ships without this executor, bump this.
+ * ios-testflight run 68 succeeded from cdb61e9
+ * (https://github.com/yishengjiang99/finalcut/actions/runs/49931965288)
+ * and run 69 is already queued from a3bcaae
+ * (https://github.com/yishengjiang99/finalcut/actions/runs/49933862407).
+ * Neither binary contains this executor. The first build that can is 70.
+ * If build 70 ships without it, bump this.
  */
-export const VISION_TOOLS_MIN_BUILD = 68;
+export const VISION_TOOLS_MIN_BUILD = 70;
 
 /**
  * First FinalCap-iOS build whose chat can save and apply edit recipes

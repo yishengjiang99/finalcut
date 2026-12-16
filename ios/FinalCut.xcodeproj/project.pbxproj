@@ -134,6 +134,9 @@
 		FC5A0B1C2D3E4F5061728312 /* Telemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC5A0B1C2D3E4F5061728311 /* Telemetry.swift */; };
 		FC43A1000000000000000011 /* GroupedEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC43A1000000000000000012 /* GroupedEffects.swift */; };
 		FC43A1000000000000000021 /* GroupedEffectRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC43A1000000000000000022 /* GroupedEffectRenderer.swift */; };
+		FC50BEE00000000000000002 /* VisionBenchmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC50BEE00000000000000001 /* VisionBenchmark.swift */; };
+		FC50BEE00000000000000004 /* VisionBenchmarkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC50BEE00000000000000003 /* VisionBenchmarkView.swift */; };
+		FC50BEE00000000000000006 /* VisionBenchmarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC50BEE00000000000000005 /* VisionBenchmarkTests.swift */; };
 		FC43A1000000000000000031 /* GroupedAudioRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC43A1000000000000000032 /* GroupedAudioRenderer.swift */; };
 		FC43A1000000000000000041 /* GroupedToolsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC43A1000000000000000042 /* GroupedToolsTests.swift */; };
 /* End PBXBuildFile section */
@@ -289,6 +292,9 @@
 		FE21E8673CABC1B000231B1F /* AudioDucking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDucking.swift; sourceTree = "<group>"; };
 		FC43A1000000000000000012 /* GroupedEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupedEffects.swift; sourceTree = "<group>"; };
 		FC43A1000000000000000022 /* GroupedEffectRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupedEffectRenderer.swift; sourceTree = "<group>"; };
+		FC50BEE00000000000000001 /* VisionBenchmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionBenchmark.swift; sourceTree = "<group>"; };
+		FC50BEE00000000000000003 /* VisionBenchmarkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionBenchmarkView.swift; sourceTree = "<group>"; };
+		FC50BEE00000000000000005 /* VisionBenchmarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionBenchmarkTests.swift; sourceTree = "<group>"; };
 		FC43A1000000000000000032 /* GroupedAudioRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupedAudioRenderer.swift; sourceTree = "<group>"; };
 		FC43A1000000000000000042 /* GroupedToolsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupedToolsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -376,6 +382,7 @@
 				A1ED17A00000000000000003 /* EditPlanTests.swift */,
 				E417EC1E0000000000000007 /* EditRecipeTests.swift */,
 				FC46A1010000000000000007 /* HorizonLevelTests.swift */,
+				FC50BEE00000000000000005 /* VisionBenchmarkTests.swift */,
 				8CE1BCE87258C8FF7FF2C1D1 /* ProjectModelTests.swift */,
 				6A4BD9E125BC712EE84A3615 /* SuggestionServiceTests.swift */,
 				C4E5F60718293A4B5C6D7E03 /* SuggestionSelectionTests.swift */,
@@ -427,6 +434,7 @@
 				4D9C0D66EA78A564B0C2401F /* FrameRenderer.swift */,
 				FC43A1000000000000000012 /* GroupedEffects.swift */,
 				FC43A1000000000000000022 /* GroupedEffectRenderer.swift */,
+				FC50BEE00000000000000001 /* VisionBenchmark.swift */,
 				FC43A1000000000000000032 /* GroupedAudioRenderer.swift */,
 				66D9D1D0EED2C72DF5A85C11 /* NativeOp.swift */,
 				FC46A1010000000000000001 /* HorizonLevel.swift */,
@@ -536,6 +544,7 @@
 				F75730428B69D0391857303A /* DictationController.swift */,
 				5050DD9A54D9BD61E8C7F0D2 /* DictationEndpointer.swift */,
 				F47CDA6DBB772CFE1A895B79 /* SettingsView.swift */,
+				FC50BEE00000000000000003 /* VisionBenchmarkView.swift */,
 				751EBD51C12C4CAA92EE20F6 /* EditorView.swift */,
 				E417EC1E0000000000000003 /* EditRecipesSheet.swift */,
 				239CC4AAE2644796B435B528 /* TopBarView.swift */,
@@ -760,6 +769,8 @@
 				9DE0038DAD46289881269755 /* FrameRenderer.swift in Sources */,
 				FC43A1000000000000000011 /* GroupedEffects.swift in Sources */,
 				FC43A1000000000000000021 /* GroupedEffectRenderer.swift in Sources */,
+				FC50BEE00000000000000002 /* VisionBenchmark.swift in Sources */,
+				FC50BEE00000000000000004 /* VisionBenchmarkView.swift in Sources */,
 				FC43A1000000000000000031 /* GroupedAudioRenderer.swift in Sources */,
 				E3D6DB142C872E3F67F81CD9 /* NativeOp.swift in Sources */,
 				FC46A1010000000000000002 /* HorizonLevel.swift in Sources */,
@@ -815,6 +826,7 @@
 				A1ED17A00000000000000004 /* EditPlanTests.swift in Sources */,
 				E417EC1E0000000000000008 /* EditRecipeTests.swift in Sources */,
 				FC46A1010000000000000008 /* HorizonLevelTests.swift in Sources */,
+				FC50BEE00000000000000006 /* VisionBenchmarkTests.swift in Sources */,
 				2C1E877A18984C8C442B4ABE /* ProjectModelTests.swift in Sources */,
 				DCDDFB3797A5B85C02D6B68A /* SuggestionServiceTests.swift in Sources */,
 				C4E5F60718293A4B5C6D7E04 /* SuggestionSelectionTests.swift in Sources */,

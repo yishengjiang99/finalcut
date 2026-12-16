@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 2,
+  "assetId": "asset_ios_v2_fixture",
+  "fingerprint": "abababababababababababababababababababababababababababababababab",
+  "durationSeconds": 12,
+  "hasAudio": true,
+  "range": null,
+  "status": "complete",
+  "features": {
+    "scenes": {
+      "status": "complete"
+    },
+    "silence": {
+      "status": "complete"
+    },
+    "loudness": {
+      "status": "skipped",
+      "detail": "LUFS loudnorm is not matched on device; RMS was not reported as integrated loudness."
+    },
+    "black": {
+      "status": "complete"
+    },
+    "transcript": {
+      "status": "complete",
+      "detail": "segments supplied by the caller (caption cache)"
+    },
+    "faces": {
+      "status": "complete"
+    },
+    "people": {
+      "status": "complete"
+    },
+    "animals": {
+      "status": "complete"
+    },
+    "label": {
+      "status": "complete"
+    },
+    "aesthetic": {
+      "status": "complete"
+    },
+    "horizon": {
+      "status": "complete"
+    }
+  },
+  "analyzer": {
+    "name": "finalcap-media-analysis",
+    "version": "2.0.0"
+  },
+  "createdAt": "2026-12-16T00:00:00.000Z",
+  "truncated": false,
+  "shots": [
+    {
+      "id": "ev_4c150f45928df560",
+      "start": 0,
+      "end": 6,
+      "confidence": 1,
+      "provenance": "vision-featureprint"
+    },
+    {
+      "id": "ev_48a11fdd02345183",
+      "start": 6,
+      "end": 12,
+      "confidence": 0.62,
+      "provenance": "vision-featureprint"
+    }
+  ],
+  "silences": [
+    {
+      "id": "ev_c3670fb289fea7fd",
+      "start": 8,
+      "end": 9.5,
+      "confidence": 1,
+      "provenance": "ios-rms"
+    }
+  ],
+  "loudness": null,
+  "blackSegments": [
+    {
+      "id": "ev_9f9742c785213db7",
+      "start": 10,
+      "end": 11.2,
+      "confidence": 1,
+      "provenance": "ios-mean-luma"
+    }
+  ],
+  "transcript": [
+    {
+      "id": "ev_cbdac3ca28d2ce1d",
+      "start": 1,
+      "end": 3,
+      "confidence": null,
+      "provenance": "supplied-transcript",
+      "text": "look at the dog"
+    }
+  ],
+  "faces": [
+    {
+      "id": "ev_cbfd58e653ada306",
+      "start": 1,
+      "end": 4.5,
+      "confidence": 0.91,
+      "provenance": "vision-face-rectangles",
+      "count": 1
+    },
+    {
+      "id": "ev_a03670e8c18d788e",
+      "start": 6.2,
+      "end": 8,
+      "confidence": 0.8,
+      "provenance": "vision-face-rectangles",
+      "count": 2
+    }
+  ],
+  "people": [
+    {
+      "id": "ev_0abc56fb191350d6",
+      "start": 0.5,
+      "end": 5,
+      "confidence": 0.88,
+      "provenance": "vision-human-rectangles",
+      "count": 1
+    }
+  ],
+  "animals": [
+    {
+      "id": "ev_8b17814cb4b30e5b",
+      "start": 2,
+      "end": 5.5,
+      "confidence": 0.77,
+      "provenance": "vision-animals",
+      "text": "Dog"
+    },
+    {
+      "id": "ev_c9e72d7954c03749",
+      "start": 6,
+      "end": 7,
+      "confidence": 0.66,
+      "provenance": "vision-animals",
+      "text": "Cat"
+    }
+  ],
+  "labels": [
+    {
+      "id": "ev_f86adfb3cd7ce446",
+      "start": 0,
+      "end": 2,
+      "confidence": 0.54,
+      "provenance": "vision-classify",
+      "text": "outdoor"
+    },
+    {
+      "id": "ev_0835930b755e6a17",
+      "start": 2,
+      "end": 5.5,
+      "confidence": 0.81,
+      "provenance": "vision-classify",
+      "text": "dog"
+    },
+    {
+      "id": "ev_3e372b71b77c854d",
+      "start": 6,
+      "end": 8,
+      "confidence": 0.73,
+      "provenance": "vision-classify",
+      "text": "lighthouse"
+    }
+  ],
+  "aesthetics": [
+    {
+      "id": "ev_05668a03f77539c5",
+      "start": 2,
+      "end": 2.5,
+      "provenance": "vision-aesthetics",
+      "overallScore": 0.84,
+      "isUtility": false
+    },
+    {
+      "id": "ev_1bea869855b8e17a",
+      "start": 9,
+      "end": 9.5,
+      "provenance": "vision-aesthetics",
+      "overallScore": 0.12,
+      "isUtility": true
+    }
+  ],
+  "horizons": [
+    {
+      "id": "ev_5516dd8a789a19ef",
+      "start": 0,
+      "end": 0.5,
+      "confidence": 0.7,
+      "provenance": "vision-horizon",
+      "angleDegrees": -1.8
+    },
+    {
+      "id": "ev_09a084a8818b81f4",
+      "start": 3,
+      "end": 3.5,
+      "confidence": 0.74,
+      "provenance": "vision-horizon",
+      "angleDegrees": -2.1
+    },
+    {
+      "id": "ev_0fd75ae546be917c",
+      "start": 6,
+      "end": 6.5,
+      "confidence": 0.6,
+      "provenance": "vision-horizon",
+      "angleDegrees": 0.4
+    }
+  ]
+}
