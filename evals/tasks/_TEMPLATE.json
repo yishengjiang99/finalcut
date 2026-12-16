@@ -249,6 +249,18 @@
       "hasAudio": true,
       "duration": 24,
       "toleranceSec": 1
+    },
+    {
+      "id": "loudness_lufs",
+      "type": "loudness_lufs"
+    },
+    {
+      "id": "container_format",
+      "type": "container_format"
+    },
+    {
+      "id": "soundtrack_added",
+      "type": "soundtrack_added"
     }
   ]
 }

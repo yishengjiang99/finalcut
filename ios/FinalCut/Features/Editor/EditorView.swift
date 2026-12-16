@@ -13,6 +13,7 @@ struct EditorView: View {
     @State private var showSettings = false
     /// Project history library (issue #125, Phase 1), presented from the top bar.
     @State private var showHistory = false
+    @State private var showRecipes = false
     @StateObject private var dictation = DictationController()
     /// Layout rethink (2026-10-27): with a timeline project open the editor is in
     /// edit focus (tall timeline, chat peeked) or chat focus (compact timeline strip,
@@ -36,6 +37,9 @@ struct EditorView: View {
         }
         .sheet(isPresented: $showHistory) {
             ProjectLibraryView(model: model)
+        }
+        .sheet(isPresented: $showRecipes) {
+            EditRecipesSheet(model: model)
         }
         .alert(
             model.pendingPrompt?.title ?? "",
@@ -68,6 +72,7 @@ struct EditorView: View {
             // No project is auto-restored on launch: every relaunch starts a
             // new project (issue #125 owner decision, 2026-10-27); past
             // projects live in the library behind the top bar's Projects button.
+            model.loadEditRecipes()
             model.undoManager = undoManager
             model.apiClient = appModel.apiClient
             model.onOpenSettings = { showSettings = true }
@@ -165,6 +170,10 @@ struct EditorView: View {
 
             Divider().overlay(AppTheme.border)
 
+            if model.localVideoURL != nil {
+                looksBar
+            }
+
             if timelineExpandedActive {
                 chatHandle
             }
@@ -210,6 +219,24 @@ struct EditorView: View {
     /// single-video flow keeps the original layout untouched.
     private var timelineExpandedActive: Bool {
         FeatureFlags.timelineEnabled && !model.isPhoto && model.localVideoURL != nil && model.showTimeline && model.timelineProject != nil
+    }
+
+    /// Opens the saved-looks sheet. Shown once a clip is loaded.
+    private var looksBar: some View {
+        Button { showRecipes = true } label: {
+            Label(
+                model.editRecipes.recipes.isEmpty ? "Looks" : "Looks (\(model.editRecipes.recipes.count))",
+                systemImage: "slider.horizontal.3"
+            )
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(AppTheme.accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(AppTheme.surface)
+        .accessibilityLabel("Looks")
+        .accessibilityIdentifier("LooksButton")
     }
 
     /// Grab-handle row between the timeline and the chat sheet: toggles edit focus
@@ -343,6 +370,12 @@ final class EditorViewModel: ObservableObject {
     /// Idempotency cache for timeline tool calls (server contract): a retried call
     /// carrying the same key returns the original result without re-applying.
     var timelineIdempotencyCache: [String: ClientToolResult] = [:]
+    /// Saved looks. Loaded from this phone; there is no per-user recipe endpoint.
+    @Published var editRecipes = EditRecipeLibrary()
+    var editRecipeDefaults: UserDefaults = .standard
+    var editRecipesLoaded = false
+    /// The call `record` may store as the next saved look.
+    var recipeCaptureCall: ClientToolCall?
     @Published var showSampleChips = true
     @Published var lastError: String?
     @Published var activeJobId: String?
@@ -946,6 +979,10 @@ final class EditorViewModel: ObservableObject {
     }
 
     private func startTurn(text: String) {
+        loadEditRecipes()
+        var library = editRecipes
+        library.beginUserTurn()
+        editRecipes = library
         lastError = nil
         var resolved = EditorRoute.route(for: text)
         if case .captions = resolved, !cloudProcessingEnabled {
@@ -1567,9 +1604,16 @@ final class EditorViewModel: ObservableObject {
     /// Executes one tool call (from the model or a chip). Missing required args are never
     /// sent to the server — they go back to the model as `ok: false`.
     func executeToolCall(_ call: ClientToolCall) async -> ClientToolResult {
+        recipeCaptureCall = call
+        defer { recipeCaptureCall = nil }
         let tool = ToolCatalog.canonicalName(call.name)
         if call.argumentsError != nil {
             return record(.failure(ServerErrorCode.invalidArguments, on: .device), kind: .invalidArguments)
+        }
+        if tool == "edit_recipe" {
+            let result = await executeEditRecipe(call)
+            let kind: EditFailureKind? = result.ok ? nil : (result.error == "no_media" ? .generic : .invalidArguments)
+            return record(result, kind: kind)
         }
         guard var stack = await ensureStack() else {
             return record(.failure("no_media", on: .device), kind: .generic)
@@ -2001,6 +2045,14 @@ final class EditorViewModel: ObservableObject {
 
     @discardableResult
     private func record(_ result: ClientToolResult, kind: EditFailureKind?) -> ClientToolResult {
+        if result.ok, let call = recipeCaptureCall {
+            loadEditRecipes()
+            var library = editRecipes
+            if library.noteSuccessfulEdit(tool: ToolCatalog.canonicalName(call.name), arguments: call.arguments) {
+                editRecipes = library
+                persistEditRecipes()
+            }
+        }
         turnOutcome.record(result, kind: kind)
         return result
     }

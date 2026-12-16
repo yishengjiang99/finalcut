@@ -1,0 +1,33 @@
+{
+  "id": "project-vintage-warm-all",
+  "order": 113,
+  "surface": "web",
+  "fixture": "two-clips",
+  "prompt": "Add a warm vintage look to every clip in the project.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "clipA_changed",
+      "type": "frame_look",
+      "failureClass": "partial_project_edit",
+      "clipId": "clipA",
+      "look": "changed",
+      "timeSec": 0.5,
+      "minDelta": 4
+    },
+    {
+      "id": "clipB_changed",
+      "type": "frame_look",
+      "failureClass": "partial_project_edit",
+      "clipId": "clipB",
+      "look": "changed",
+      "timeSec": 0.5,
+      "minDelta": 4
+    }
+  ]
+}
