@@ -4,6 +4,7 @@ import { promises as fs } from 'fs';
 import { getMimeTypeToFormat } from './utils.js';
 import { IMAGE_FORMATS, MEDIA_TYPE_IMAGE, MEDIA_TYPE_VIDEO } from './mediaType.js';
 import { IOS_GROUPED_TOOL_MEDIA_TYPES, isIosGroupedTool } from './iosGroupedTools.js';
+import { IOS_VISION_TOOL_MEDIA_TYPES, isIosVisionTool } from './iosVisionTools.js';
 import { silenceCutOptions } from './silenceCut.js';
 import { stabilizeOptions } from './stabilize.js';
 import { assertPlanPresent, runFilterGraphToFile } from './filterGraphJob.js';
@@ -75,7 +76,7 @@ export function notAvailableOnServerError(operation, message) {
 
 /** Operations the process-video routes never run: the iOS grouped tools and lyric_captions. */
 export function isServerUnavailableOperation(operation) {
-  return isIosGroupedTool(operation) || operation === 'lyric_captions';
+  return isIosGroupedTool(operation) || isIosVisionTool(operation) || operation === 'lyric_captions';
 }
 
 /** The not_available_on_server error for one of isServerUnavailableOperation's operations. */
@@ -90,7 +91,8 @@ export function serverUnavailableError(operation) {
  */
 export function assertServerCanRun(operation, mediaType) {
   if (!isServerUnavailableOperation(operation)) return;
-  const photoOk = isIosGroupedTool(operation) && IOS_GROUPED_TOOL_MEDIA_TYPES[operation].includes('image');
+  const photoOk = (isIosGroupedTool(operation) && IOS_GROUPED_TOOL_MEDIA_TYPES[operation].includes('image'))
+    || (isIosVisionTool(operation) && IOS_VISION_TOOL_MEDIA_TYPES[operation].includes('image'));
   if (mediaType === MEDIA_TYPE_IMAGE && !photoOk) {
     throw unsupportedForPhotoError(operation);
   }

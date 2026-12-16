@@ -44,3 +44,7 @@ The server has no FFmpeg implementation for these tools. The job and sync proces
 **400** with `{ "error": "...", "code": "not_available_on_server", "operation": "<name>" }`.
 The one exception is `audio_effect` on a photo, which gets the usual
 `code: "unsupported_for_photo"`.
+
+## Vision tool: `level_horizon`
+
+`level_horizon` is not one of the nine grouped tools. It lives in `src/server/iosVisionTools.js` and is allowlisted at `VISION_TOOLS_MIN_BUILD` (the first TestFlight build that contains the executor). Web clients are not offered it. On device it measures a horizon and applies one `CIStraightenFilter` through the same `FrameRenderer` path as `rotate`, so preview and export match. A missing horizon or a tilt under 0.5° is reported as skipped and does not change the picture. The server answers `not_available_on_server` for both video and photos. Behaviour and the sample rate are in `docs/ios/ON_DEVICE_TOOLS.md` §5.3.

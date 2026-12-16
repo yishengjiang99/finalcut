@@ -106,6 +106,8 @@ enum ClipEffect: Codable, Equatable, Sendable {
     case lut(LutOp)
     case vignetteGrain(VignetteGrainOp)
     case segment(SegmentOp)
+    /// `radians` is the CIStraightenFilter input (negated horizon). Canvas size is unchanged.
+    case levelHorizon(radians: Double)
 
     var nativeOp: NativeOp {
         switch self {
@@ -126,6 +128,7 @@ enum ClipEffect: Codable, Equatable, Sendable {
         case .lut(let o): return .lut(o)
         case .vignetteGrain(let o): return .vignetteGrain(o)
         case .segment(let o): return .segment(o)
+        case .levelHorizon(let radians): return .levelHorizon(radians: radians)
         }
     }
 
@@ -149,6 +152,7 @@ enum ClipEffect: Codable, Equatable, Sendable {
         case .lut(let o): self = .lut(o)
         case .vignetteGrain(let o): self = .vignetteGrain(o)
         case .segment(let o): self = .segment(o)
+        case .levelHorizon(let radians): self = .levelHorizon(radians: radians)
         default: return nil
         }
     }

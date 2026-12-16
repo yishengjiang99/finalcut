@@ -116,6 +116,16 @@ export const EDIT_PLAN_MIN_BUILD = 66;
 export const MEDIA_ANALYSIS_MIN_BUILD = 67;
 
 /**
+ * First FinalCap-iOS build whose chat executor runs level_horizon
+ * (VNDetectHorizonRequest → one CIStraightenFilter; iosVisionTools.js).
+ * Latest successful ios-testflight run on main was 67
+ * (https://github.com/yishengjiang99/finalcut/actions/runs/49929129968, 2026-12-16).
+ * This executor ships in the next TestFlight build, 68. Older builds are not
+ * offered the tool. If build 68 ships without this executor, bump this.
+ */
+export const VISION_TOOLS_MIN_BUILD = 68;
+
+/**
  * First FinalCap-iOS build whose chat can save and apply edit recipes
  * (`edit_recipe`). A recipe is the last on-device edit or run_edit_plan with
  * clip targets and time ranges removed. Applying one runs as one undo.
@@ -228,6 +238,8 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   // Read-only media index: analyze once, then search evidence. See mediaAnalysisTools.js.
   analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
+  // On-device horizon straighten (iosVisionTools.js). Not offered on web.
+  level_horizon: VISION_TOOLS_MIN_BUILD,
   // Saved looks: last on-device edit or plan, with targets and ranges removed.
   edit_recipe: EDIT_RECIPE_MIN_BUILD,
   // Cloud jobs on the shipped TestFlight binaries (62, and 63 in flight).

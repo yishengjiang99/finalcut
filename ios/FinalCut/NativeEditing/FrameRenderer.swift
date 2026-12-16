@@ -78,6 +78,9 @@ struct FrameRenderer: @unchecked Sendable {
                 return CGSize(width: size.height, height: size.width)
             }
             return size
+        case .levelHorizon:
+            // CIStraightenFilter scales to fill the original extent.
+            return size
         default:
             return size
         }
@@ -212,6 +215,15 @@ struct FrameRenderer: @unchecked Sendable {
             guard let text else { return image }
             let ciY = h - CGFloat(y) - text.extent.height
             return text.transformed(by: CGAffineTransform(translationX: CGFloat(x), y: ciY)).composited(over: image)
+
+        case .levelHorizon(let radians):
+            // Negated horizon angle, already stored on the op. The filter rotates and scales to fill.
+            let filtered = image.applyingFilter(HorizonLevel.filterName, parameters: [
+                kCIInputAngleKey: radians,
+            ])
+            return filtered
+                .transformed(by: CGAffineTransform(translationX: -filtered.extent.origin.x, y: -filtered.extent.origin.y))
+                .cropped(to: CGRect(origin: .zero, size: size))
 
         case .channelMixer, .colorAdjust, .applyFilter, .stylize, .blurSharpen, .lut, .vignetteGrain, .segment:
             return GroupedEffectRenderer.apply(op, to: image, size: size, time: time, session: session)
