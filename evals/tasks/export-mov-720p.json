@@ -1,0 +1,30 @@
+{
+  "id": "export-mov-720p",
+  "order": 129,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Export it as a MOV file at 1280x720.",
+  "source": {
+    "group": "resize_crop_geometry",
+    "count": 29,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "mov",
+      "type": "container_format",
+      "failureClass": "format_not_converted",
+      "formats": [
+        "mov"
+      ]
+    },
+    {
+      "id": "size",
+      "type": "dimensions",
+      "failureClass": "resize_wrong",
+      "width": 1280,
+      "height": 720
+    }
+  ]
+}

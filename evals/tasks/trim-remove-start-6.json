@@ -1,0 +1,35 @@
+{
+  "id": "trim-remove-start-6",
+  "order": 125,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Remove the first 6 seconds.",
+  "source": {
+    "group": "trim_keep",
+    "count": 16,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 18,
+      "toleranceSec": 0.5
+    },
+    {
+      "id": "starts_at_6",
+      "type": "audio_signature",
+      "failureClass": "wrong_trim_window",
+      "out": [
+        0.5,
+        1.8
+      ],
+      "src": [
+        6.5,
+        7.8
+      ]
+    }
+  ]
+}

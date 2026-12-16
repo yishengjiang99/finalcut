@@ -1,0 +1,28 @@
+{
+  "id": "ambiguous-make-it-better",
+  "order": 116,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make it better.",
+  "source": {
+    "group": "ambiguous",
+    "count": 21,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "asks",
+      "type": "reply_question",
+      "failureClass": "guessed_ambiguous_edit"
+    },
+    {
+      "id": "no_edit",
+      "type": "project_unchanged",
+      "failureClass": "guessed_ambiguous_edit",
+      "fields": [
+        "revision"
+      ]
+    }
+  ]
+}

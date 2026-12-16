@@ -30,6 +30,8 @@ import {
   unsupportedToolsInTurn,
   unrecoveredArgumentError,
   argumentRetryMessage,
+  missingCompoundEdits,
+  completionCheckMessage,
   validateMedia,
   validateClips,
   clipsContextText,
@@ -613,6 +615,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   const convId = grokConversationId(userId, conversation);
   let usageTotals = null;
   let argumentRetryAsked = false;
+  let completionCheckAsked = false;
   for (let lookups = 0; ; lookups += 1) {
     requestBody.messages = modelMessages;
     let response;
@@ -673,6 +676,16 @@ export async function handleClientExecution(req, res, userId, profile = null) {
       if (failed) {
         argumentRetryAsked = true;
         modelMessages.push({ role: 'system', content: argumentRetryMessage(failed) });
+        continue;
+      }
+    }
+    // Compound request: the model answered while a requested edit was never
+    // attempted (a skipped step with a false "done"). Ask once more.
+    if (!modelToolCalls.length && !completionCheckAsked && requestBody.tools) {
+      const missing = missingCompoundEdits(conversation);
+      if (missing.length) {
+        completionCheckAsked = true;
+        modelMessages.push({ role: 'system', content: completionCheckMessage(missing) });
         continue;
       }
     }

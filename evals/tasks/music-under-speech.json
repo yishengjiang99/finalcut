@@ -1,0 +1,32 @@
+{
+  "id": "music-under-speech",
+  "order": 119,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Add a soft background music track under the original audio, and keep the original sound audible.",
+  "source": {
+    "group": "soundtrack_music",
+    "count": 13,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "music",
+      "type": "soundtrack_added",
+      "failureClass": "soundtrack_missing"
+    },
+    {
+      "id": "original_audible",
+      "type": "audio_level",
+      "failureClass": "original_audio_lost",
+      "windows": [
+        {
+          "start": 1,
+          "end": 7,
+          "minDeltaDb": -12
+        }
+      ]
+    }
+  ]
+}
