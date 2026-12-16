@@ -1,0 +1,28 @@
+{
+  "id": "delete-second-clip",
+  "order": 47,
+  "surface": "ios",
+  "fixture": "two-clips",
+  "prompt": "Delete the second clip.",
+  "source": {
+    "group": "multi_clip",
+    "count": 7,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "one_clip_left",
+      "type": "project_clip_count",
+      "failureClass": "wrong_clip_removed",
+      "expected": 1
+    },
+    {
+      "id": "project_2s",
+      "type": "project_duration",
+      "failureClass": "wrong_clip_removed",
+      "expected": 2,
+      "toleranceSec": 0.3
+    }
+  ],
+  "iosBuild": 67
+}

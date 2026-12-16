@@ -1,0 +1,28 @@
+{
+  "id": "captions-spanish-followup",
+  "order": 14,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "The song is in English and I want the captions in Spanish, synced to when the song plays.",
+  "source": {
+    "group": "captions_translated",
+    "count": 77,
+    "origin": "prod chat_interactions",
+    "note": "follow-up after same-language subtitles"
+  },
+  "checks": [
+    {
+      "id": "captions_es",
+      "type": "captions_state",
+      "failureClass": "wrong_caption_language",
+      "language": "es"
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

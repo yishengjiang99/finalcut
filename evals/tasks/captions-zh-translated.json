@@ -1,0 +1,36 @@
+{
+  "id": "captions-zh-translated",
+  "order": 10,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Add Chinese captions translated from what's spoken in this video.",
+  "source": {
+    "group": "captions_translated",
+    "count": 77,
+    "origin": "prod chat_interactions",
+    "note": "most common caption request; real runs show repeats and \"translation failed\" replies"
+  },
+  "checks": [
+    {
+      "id": "captions_zh",
+      "type": "captions_state",
+      "failureClass": "wrong_caption_language",
+      "language": "zh"
+    },
+    {
+      "id": "caption_tool",
+      "type": "trace_call",
+      "failureClass": "wrong_tool",
+      "tools": [
+        "lyric_captions"
+      ]
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

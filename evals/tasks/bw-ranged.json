@@ -1,0 +1,46 @@
+{
+  "id": "bw-ranged",
+  "order": 20,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make the picture black and white from 8 to 14 seconds and leave the rest in colour.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "middle_bw_state",
+      "type": "clip_effect",
+      "failureClass": "range_ignored",
+      "effect": "grayscale",
+      "range": {
+        "start": 8,
+        "end": 14,
+        "toleranceSec": 1.5
+      }
+    },
+    {
+      "id": "head_color",
+      "type": "frame_look",
+      "failureClass": "range_ignored",
+      "look": "color",
+      "timeSec": 2
+    },
+    {
+      "id": "tail_color",
+      "type": "frame_look",
+      "failureClass": "range_ignored",
+      "look": "color",
+      "timeSec": 18
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

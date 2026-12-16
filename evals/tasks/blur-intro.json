@@ -1,0 +1,33 @@
+{
+  "id": "blur-intro",
+  "order": 43,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Blur the intro for the first 5 seconds.",
+  "source": {
+    "group": "effects_blur_stabilize_other",
+    "count": 4,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "blur_state",
+      "type": "clip_effect",
+      "failureClass": "range_ignored",
+      "effect": "blur",
+      "changedAt": [
+        2
+      ],
+      "unchangedAt": [
+        18
+      ]
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

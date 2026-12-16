@@ -1,0 +1,34 @@
+{
+  "id": "bw-whole-video",
+  "order": 18,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make the video black and white.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "bw_state",
+      "type": "clip_effect",
+      "failureClass": "look_not_applied",
+      "effect": "grayscale"
+    },
+    {
+      "id": "bw_pixels",
+      "type": "frame_look",
+      "failureClass": "look_not_applied",
+      "look": "grayscale",
+      "timeSec": 2
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

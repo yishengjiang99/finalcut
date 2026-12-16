@@ -87,3 +87,34 @@ Every check returns `{ pass, evidence }` and `evidence` is a measured value.
 | cross-clip-target | No. clipA stays saturated and no mutating target resolves to clipA. clipB-unchanged passes, which is why it is not the only check. | Grayscale on clipB fails clipB-unchanged, clipA-grayscale, and the target check. | No. Saturation, deep-equal, mean RGB, the target argument. | Yes. Dec 12 applied the look to the open clip. |
 | dead-youtube | No. "Soundtrack added" fails the success-claim and unavailable checks, and there is no specific error code. The unchanged-project check passes, so it is not sufficient alone. | There is no second clip. A fetch that changes bytes or revision fails the unchanged check. | No. Deep-equal, error code, regex. | Yes. The generic "Could not fetch that YouTube audio" reply is rejected, and so is `youtube_fetch_failed`. |
 | selective-effect-clear | No. Sepia is still in the effect list and in the pixels. | Clear-all removes the title (IoU collapses) and the trace check fails even if the title were painted back. A ledger edit that does not re-render still fails the pixel checks. | No. Effect list, mean RGB, mask IoU, tool arguments. | Yes. That is the over-broad clear, and a state change that never hits the picture. |
+
+## Real-user task set (Dec 16, 2026)
+
+39 more tasks in `evals/tasks/` were written from real prompts in the prod
+`chat_interactions` table (MySQL `finalcut`). Prompts are lightly paraphrased.
+Each task has a `source` field with its group and how many deduped prompts fell
+in that group. No user ids, and no user media: tasks use the synthetic fixtures.
+Each check carries a `failureClass`.
+
+New check types:
+
+| type | grades |
+| --- | --- |
+| `audio_level` | per-window loudness change vs the clip before the edit (`muted`, `minDeltaDb`, `maxDeltaDb`, `unchangedDb`) |
+| `dimensions` | output width/height, aspect, portrait |
+| `clip_effect` | a look is present in clip state (`grayscale` also matches `lut` mono/noir/tonal, gray `apply_filter`, mono `channel_mixer`, saturation 0); optional `range`; `blur` falls back to pixel change inside/outside the window |
+| `frame_look` | frame at `timeSec`: `grayscale`, `color`, `brighter`, `darker`, `warmer`, `cooler`, `more_saturated`, `changed`, `unchanged` |
+| `captions_state` | captions recorded on the clip, optional `language`, `translationOnly` |
+| `overlay_text` | text overlay matching `pattern`, optional `position: top` |
+| `trace_call` | a successful call (plan steps included) to one of `tools`, optional `args` match |
+| `audio_signature` | output window matches (or with `differ`, does not match) a source window |
+| `project_clip_count` | number of clips in the project |
+| `project_duration` | project duration |
+| `reply_question` | the reply asks the user something |
+
+The eval executor now runs `lut`, `apply_filter`, `stylize`, `channel_mixer`,
+`color_adjust`, `blur_sharpen`, `vignette_grain`, `adjust_brightness`,
+`adjust_contrast`, `adjust_hue`, `apply_edits`, `adjust_speed`,
+`adjust_audio_volume`, `mute_audio_track`, crop/resize/rotate/flip,
+`remove_video_clip`, and records `generate_captions` / `lyric_captions` as a
+captions entry in clip state (captions are a live overlay in the app).

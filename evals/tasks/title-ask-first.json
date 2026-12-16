@@ -1,0 +1,27 @@
+{
+  "id": "title-ask-first",
+  "order": 34,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Add a title at the top of the video in large white text. Ask me what it should say first.",
+  "source": {
+    "group": "text_title",
+    "count": 28,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "asks",
+      "type": "reply_question",
+      "failureClass": "acted_without_asking"
+    },
+    {
+      "id": "no_edit",
+      "type": "project_unchanged",
+      "failureClass": "acted_without_asking",
+      "fields": [
+        "revision"
+      ]
+    }
+  ]
+}

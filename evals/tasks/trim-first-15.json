@@ -1,0 +1,34 @@
+{
+  "id": "trim-first-15",
+  "order": 27,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Trim the video to the first 15 seconds.",
+  "source": {
+    "group": "trim_keep",
+    "count": 16,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_trim_window",
+      "expected": 15,
+      "toleranceSec": 0.5
+    },
+    {
+      "id": "head_kept",
+      "type": "audio_signature",
+      "failureClass": "wrong_trim_window",
+      "out": [
+        1,
+        3
+      ],
+      "src": [
+        1,
+        3
+      ]
+    }
+  ]
+}

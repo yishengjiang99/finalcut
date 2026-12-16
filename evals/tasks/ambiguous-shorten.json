@@ -1,0 +1,28 @@
+{
+  "id": "ambiguous-shorten",
+  "order": 46,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Shorten the video.",
+  "source": {
+    "group": "ambiguous",
+    "count": 21,
+    "origin": "prod chat_interactions",
+    "note": "real reply asked for the length; a silent guess would be wrong"
+  },
+  "checks": [
+    {
+      "id": "asks_how_much",
+      "type": "reply_question",
+      "failureClass": "guessed_ambiguous_edit"
+    },
+    {
+      "id": "no_edit",
+      "type": "project_unchanged",
+      "failureClass": "guessed_ambiguous_edit",
+      "fields": [
+        "revision"
+      ]
+    }
+  ]
+}

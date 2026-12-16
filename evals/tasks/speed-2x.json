@@ -1,0 +1,31 @@
+{
+  "id": "speed-2x",
+  "order": 15,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Play the video at 2x speed.",
+  "source": {
+    "group": "speed",
+    "count": 43,
+    "origin": "prod chat_interactions",
+    "note": "top canned suggestion, 32 users"
+  },
+  "checks": [
+    {
+      "id": "duration_halved",
+      "type": "ffprobe_duration",
+      "failureClass": "speed_not_applied",
+      "expected": 12,
+      "toleranceSec": 0.6
+    },
+    {
+      "id": "speed_tool",
+      "type": "trace_call",
+      "failureClass": "wrong_tool",
+      "tools": [
+        "adjust_speed",
+        "set_clip_speed"
+      ]
+    }
+  ]
+}

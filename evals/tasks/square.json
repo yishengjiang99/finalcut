@@ -1,0 +1,28 @@
+{
+  "id": "square",
+  "order": 37,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make it square.",
+  "source": {
+    "group": "resize_crop_geometry",
+    "count": 29,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "square",
+      "type": "dimensions",
+      "failureClass": "aspect_not_changed",
+      "aspect": 1,
+      "aspectTolerance": 0.03
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

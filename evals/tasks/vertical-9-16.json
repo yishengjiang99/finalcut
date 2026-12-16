@@ -1,0 +1,29 @@
+{
+  "id": "vertical-9-16",
+  "order": 35,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make the video vertical (9:16) for Reels and TikTok.",
+  "source": {
+    "group": "resize_crop_geometry",
+    "count": 29,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "portrait",
+      "type": "dimensions",
+      "failureClass": "aspect_not_changed",
+      "portrait": true,
+      "aspect": 0.5625,
+      "aspectTolerance": 0.05
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

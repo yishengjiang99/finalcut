@@ -1,0 +1,28 @@
+{
+  "id": "resize-854x480",
+  "order": 36,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Resize this video to 854x480.",
+  "source": {
+    "group": "resize_crop_geometry",
+    "count": 29,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "size",
+      "type": "dimensions",
+      "failureClass": "resize_wrong",
+      "width": 854,
+      "height": 480
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

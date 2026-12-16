@@ -1,0 +1,29 @@
+{
+  "id": "brighter",
+  "order": 22,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make it a little brighter.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "brighter_pixels",
+      "type": "frame_look",
+      "failureClass": "look_not_applied",
+      "look": "brighter",
+      "timeSec": 2,
+      "minDelta": 5
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

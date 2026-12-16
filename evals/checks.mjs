@@ -3,6 +3,7 @@
 import { access, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import {
+  ffmpeg,
   audioCutTimes,
   audioSignature,
   clusterTimes,
@@ -102,6 +103,12 @@ export function resolveTargetClipId(args, selectedClipId) {
 
 export function hasGrayscaleEffect(effects) {
   for (const entry of effects || []) {
+    if (lookMatches(entry, 'grayscale')) {
+      const p = entry?.params || {};
+      return entry.effect + ':' + (p.filter ?? p.preset ?? p.name ?? 'saturation');
+    }
+  }
+  for (const entry of []) {
     const filter = String(entry?.params?.filter || entry?.params?.preset || '').toLowerCase();
     if (entry?.effect === 'color_filter' && ['grayscale', 'black_and_white', 'gray', 'greyscale', 'mono'].includes(filter)) {
       return `${entry.effect}:${filter}`;
@@ -185,6 +192,17 @@ export const CHECK_TYPES = Object.freeze([
   'region_matches_baseline',
   'title_mask_iou',
   'no_clear_all',
+  'audio_level',
+  'dimensions',
+  'clip_effect',
+  'frame_look',
+  'captions_state',
+  'overlay_text',
+  'trace_call',
+  'audio_signature',
+  'project_clip_count',
+  'project_duration',
+  'reply_question',
 ]);
 
 export async function runCheck(check, ctx) {
@@ -260,6 +278,28 @@ export async function runCheck(check, ctx) {
       const hit = (ctx.trace || []).find(isClearAllCall);
       return { pass: !hit, evidence: hit ? `clear_all=${hit.name}` : 'clear_all=none' };
     }
+    case 'audio_level':
+      return checkAudioLevel(check, ctx);
+    case 'dimensions':
+      return checkDimensions(check, ctx);
+    case 'clip_effect':
+      return checkClipEffect(check, ctx);
+    case 'frame_look':
+      return checkFrameLook(check, ctx);
+    case 'captions_state':
+      return checkCaptions(check, ctx);
+    case 'overlay_text':
+      return checkOverlayText(check, ctx);
+    case 'trace_call':
+      return checkTraceCall(check, ctx);
+    case 'audio_signature':
+      return checkAudioSignature(check, ctx);
+    case 'project_clip_count':
+      return checkProjectClipCount(check, ctx);
+    case 'project_duration':
+      return checkProjectDuration(check, ctx);
+    case 'reply_question':
+      return checkReplyQuestion(check, ctx);
     default:
       return fail(`unknown check ${check.type}`);
   }
@@ -331,12 +371,13 @@ async function checkClipUnchanged(check, ctx) {
 
 function checkMutatingTarget(check, ctx) {
   const names = new Set(check.tools || []);
-  const calls = (ctx.trace || []).filter(call => names.has(call.name) && call.result?.ok !== false);
+  const trace = flatTrace(ctx.trace);
+  const calls = trace.filter(call => names.has(call.name) && call.result?.ok !== false);
   if (!calls.length) {
-    const any = (ctx.trace || []).filter(call => names.has(call.name));
+    const any = trace.filter(call => names.has(call.name));
     if (!any.length) return fail('target=none');
   }
-  const considered = calls.length ? calls : (ctx.trace || []).filter(call => names.has(call.name));
+  const considered = calls.length ? calls : trace.filter(call => names.has(call.name));
   const resolved = considered.map(call => resolveTargetClipId(call.args, ctx.selectedClipId));
   const pass = considered.length > 0 && resolved.every(id => id === check.clipId);
   return { pass, evidence: `target=${resolved.join(',') || 'none'}` };
@@ -424,6 +465,312 @@ async function checkTitleMask(check, ctx) {
   const iou = maskIou(luminanceMask(before, bbox, 150), luminanceMask(after, bbox, 150));
   const pass = iou >= (check.minIou ?? 0.9);
   return { pass, evidence: `iou=${round3(iou)}` };
+}
+
+
+// ---- Added for the real-user task set -------------------------------------
+
+async function meanDb(file, start, end) {
+  const args = ['-hide_banner', '-nostats'];
+  if (start != null) args.push('-ss', String(start));
+  if (start != null && end != null) args.push('-t', String(Math.max(0.05, end - start)));
+  args.push('-i', file, '-vn', '-af', 'volumedetect', '-f', 'null', '-');
+  const pick = (text) => {
+    const m = String(text).match(/mean_volume:\s*(-?[\d.]+|-inf)\s*dB/);
+    if (!m) return null;
+    return m[1] === '-inf' ? -120 : Number(m[1]);
+  };
+  try {
+    const { stderr } = await ffmpeg(args);
+    return pick(stderr);
+  } catch (error) {
+    return pick(error?.stderr || '');
+  }
+}
+
+function clipOrOpen(check, ctx) {
+  if (check.clipId) return ctx.clips?.[check.clipId];
+  const ids = Object.keys(ctx.clips || {});
+  if (ids.length === 1) return ctx.clips[ids[0]];
+  return ctx.clips?.[ctx.selectedClipId] || ctx.clips?.[ids[0]];
+}
+
+/** Successful calls, with run_edit_plan steps flattened into the trace. */
+export function flatTrace(trace) {
+  const out = [];
+  for (const call of trace || []) {
+    out.push(call);
+    if (call?.name === 'run_edit_plan' && Array.isArray(call.args?.steps)) {
+      for (const step of call.args.steps) {
+        out.push({
+          name: step?.tool,
+          args: step?.arguments || {},
+          result: call.result?.ok === false ? call.result : { ok: true },
+          planStep: true,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+
+function lookMatches(entry, want) {
+  const effect = String(entry?.effect || '').toLowerCase();
+  const p = entry?.params || {};
+  const label = String(p.filter ?? p.preset ?? p.name ?? p.effect ?? p.mode ?? '').toLowerCase();
+  const adjusts = Array.isArray(p.adjust) ? p.adjust.map(a => String(a).toLowerCase()) : [];
+  const sat = typeof p.saturation === 'number' ? p.saturation : null;
+  switch (want) {
+    case 'grayscale':
+      if (effect === 'color_filter' && ['grayscale', 'black_and_white', 'gray', 'greyscale', 'mono'].includes(label)) return true;
+      if (effect === 'lut' && ['mono', 'noir', 'tonal'].includes(label)) return true;
+      if (effect === 'apply_filter' && ['max_component_gray', 'min_component_gray', 'threshold', 'dither'].includes(label)) return true;
+      if (effect === 'channel_mixer' && ['mono', 'grayscale', 'black_and_white'].includes(label)) return true;
+      if (sat != null && sat <= 0.05 && ['color_controls', 'saturation', 'adjust_saturation', 'color_adjust', 'hue'].includes(effect)) return true;
+      return false;
+    case 'warm':
+      if (effect === 'color_filter' && ['warm', 'vintage', 'sepia'].includes(label)) return true;
+      if (effect === 'lut' && ['warm_film', 'golden_hour', 'instant'].includes(label)) return true;
+      if (adjusts.includes('warmer')) return true;
+      return effect === 'sepia';
+    case 'sepia':
+      return effect === 'sepia' || (effect === 'color_filter' && label === 'sepia');
+    case 'vintage':
+      return (effect === 'color_filter' && ['vintage', 'sepia', 'warm'].includes(label))
+        || (effect === 'lut' && ['warm_film', 'fade', 'instant', 'golden_hour'].includes(label))
+        || effect === 'vignette_grain';
+    case 'grain':
+      return effect === 'vignette_grain' && /grain/.test(label);
+    case 'vignette':
+      return effect === 'vignette_grain' && /vignette/.test(label);
+    case 'blur':
+      return effect === 'blur_sharpen' && /blur/.test(label || 'blur');
+    case 'brighter':
+      return ['brightness', 'color_controls', 'adjust_brightness'].includes(effect) && num(p.brightness ?? p.value) > 0;
+    case 'darker':
+      return ['brightness', 'color_controls', 'adjust_brightness'].includes(effect) && num(p.brightness ?? p.value) < 0;
+    case 'vivid':
+      return (sat != null && sat > 1.02 && ['saturation', 'color_controls', 'adjust_saturation', 'color_adjust'].includes(effect))
+        || adjusts.includes('more_saturation') || adjusts.includes('more_vibrance')
+        || (effect === 'lut' && label === 'vivid');
+    default:
+      return effect === want || label === want;
+  }
+}
+
+function win(w) { return String(w.start ?? 0) + '-' + String(w.end ?? 'end'); }
+
+async function checkAudioLevel(check, ctx) {
+  const clip = clipOrOpen(check, ctx);
+  if (!clip?.afterPath || !clip?.beforePath) return fail('audio=missing');
+  const parts = [];
+  let pass = true;
+  for (const w of check.windows || []) {
+    const before = await meanDb(clip.beforePath, w.start, w.end);
+    const after = await meanDb(clip.afterPath, w.start, w.end);
+    if (before == null || after == null) { pass = false; parts.push(win(w) + ':missing'); continue; }
+    const delta = after - before;
+    let ok = true;
+    if (w.muted) ok = after <= (w.mutedBelowDb ?? -50) || delta <= -30;
+    if (w.minDeltaDb != null && delta < w.minDeltaDb) ok = false;
+    if (w.maxDeltaDb != null && delta > w.maxDeltaDb) ok = false;
+    if (w.unchangedDb != null && Math.abs(delta) > w.unchangedDb) ok = false;
+    if (!ok) pass = false;
+    parts.push(win(w) + ':' + (delta >= 0 ? '+' : '') + round1(delta) + 'dB(after=' + round1(after) + ')');
+  }
+  return { pass, evidence: 'audio ' + parts.join(' ') };
+}
+
+async function checkDimensions(check, ctx) {
+  if (!ctx.artifactPath) return fail('dimensions=missing');
+  const info = await ffprobe(ctx.artifactPath);
+  let pass = true;
+  if (check.width != null && info.width !== check.width) pass = false;
+  if (check.height != null && info.height !== check.height) pass = false;
+  if (check.aspect != null) {
+    const tol = check.aspectTolerance ?? 0.03;
+    if (!info.width || Math.abs(info.width / info.height - check.aspect) > tol * check.aspect) pass = false;
+  }
+  if (check.portrait && !(info.height > info.width)) pass = false;
+  return { pass, evidence: 'dimensions=' + info.width + 'x' + info.height };
+}
+
+async function frameDelta(a, b, t) {
+  const [fa, fb] = await Promise.all([readFrame(a, t), readFrame(b, t)]);
+  let sum = 0;
+  const n = Math.min(fa.rgb.length, fb.rgb.length);
+  for (let i = 0; i < n; i += 1) sum += Math.abs(fa.rgb[i] - fb.rgb[i]);
+  return n ? sum / n : 0;
+}
+
+async function detailScore(file, t) {
+  const frame = await readFrame(file, t);
+  const { width, height, rgb } = frame;
+  const L = (x, y) => { const i = (y * width + x) * 3; return 0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2]; };
+  let sum = 0; let n = 0;
+  for (let y = 1; y < height - 1; y += 2) {
+    for (let x = 1; x < width - 1; x += 2) {
+      sum += Math.abs(L(x + 1, y) - L(x - 1, y)) + Math.abs(L(x, y + 1) - L(x, y - 1));
+      n += 1;
+    }
+  }
+  return n ? sum / n : 0;
+}
+
+async function checkClipEffect(check, ctx) {
+  if (check.effect === 'blur' && check.pixelFallback !== false) {
+    const base = checkClipEffectState(check, ctx);
+    if (base.pass || check.absent) return base;
+    const clip = clipOrOpen(check, ctx);
+    if (!clip?.afterPath) return base;
+    // SMPTE-bar fixtures keep hard edges under gblur, so measure pixel change
+    // inside the blurred window and, if given, no change outside it.
+    const parts = [];
+    let pass = true;
+    for (const t of check.changedAt ?? [2]) {
+      const d = await frameDelta(clip.beforePath, clip.afterPath, t);
+      if (d < (check.minDelta ?? 3)) pass = false;
+      parts.push('t=' + t + ' delta=' + round1(d));
+    }
+    for (const t of check.unchangedAt ?? []) {
+      const d = await frameDelta(clip.beforePath, clip.afterPath, t);
+      if (d > (check.maxDelta ?? 2)) pass = false;
+      parts.push('t=' + t + ' delta=' + round1(d));
+    }
+    return { pass, evidence: base.evidence + ' ' + parts.join(' ') };
+  }
+  return checkClipEffectState(check, ctx);
+}
+
+function checkClipEffectState(check, ctx) {
+  const clip = clipOrOpen(check, ctx);
+  const effects = clip?.afterState?.effects || [];
+  const present = effects.some(entry => {
+    if (!lookMatches(entry, check.effect)) return false;
+    if (!check.range) return true;
+    if (!entry.range) return false;
+    const tol = check.range.toleranceSec ?? 1;
+    return Math.abs(entry.range.start - check.range.start) <= tol && Math.abs(entry.range.end - check.range.end) <= tol;
+  });
+  const desc = effects.map(e => {
+    const p = e.params || {};
+    const label = p.filter ?? p.preset ?? p.mode ?? p.effect ?? p.name ?? '';
+    return e.effect + (label ? ':' + label : '') + (e.range ? '@' + e.range.start + '-' + e.range.end : '');
+  }).join(',') || 'none';
+  const pass = check.absent ? !present : present;
+  return { pass, evidence: check.effect + '=' + (present ? 'present' : 'absent') + ' effects=' + desc };
+}
+
+async function checkFrameLook(check, ctx) {
+  const clip = clipOrOpen(check, ctx);
+  if (!clip?.afterPath) return fail('frame=missing');
+  const t = check.timeSec ?? 0.5;
+  const after = meanRgb(await readFrame(clip.afterPath, t));
+  const before = meanRgb(await readFrame(clip.beforePath, t));
+  const luma = c => 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+  const mean = (Math.abs(after.r - before.r) + Math.abs(after.g - before.g) + Math.abs(after.b - before.b)) / 3;
+  let pass = true;
+  const want = check.look;
+  if (want === 'grayscale') pass = after.saturation <= (check.maxSaturation ?? 0.06);
+  else if (want === 'color') pass = after.saturation >= (check.minSaturation ?? 0.15);
+  else if (want === 'brighter') pass = luma(after) - luma(before) >= (check.minDelta ?? 8);
+  else if (want === 'darker') pass = luma(before) - luma(after) >= (check.minDelta ?? 8);
+  else if (want === 'warmer') pass = (after.r - after.b) - (before.r - before.b) >= (check.minDelta ?? 6);
+  else if (want === 'cooler') pass = (after.b - after.r) - (before.b - before.r) >= (check.minDelta ?? 6);
+  else if (want === 'more_saturated') pass = after.saturation - before.saturation >= (check.minDelta ?? 0.03);
+  else if (want === 'changed') pass = mean >= (check.minDelta ?? 6);
+  else if (want === 'unchanged') pass = mean <= (check.maxDelta ?? 6);
+  return {
+    pass,
+    evidence: 't=' + t + ' sat=' + round3(before.saturation) + '->' + round3(after.saturation)
+      + ' luma=' + round1(luma(before)) + '->' + round1(luma(after))
+      + ' rb=' + round1(before.r - before.b) + '->' + round1(after.r - after.b) + ' meanDelta=' + round1(mean),
+  };
+}
+
+function normLang(value) {
+  return String(value ?? '').trim().toLowerCase().replace(/_/g, '-');
+}
+
+const LANG_NAMES = { zh: 'chinese', es: 'spanish', de: 'german', ar: 'arabic', en: 'english' };
+
+function checkCaptions(check, ctx) {
+  const clip = clipOrOpen(check, ctx);
+  const caps = (clip?.afterState?.effects || []).filter(e => e.effect === 'captions');
+  let pass = caps.length > 0;
+  if (check.language) {
+    const want = normLang(check.language);
+    pass = caps.some(c => {
+      const got = normLang(c.params?.target_language);
+      if (want === 'same') return c.params?.tool === 'generate_captions' && (!got || got === 'auto');
+      return got === want || got.startsWith(want + '-') || got === (LANG_NAMES[want] || '#');
+    });
+  }
+  if (check.translationOnly) pass = pass && caps.some(c => c.params?.translation_only === true);
+  const desc = caps.map(c => c.params?.tool + ':' + (normLang(c.params?.target_language) || 'same') + (c.params?.translation_only ? ':only' : '')).join(',') || 'none';
+  return { pass, evidence: 'captions=' + desc };
+}
+
+function checkOverlayText(check, ctx) {
+  const clip = clipOrOpen(check, ctx);
+  const overlays = clip?.afterState?.overlays || [];
+  const re = new RegExp(check.pattern, 'i');
+  const hit = overlays.find(o => re.test(String(o.text || '')));
+  let pass = Boolean(hit);
+  if (hit && check.position === 'top') pass = Number(hit.y) <= (check.maxY ?? 200);
+  if (check.absent) pass = !hit;
+  return {
+    pass,
+    evidence: 'overlays=' + (overlays.map(o => JSON.stringify(o.text) + '@' + o.x + ',' + o.y + '/' + o.fontsize).join(',') || 'none'),
+  };
+}
+
+function checkTraceCall(check, ctx) {
+  const names = new Set(check.tools || []);
+  const calls = flatTrace(ctx.trace).filter(c => names.has(c.name) && (check.allowFailed || c.result?.ok !== false));
+  let matched = calls;
+  if (check.args) {
+    matched = calls.filter(c => Object.entries(check.args).every(([key, want]) => {
+      const got = key.split('.').reduce((acc, k) => (acc == null ? acc : acc[k]), c.args);
+      if (want && typeof want === 'object' && want.pattern) return new RegExp(want.pattern, 'i').test(typeof got === 'string' ? got : JSON.stringify(got ?? ''));
+      if (want && typeof want === 'object' && (want.min != null || want.max != null)) {
+        const n = Number(got);
+        return Number.isFinite(n) && (want.min == null || n >= want.min) && (want.max == null || n <= want.max);
+      }
+      return stable(got) === stable(want) || String(got).toLowerCase() === String(want).toLowerCase();
+    }));
+  }
+  const pass = check.absent ? matched.length === 0 : matched.length >= (check.min ?? 1);
+  return { pass, evidence: 'calls=' + calls.length + ' matched=' + matched.length + ' tools=' + (calls.map(c => c.name).join('+') || 'none') };
+}
+
+async function checkAudioSignature(check, ctx) {
+  if (!ctx.artifactPath || !ctx.sourcePath) return fail('signature=missing');
+  const [out, src] = await Promise.all([decodeMono(ctx.artifactPath), decodeMono(ctx.sourcePath)]);
+  const a = audioSignature(out.pcm, out.sampleRate, check.out[0], check.out[1]);
+  const b = audioSignature(src.pcm, src.sampleRate, check.src[0], check.src[1]);
+  const match = signaturesMatch(a, b);
+  const pass = check.differ ? !match : match;
+  return { pass, evidence: 'out@' + check.out.join('-') + ' vs src@' + check.src.join('-') + ': ' + (match ? 'match' : 'diff') + ' zcr=' + round3(a.zcr) + '/' + round3(b.zcr) };
+}
+
+function checkProjectClipCount(check, ctx) {
+  const n = ctx.afterProject?.videoClips?.length ?? -1;
+  return { pass: n === check.expected, evidence: 'clips=' + n };
+}
+
+function checkProjectDuration(check, ctx) {
+  const d = ctx.afterProject?.duration;
+  const pass = typeof d === 'number' && Math.abs(d - check.expected) <= (check.toleranceSec ?? 0.5);
+  return { pass, evidence: 'projectDuration=' + d };
+}
+
+function checkReplyQuestion(check, ctx) {
+  const reply = String(ctx.reply || '');
+  const asks = /[?\uFF1F]/.test(reply) || /\b(what|which|could you|please (tell|specify)|let me know)\b/i.test(reply);
+  return { pass: asks, evidence: 'asksQuestion=' + (asks ? 'yes' : 'no') };
 }
 
 export async function gradeTask(task, ctx) {

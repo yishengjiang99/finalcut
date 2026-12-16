@@ -1,0 +1,38 @@
+{
+  "id": "mute-audio",
+  "order": 38,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Mute the audio.",
+  "source": {
+    "group": "audio_volume",
+    "count": 13,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "muted",
+      "type": "audio_level",
+      "failureClass": "volume_not_changed",
+      "windows": [
+        {
+          "start": 1,
+          "end": 7,
+          "muted": true
+        },
+        {
+          "start": 15,
+          "end": 23,
+          "muted": true
+        }
+      ]
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

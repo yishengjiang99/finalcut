@@ -1,0 +1,35 @@
+{
+  "id": "captions-zh-translation-only",
+  "order": 13,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Translate to Chinese and add only the Chinese captions, without the original line.",
+  "source": {
+    "group": "captions_translated",
+    "count": 77,
+    "origin": "prod chat_interactions",
+    "note": "users asked again: \"just the translated captions\""
+  },
+  "checks": [
+    {
+      "id": "captions_zh",
+      "type": "captions_state",
+      "failureClass": "wrong_caption_language",
+      "language": "zh"
+    },
+    {
+      "id": "translation_only",
+      "type": "captions_state",
+      "failureClass": "original_line_kept",
+      "language": "zh",
+      "translationOnly": true
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

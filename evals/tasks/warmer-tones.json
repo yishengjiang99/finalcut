@@ -1,0 +1,28 @@
+{
+  "id": "warmer-tones",
+  "order": 21,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Give the video warmer tones.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "warm_pixels",
+      "type": "frame_look",
+      "failureClass": "look_not_applied",
+      "look": "warmer",
+      "timeSec": 2
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

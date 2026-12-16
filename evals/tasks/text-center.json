@@ -1,0 +1,27 @@
+{
+  "id": "text-center",
+  "order": 32,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Add the text \"Hello World\" in the center of the video.",
+  "source": {
+    "group": "text_title",
+    "count": 28,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "text_added",
+      "type": "overlay_text",
+      "failureClass": "text_missing",
+      "pattern": "hello world"
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

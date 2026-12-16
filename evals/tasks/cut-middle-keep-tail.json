@@ -1,0 +1,47 @@
+{
+  "id": "cut-middle-keep-tail",
+  "order": 30,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "There's a dead black, silent bit in the middle. Cut that part out and join the good parts back together.",
+  "source": {
+    "group": "cut_middle_silence",
+    "count": 7,
+    "origin": "prod chat_interactions",
+    "note": "real session: result came back 8s, user said the good part after the black bit was gone"
+  },
+  "checks": [
+    {
+      "id": "duration_18",
+      "type": "ffprobe_duration",
+      "failureClass": "tail_dropped",
+      "expected": 18,
+      "toleranceSec": 1
+    },
+    {
+      "id": "no_silence",
+      "type": "no_silence",
+      "failureClass": "dead_section_kept",
+      "minSec": 2
+    },
+    {
+      "id": "no_black",
+      "type": "no_black",
+      "failureClass": "dead_section_kept",
+      "minSec": 1
+    },
+    {
+      "id": "tail_is_second_half",
+      "type": "audio_signature",
+      "failureClass": "tail_dropped",
+      "out": [
+        10,
+        12
+      ],
+      "src": [
+        16,
+        18
+      ]
+    }
+  ]
+}

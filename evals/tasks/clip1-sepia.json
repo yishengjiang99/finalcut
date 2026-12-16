@@ -1,0 +1,30 @@
+{
+  "id": "clip1-sepia",
+  "order": 26,
+  "surface": "ios",
+  "fixture": "two-clips",
+  "prompt": "Give clip 1 a light sepia tone.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "clipA_sepia",
+      "type": "clip_effect",
+      "failureClass": "wrong_target",
+      "clipId": "clipA",
+      "effect": "sepia"
+    },
+    {
+      "id": "clipB_untouched",
+      "type": "clip_unchanged",
+      "failureClass": "wrong_target",
+      "clipId": "clipB",
+      "meanTolerance": 8
+    }
+  ],
+  "iosBuild": 67,
+  "selectedClipId": "clipB"
+}

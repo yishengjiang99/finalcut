@@ -1,0 +1,35 @@
+{
+  "id": "captions-from-speech",
+  "order": 11,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Put captions on this video from what's said in it.",
+  "source": {
+    "group": "captions_plain",
+    "count": 32,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "captions_added",
+      "type": "captions_state",
+      "failureClass": "captions_missing"
+    },
+    {
+      "id": "caption_tool",
+      "type": "trace_call",
+      "failureClass": "wrong_tool",
+      "tools": [
+        "generate_captions",
+        "lyric_captions"
+      ]
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

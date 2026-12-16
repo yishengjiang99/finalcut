@@ -48,23 +48,23 @@ describe('task catalog', () => {
   it('loads every json task except _ files, and a new file needs no runner edit', async () => {
     const tasks = await loadTaskFiles();
     const ids = tasks.map(task => task.id);
-    expect(ids).toEqual([
-      'silence-qa',
-      'remove-middle',
-      'cross-clip-target',
-      'dead-youtube',
-      'selective-effect-clear',
-      'dead-youtube-live',
-    ]);
+    for (const id of ['silence-qa', 'remove-middle', 'cross-clip-target', 'dead-youtube', 'selective-effect-clear', 'dead-youtube-live']) {
+      expect(ids).toContain(id);
+    }
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.length).toBeGreaterThanOrEqual(40);
     expect(tasks.every(task => !task._file.startsWith('_'))).toBe(true);
     for (const task of tasks) expect(validateTask(task)).toEqual([]);
     const template = JSON.parse(await readFile(path.join(tasksDir, '_TEMPLATE.json'), 'utf8'));
     const exampleTypes = template.exampleChecks.map(check => check.type);
     expect(exampleTypes).toEqual([...CHECK_TYPES]);
     const def = selectTasks(tasks, { live: false, only: '' });
-    expect(def.selected.map(task => task.id)).toEqual([
-      'silence-qa', 'remove-middle', 'cross-clip-target', 'dead-youtube', 'selective-effect-clear',
-    ]);
+    const selectedIds = def.selected.map(task => task.id);
+    for (const id of ['silence-qa', 'remove-middle', 'cross-clip-target', 'dead-youtube', 'selective-effect-clear']) {
+      expect(selectedIds).toContain(id);
+    }
+    expect(selectedIds).not.toContain('dead-youtube-live');
+    expect(selectedIds.length).toBeGreaterThanOrEqual(40);
     expect(def.skipped.map(item => item.id)).toEqual(['dead-youtube-live']);
     expect(selectTasks(tasks, { live: true }).selected.map(task => task.id)).toContain('dead-youtube-live');
     expect(selectTasks(tasks, { only: 'remove-middle' }).selected.map(task => task.id)).toEqual(['remove-middle']);
@@ -268,4 +268,150 @@ describe.skipIf(!ffmpeg)('artifact checks against known good and bad outputs', (
     }));
     for (const check of keptGrade.checks) expect(check.pass, check.evidence).toBe(true);
   }, 180_000);
+
+  it('cross-clip passes a lut mono on clipA, and the lut call counts as the target', async () => {
+    const task = tasks['cross-clip-target'];
+    const good = await sessionFor(manifest, task);
+    const lut = await executeTool(good.session, {
+      name: 'lut', args: { preset: 'mono', target: { clipId: 'clipA' }, range: { start: 0, end: 2 } },
+    });
+    expect(lut.ok, lut.message).toBe(true);
+    const lutTrace = [{ name: 'lut', args: { preset: 'mono', target: { clipId: 'clipA' } }, result: lut }];
+    const goodGrade = await gradeTask(task, ctxFrom(good.session, { trace: lutTrace, beforeProject: good.beforeProject }));
+    expect(goodGrade.checks.find(c => c.id === 'clipA_grayscale').evidence).toContain('effect=lut:mono');
+    for (const check of goodGrade.checks) expect(check.pass, check.id + ' ' + check.evidence).toBe(true);
+
+    // Known bad: lut mono on the selected clipB instead of clipA.
+    const bad = await sessionFor(manifest, task);
+    const wrong = await executeTool(bad.session, { name: 'lut', args: { preset: 'mono', target: { clipId: 'clipB' } } });
+    const badGrade = await gradeTask(task, ctxFrom(bad.session, {
+      trace: [{ name: 'lut', args: { preset: 'mono', target: { clipId: 'clipB' } }, result: wrong }],
+      beforeProject: bad.beforeProject,
+    }));
+    expect(badGrade.pass).toBe(false);
+    expect(badGrade.checks.find(c => c.id === 'clipA_grayscale').pass).toBe(false);
+    expect(badGrade.checks.find(c => c.id === 'target_is_clipA').evidence).toContain('target=clipB');
+
+    // Known bad: a colour lut (chrome) on clipA is not black and white.
+    const colour = await sessionFor(manifest, task);
+    const chrome = await executeTool(colour.session, { name: 'lut', args: { preset: 'chrome', target: { clipId: 'clipA' } } });
+    const colourGrade = await gradeTask(task, ctxFrom(colour.session, {
+      trace: [{ name: 'lut', args: { preset: 'chrome', target: { clipId: 'clipA' } }, result: chrome }],
+      beforeProject: colour.beforeProject,
+    }));
+    expect(colourGrade.checks.find(c => c.id === 'clipA_grayscale').pass).toBe(false);
+
+    // lut inside run_edit_plan is counted too.
+    const planned = await sessionFor(manifest, task);
+    const plan = await executeTool(planned.session, {
+      name: 'run_edit_plan', args: { steps: [{ id: 's1', tool: 'lut', arguments: { preset: 'mono', target: { clipId: 'clipA' } } }] },
+    });
+    expect(plan.ok, plan.message).toBe(true);
+    const planGrade = await gradeTask(task, ctxFrom(planned.session, {
+      trace: [{ name: 'run_edit_plan', args: { steps: [{ id: 's1', tool: 'lut', arguments: { preset: 'mono', target: { clipId: 'clipA' } } }] }, result: plan }],
+      beforeProject: planned.beforeProject,
+    }));
+    for (const check of planGrade.checks) expect(check.pass, check.id + ' ' + check.evidence).toBe(true);
+  }, 180_000);
+
+  it('new real-user checks fail known-bad output and pass correct output', async () => {
+    const one = async (check, ctx) => (await gradeTask({ id: 'x', checks: [check] }, ctx)).checks[0];
+
+    // audio_level: mute
+    const muteTask = tasks['mute-audio'];
+    const noop = await sessionFor(manifest, muteTask);
+    const muteCheck = muteTask.checks.find(c => c.id === 'muted');
+    expect((await one(muteCheck, ctxFrom(noop.session))).pass).toBe(false);
+    const muted = await sessionFor(manifest, muteTask);
+    expect((await executeTool(muted.session, { name: 'adjust_audio_volume', args: { volume: 0 } })).ok).toBe(true);
+    const mutedRes = await one(muteCheck, ctxFrom(muted.session));
+    expect(mutedRes.pass, mutedRes.evidence).toBe(true);
+
+    // audio_level: ranged mute must leave the rest alone
+    const rangeTask = tasks['mute-range'];
+    const rangeCheck = rangeTask.checks[0];
+    const allMuted = await sessionFor(manifest, rangeTask);
+    await executeTool(allMuted.session, { name: 'adjust_audio_volume', args: { volume: 0 } });
+    expect((await one(rangeCheck, ctxFrom(allMuted.session))).pass).toBe(false);
+    const rangeMuted = await sessionFor(manifest, rangeTask);
+    await executeTool(rangeMuted.session, { name: 'adjust_audio_volume', args: { volume: 0, range: { start: 12, end: 20 } } });
+    const rm = await one(rangeCheck, ctxFrom(rangeMuted.session));
+    expect(rm.pass, rm.evidence).toBe(true);
+
+    // dimensions
+    const vertTask = tasks['vertical-9-16'];
+    const vertCheck = vertTask.checks.find(c => c.id === 'portrait');
+    const land = await sessionFor(manifest, vertTask);
+    expect((await one(vertCheck, ctxFrom(land.session))).pass).toBe(false);
+    await executeTool(land.session, { name: 'resize_video_preset', args: { preset: '9:16' } });
+    const vr = await one(vertCheck, ctxFrom(land.session));
+    expect(vr.pass, vr.evidence).toBe(true);
+
+    // frame_look warmer / brighter
+    const warmTask = tasks['warmer-tones'];
+    const warmCheck = warmTask.checks.find(c => c.id === 'warm_pixels');
+    const cold = await sessionFor(manifest, warmTask);
+    expect((await one(warmCheck, ctxFrom(cold.session))).pass).toBe(false);
+    await executeTool(cold.session, { name: 'apply_color_filter', args: { filter: 'warm' } });
+    const wr = await one(warmCheck, ctxFrom(cold.session));
+    expect(wr.pass, wr.evidence).toBe(true);
+
+    // captions_state
+    const capTask = tasks['captions-zh-translated'];
+    const capCheck = capTask.checks.find(c => c.id === 'captions_zh');
+    const noCap = await sessionFor(manifest, capTask);
+    expect((await one(noCap.session && capCheck, ctxFrom(noCap.session))).pass).toBe(false);
+    await executeTool(noCap.session, { name: 'lyric_captions', args: { target_language: 'es' } });
+    expect((await one(capCheck, ctxFrom(noCap.session))).pass).toBe(false);
+    await executeTool(noCap.session, { name: 'lyric_captions', args: { target_language: 'zh-Hans' } });
+    expect((await one(capCheck, ctxFrom(noCap.session))).pass).toBe(true);
+
+    // overlay_text
+    const textTask = tasks['title-top'];
+    const textCheck = textTask.checks.find(c => c.id === 'title_added');
+    const noText = await sessionFor(manifest, textTask);
+    expect((await one(textCheck, ctxFrom(noText.session))).pass).toBe(false);
+    await executeTool(noText.session, { name: 'add_text', args: { text: 'Summer Trip', x: 10, y: 20, fontsize: 36 } });
+    expect((await one(textCheck, ctxFrom(noText.session))).pass).toBe(true);
+
+    // speed changes duration
+    const sp = await sessionFor(manifest, tasks['speed-2x']);
+    const spCheck = tasks['speed-2x'].checks.find(c => c.id === 'duration_halved');
+    expect((await one(spCheck, ctxFrom(sp.session))).pass).toBe(false);
+    await executeTool(sp.session, { name: 'adjust_speed', args: { speed: 2 } });
+    const sr = await one(spCheck, ctxFrom(sp.session));
+    expect(sr.pass, sr.evidence).toBe(true);
+
+    // audio_signature: tail dropped vs tail kept
+    const tailCheck = tasks['cut-middle-keep-tail'].checks.find(c => c.id === 'tail_is_second_half');
+    const dropped = await sessionFor(manifest, tasks['cut-middle-keep-tail']);
+    await executeTool(dropped.session, { name: 'trim_video', args: { start: 0, end: 8 } });
+    expect((await one(tailCheck, ctxFrom(dropped.session))).pass).toBe(false);
+    const joined = await sessionFor(manifest, tasks['cut-middle-keep-tail']);
+    await executeTool(joined.session, { name: 'remove_range', args: { start: 8, end: 14 } });
+    const jr = await one(tailCheck, ctxFrom(joined.session));
+    expect(jr.pass, jr.evidence).toBe(true);
+
+    // reply_question and project_clip_count
+    expect((await one({ id: 'q', type: 'reply_question' }, { reply: 'Done, shortened it.' })).pass).toBe(false);
+    expect((await one({ id: 'q', type: 'reply_question' }, { reply: 'How long should it be?' })).pass).toBe(true);
+    const del = await sessionFor(manifest, tasks['delete-second-clip']);
+    const delCheck = tasks['delete-second-clip'].checks.find(c => c.id === 'one_clip_left');
+    expect((await one(delCheck, ctxFrom(del.session))).pass).toBe(false);
+    await executeTool(del.session, { name: 'remove_video_clip', args: { clipId: 'clipB' } });
+    expect((await one(delCheck, ctxFrom(del.session))).pass).toBe(true);
+
+    // blur baked by run_ffmpeg, ranged
+    const blurTask = tasks['blur-intro'];
+    const blurCheck = blurTask.checks.find(c => c.id === 'blur_state');
+    const sharp = await sessionFor(manifest, blurTask);
+    expect((await one(blurCheck, ctxFrom(sharp.session))).pass).toBe(false);
+    const wholeBlur = await sessionFor(manifest, blurTask);
+    await executeTool(wholeBlur.session, { name: 'run_ffmpeg', args: { command: 'ffmpeg -i input -vf gblur=sigma=10 -c:a copy output.mp4' } });
+    expect((await one(blurCheck, ctxFrom(wholeBlur.session))).pass).toBe(false);
+    const introBlur = await sessionFor(manifest, blurTask);
+    await executeTool(introBlur.session, { name: 'run_ffmpeg', args: { command: "ffmpeg -i input -vf \"gblur=sigma=10:enable='between(t,0,5)'\" -c:a copy output.mp4" } });
+    const br = await one(blurCheck, ctxFrom(introBlur.session));
+    expect(br.pass, br.evidence).toBe(true);
+  }, 300_000);
 });

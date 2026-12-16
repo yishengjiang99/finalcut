@@ -26,11 +26,78 @@ import {
   renderFilters,
 } from './media.mjs';
 
-const MUTATIONS = new Set([
-  'apply_effect', 'clear_effect', 'apply_color_filter', 'adjust_saturation', 'color_adjust',
-  'set_clip_effect', 'remove_range', 'trim_video', 'concat_videos', 'remove_silences',
-  'add_text', 'run_ffmpeg', 'youtube_soundtrack', 'run_edit_plan',
+// Grouped iOS colour/look tools (build 67+). Each is stored on the clip as an
+// effect entry named after the tool, and rendered with an ffmpeg approximation.
+export const GROUPED_COLOR_TOOLS = [
+  'lut', 'apply_filter', 'stylize', 'channel_mixer', 'color_adjust',
+  'blur_sharpen', 'vignette_grain',
+];
+export const LEGACY_COLOR_TOOLS = ['adjust_brightness', 'adjust_contrast', 'adjust_hue'];
+
+const LUT_PRESETS = new Set([
+  'noir', 'chrome', 'fade', 'instant', 'mono', 'process', 'tonal', 'cinematic',
+  'warm_film', 'cool_film', 'bleach_bypass', 'golden_hour', 'moody', 'matte', 'vivid', 'pastel',
 ]);
+const GRAY_LOOKS = new Set(['mono', 'noir', 'tonal']);
+
+function num(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
+
+/** ffmpeg approximation of one grouped tool call. Returns null for an unknown preset. */
+export function groupedFilter(tool, args = {}) {
+  const intensity = clamp(num(args.intensity, 1), 0, 1);
+  const name = String(args.preset ?? args.name ?? args.effect ?? '').toLowerCase();
+  if (tool === 'lut') {
+    if (!LUT_PRESETS.has(name)) return null;
+    if (GRAY_LOOKS.has(name)) return intensity >= 0.999 ? 'hue=s=0' : `hue=s=${(1 - intensity).toFixed(3)}`;
+    if (name === 'warm_film' || name === 'golden_hour') return `colorbalance=rs=${(0.25 * intensity).toFixed(3)}:bs=${(-0.25 * intensity).toFixed(3)}`;
+    if (name === 'cool_film') return `colorbalance=rs=${(-0.25 * intensity).toFixed(3)}:bs=${(0.25 * intensity).toFixed(3)}`;
+    if (name === 'vivid') return `eq=saturation=${(1 + 0.5 * intensity).toFixed(3)}`;
+    if (name === 'fade' || name === 'pastel' || name === 'matte') return `eq=saturation=${(1 - 0.35 * intensity).toFixed(3)}:contrast=${(1 - 0.1 * intensity).toFixed(3)}`;
+    return `eq=contrast=${(1 + 0.2 * intensity).toFixed(3)}:saturation=${(1 - 0.15 * intensity).toFixed(3)}`;
+  }
+  if (tool === 'apply_filter') {
+    if (['max_component_gray', 'min_component_gray', 'threshold', 'dither'].includes(name)) return 'hue=s=0';
+    return 'null';
+  }
+  if (tool === 'stylize') {
+    if (name === 'x_ray') return 'negate,hue=s=0';
+    if (name === 'sketch' || name === 'edges') return 'edgedetect';
+    return 'null';
+  }
+  if (tool === 'channel_mixer') {
+    if (['mono', 'grayscale', 'black_and_white'].includes(name)) return 'hue=s=0';
+    return 'null';
+  }
+  if (tool === 'blur_sharpen') {
+    const mode = String(args.mode || 'blur');
+    if (mode === 'sharpen') return `unsharp=5:5:${(1.5 * Math.max(intensity, 0.2)).toFixed(2)}`;
+    return `boxblur=${Math.max(1, Math.round(12 * Math.max(intensity, 0.2)))}:1`;
+  }
+  if (tool === 'vignette_grain') {
+    const effect = String(args.effect || 'vignette');
+    if (effect === 'grain') return 'noise=alls=12:allf=t';
+    if (effect === 'vignette_and_grain') return 'vignette,noise=alls=12:allf=t';
+    return 'vignette';
+  }
+  return null;
+}
+
+function withEnable(filter, range) {
+  if (!range || typeof range.start !== 'number' || typeof range.end !== 'number') return filter;
+  const enable = `enable='between(t,${range.start},${range.end})'`;
+  return filter.split(',').map(part => (part.includes('=') ? `${part}:${enable}` : `${part}=${enable}`)).join(',');
+}
+
+function legacyColorFilter(tool, args = {}) {
+  if (tool === 'adjust_brightness') return `eq=brightness=${clamp(num(args.brightness ?? args.value, 0), -1, 1)}`;
+  if (tool === 'adjust_contrast') return `eq=contrast=${clamp(num(args.contrast ?? args.value, 1), 0, 3)}`;
+  if (tool === 'adjust_hue') return `hue=h=${num(args.degrees ?? args.hue, 0)}`;
+  return null;
+}
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -57,10 +124,26 @@ export function parseClock(value) {
   return seconds ? Number(seconds[1]) : null;
 }
 
+const MUTATIONS = new Set([
+  'apply_effect', 'clear_effect', 'apply_color_filter', 'adjust_saturation', 'color_adjust',
+  'set_clip_effect', 'remove_range', 'trim_video', 'concat_videos', 'remove_silences',
+  'add_text', 'run_ffmpeg', 'youtube_soundtrack', 'run_edit_plan',
+  ...GROUPED_COLOR_TOOLS, ...LEGACY_COLOR_TOOLS, 'adjust_speed', 'set_clip_speed',
+  'adjust_audio_volume', 'volume', 'mute_audio_track', 'apply_edits',
+]);
+
 function filtersForEffects(clipId, effects) {
   const filters = [];
   for (const entry of effects || []) {
     if (entry.effect === 'volume' || entry.effect === 'fade') continue;
+    if (entry.filter) {
+      filters.push(withEnable(entry.filter, entry.range));
+      continue;
+    }
+    if (GEOMETRY_EFFECTS.has(entry.effect)) {
+      filters.push(entry.geometry);
+      continue;
+    }
     const { filter } = applyEffectFilters({
       target: { clipId },
       effect: entry.effect,
@@ -72,12 +155,39 @@ function filtersForEffects(clipId, effects) {
   return filters;
 }
 
-export async function renderState({ sourcePath, effects, overlays, outputPath, fontFile, clipId = 'clip' }) {
+const GEOMETRY_EFFECTS = new Set(['geometry']);
+
+function audioFiltersFor(effects, speed) {
+  const filters = [];
+  for (const entry of effects || []) {
+    if (entry.effect !== 'volume') continue;
+    const v = num(entry.params?.volume, 1);
+    filters.push(withEnable(`volume=${v}`, entry.range));
+  }
+  if (speed && speed !== 1) {
+    let rest = speed;
+    while (rest > 2) { filters.push('atempo=2'); rest /= 2; }
+    while (rest < 0.5) { filters.push('atempo=0.5'); rest /= 0.5; }
+    filters.push(`atempo=${rest.toFixed(4)}`);
+  }
+  return filters;
+}
+
+export async function renderState({ sourcePath, effects, overlays, outputPath, fontFile, clipId = 'clip', speed = 1 }) {
   const filters = [
     ...filtersForEffects(clipId, effects),
     ...(overlays || []).map(overlay => drawtextFilter(overlay, fontFile)),
   ];
-  await renderFilters(sourcePath, outputPath, filters);
+  const audio = audioFiltersFor(effects, speed);
+  if (speed && speed !== 1) filters.push(`setpts=PTS/${speed}`);
+  if (!audio.length) {
+    await renderFilters(sourcePath, outputPath, filters);
+    return;
+  }
+  const args = ['-y', '-i', sourcePath];
+  if (filters.length) args.push('-vf', filters.join(','));
+  args.push('-af', audio.join(','), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', outputPath);
+  await ffmpeg(args);
 }
 
 function clipEffects(session, clipId) {
@@ -103,6 +213,7 @@ async function rerender(session, clipIds) {
       outputPath: next,
       fontFile: session.font,
       clipId: clip.id,
+      speed: clip.speed || 1,
     });
     clip.renderedPath = next;
     const info = await ffprobe(next);
@@ -130,6 +241,7 @@ function snapshot(session) {
       renderedPath: clip.renderedPath,
       sourcePath: clip.sourcePath,
       duration: clip.duration,
+      speed: clip.speed || 1,
     })),
     audioTracks: clone(session.audioTracks),
     assetsExtra: clone(session.assetsExtra),
@@ -151,6 +263,7 @@ function restore(session, snap) {
     clip.renderedPath = saved.renderedPath;
     clip.sourcePath = saved.sourcePath;
     clip.duration = saved.duration;
+    clip.speed = saved.speed;
   }
 }
 
@@ -427,6 +540,189 @@ async function runFfmpegCommand(session, command) {
   }
 }
 
+
+function clipLedger(session, id) {
+  return session.effects.clips.find(item => item.id === id);
+}
+
+async function applyLook(session, name, args) {
+  let filter;
+  let params;
+  if (LEGACY_COLOR_TOOLS.includes(name)) {
+    filter = legacyColorFilter(name, args);
+    params = { ...args };
+    delete params.target;
+    delete params.range;
+  } else if (name === 'color_adjust') {
+    const adjusts = Array.isArray(args.adjust) ? args.adjust.map(String) : [];
+    if (!adjusts.length) return fail('invalid_arguments', 'color_adjust needs adjust[]');
+    const intensity = clamp(num(args.intensity, 0.5), 0, 1);
+    const parts = [];
+    let saturation = null;
+    if (adjusts.includes('less_saturation')) saturation = 1 - intensity;
+    if (adjusts.includes('more_saturation') || adjusts.includes('more_vibrance')) saturation = 1 + intensity;
+    if (saturation != null) parts.push('eq=saturation=' + saturation.toFixed(3));
+    if (adjusts.includes('warmer')) parts.push('colorbalance=rs=' + (0.3 * intensity).toFixed(3) + ':bs=' + (-0.3 * intensity).toFixed(3));
+    if (adjusts.includes('cooler')) parts.push('colorbalance=rs=' + (-0.3 * intensity).toFixed(3) + ':bs=' + (0.3 * intensity).toFixed(3));
+    filter = parts.join(',') || 'null';
+    params = { adjust: adjusts, intensity, ...(saturation != null ? { saturation } : {}) };
+  } else {
+    filter = groupedFilter(name, args);
+    if (filter == null) return fail('invalid_arguments', name + ': unknown preset');
+    params = { ...args };
+    delete params.target;
+    delete params.range;
+  }
+  const ids = targetIds(session, args);
+  const snap = snapshot(session);
+  try {
+    for (const id of ids) {
+      const ledger = clipLedger(session, id);
+      if (!ledger) throw Object.assign(new Error('no clip ' + id), { code: 'clip_not_found' });
+      ledger.effects.push({ effect: name, params, range: args.range ? { ...args.range } : null, filter });
+    }
+    await rerender(session, ids);
+    bump(session);
+    return ok('Applied ' + name + ' to ' + ids.join(', ') + '.', await probeMessage(openClip(session).renderedPath));
+  } catch (error) {
+    restore(session, snap);
+    return fail(error.code || 'edit_failed', error.message);
+  }
+}
+
+async function applySpeed(session, args) {
+  const speed = num(args.speed ?? args.factor, NaN);
+  if (!(speed > 0) || speed > 16) return fail('invalid_arguments', 'speed must be between 0 and 16');
+  const ids = targetIds(session, args);
+  const snap = snapshot(session);
+  try {
+    for (const id of ids) {
+      const clip = session.clips.find(item => item.id === id);
+      if (clip) clip.speed = (clip.speed || 1) * speed;
+    }
+    await rerender(session, ids);
+    bump(session);
+    return ok('Speed set to ' + speed + 'x. Duration is now ' + Math.round(openClip(session).duration * 10) / 10 + 's.', await probeMessage(openClip(session).renderedPath));
+  } catch (error) {
+    restore(session, snap);
+    return fail('edit_failed', error.message);
+  }
+}
+
+function volumeValue(name, args) {
+  if (name === 'mute_audio_track') return args.muted === false ? 1 : 0;
+  if (name === 'audio_effect') {
+    if (String(args.effect) === 'mute') return 0;
+    if (args.volume != null) return num(args.volume, 1);
+    return null;
+  }
+  let v = args.volume ?? args.level ?? args.value;
+  if (typeof v === 'string') {
+    const pct = v.trim().match(/^(\d+(?:\.\d+)?)\s*%$/);
+    v = pct ? Number(pct[1]) / 100 : Number(v);
+  }
+  v = Number(v);
+  if (!Number.isFinite(v)) return null;
+  if (v > 4) v /= 100;
+  return Math.max(0, v);
+}
+
+async function applyVolume(session, name, args) {
+  const v = volumeValue(name, args);
+  if (v == null) return fail('invalid_arguments', name + ' needs a volume');
+  const ids = name === 'mute_audio_track' && !args.target ? session.clips.map(c => c.id) : targetIds(session, args);
+  const snap = snapshot(session);
+  try {
+    for (const id of ids) {
+      const ledger = clipLedger(session, id);
+      if (!ledger) continue;
+      ledger.effects = ledger.effects.filter(e => !(e.effect === 'volume' && !e.range && !args.range));
+      ledger.effects.push({ effect: 'volume', params: { volume: v }, range: args.range ? { ...args.range } : null });
+    }
+    await rerender(session, ids);
+    bump(session);
+    return ok('Volume set to ' + v + ' on ' + ids.join(', ') + '.');
+  } catch (error) {
+    restore(session, snap);
+    return fail('edit_failed', error.message);
+  }
+}
+
+async function applyGeometry(session, name, args) {
+  const ids = targetIds(session, args);
+  const clip = session.clips.find(item => item.id === ids[0]) || openClip(session);
+  const info = await ffprobe(clip.renderedPath);
+  let geometry;
+  if (name === 'crop_video') {
+    const w = num(args.width, NaN); const h = num(args.height, NaN);
+    if (!(w > 0 && h > 0)) return fail('invalid_arguments', 'crop needs width and height');
+    geometry = 'crop=' + w + ':' + h + ':' + num(args.x, 0) + ':' + num(args.y, 0);
+  } else if (name === 'resize_video') {
+    const w = num(args.width, -1); const h = num(args.height, -1);
+    geometry = 'scale=' + w + ':' + h;
+  } else if (name === 'resize_video_preset') {
+    const preset = String(args.preset ?? args.aspect ?? args.ratio ?? args.aspect_ratio ?? '').toLowerCase();
+    if (/9[:x]16|vertical|story|reel|tiktok/.test(preset)) geometry = 'crop=ih*9/16:ih,scale=720:1280';
+    else if (/1[:x]1|square/.test(preset)) geometry = 'crop=min(iw\\,ih):min(iw\\,ih)';
+    else if (/16[:x]9|landscape/.test(preset)) geometry = 'crop=iw:iw*9/16';
+    else return fail('invalid_arguments', 'unknown preset ' + preset);
+  } else if (name === 'rotate_video') {
+    const angle = num(args.angle ?? args.degrees, 0);
+    geometry = angle === 90 || angle === -270 ? 'transpose=1' : angle === -90 || angle === 270 ? 'transpose=2' : angle === 180 || angle === -180 ? 'hflip,vflip' : 'rotate=' + angle + '*PI/180';
+  } else if (name === 'flip_video_horizontal') geometry = 'hflip';
+  else geometry = 'vflip';
+  const snap = snapshot(session);
+  try {
+    for (const id of ids) {
+      clipLedger(session, id)?.effects.push({ effect: 'geometry', params: { tool: name }, geometry, range: null });
+    }
+    await rerender(session, ids);
+    bump(session);
+    const after = await probeMessage(openClip(session).renderedPath);
+    return ok(name + ' applied: ' + info.width + 'x' + info.height + ' -> ' + after.width + 'x' + after.height + '.', after);
+  } catch (error) {
+    restore(session, snap);
+    return fail('edit_failed', error.message);
+  }
+}
+
+/** Captions are a live overlay in the app; the eval records them in clip state. */
+async function applyCaptions(session, name, args) {
+  const ids = targetIds(session, args);
+  for (const id of ids) {
+    const ledger = clipLedger(session, id);
+    if (!ledger) continue;
+    if (name === 'style_captions') {
+      const last = [...ledger.effects].reverse().find(e => e.effect === 'captions');
+      if (last) last.params = { ...last.params, style: { ...args } };
+      continue;
+    }
+    ledger.effects = ledger.effects.filter(e => e.effect !== 'captions');
+    ledger.effects.push({
+      effect: 'captions',
+      params: {
+        tool: name,
+        target_language: args.target_language ?? args.translate_language ?? args.language ?? null,
+        translation_only: args.translation_only === true,
+        mode: args.mode ?? null,
+      },
+      range: null,
+    });
+  }
+  bump(session);
+  return ok(name + ': captions added to ' + ids.join(', ') + '.');
+}
+
+async function removeClip(session, args) {
+  const id = args.clipId || args.target?.clipId;
+  const index = session.clips.findIndex(clip => clip.id === id);
+  if (index < 0) return fail('clip_not_found', 'no clip ' + id);
+  session.clips.splice(index, 1);
+  if (session.selectedClipId === id) session.selectedClipId = session.clips[0]?.id;
+  bump(session);
+  return ok('Removed ' + id + '. ' + session.clips.length + ' clips left.');
+}
+
 /** Real classifier, stubbed yt-dlp that answers "Video unavailable" for this id. */
 export async function stubUnavailableYouTube(url) {
   const videoId = parseYouTubeVideoId(url) || 'aaaaaaaaaaa';
@@ -689,6 +985,41 @@ export async function executeTool(session, call) {
     clip.duration = (await ffprobe(output)).duration;
     bump(session);
     return ok(`Joined ${parts.length} clips.`, await probeMessage(output));
+  }
+  if (GROUPED_COLOR_TOOLS.includes(name) || LEGACY_COLOR_TOOLS.includes(name)) {
+    return applyLook(session, name, args);
+  }
+  if (name === 'adjust_speed' || name === 'set_clip_speed') {
+    return applySpeed(session, args);
+  }
+  if (name === 'adjust_audio_volume' || name === 'volume' || name === 'mute_audio_track' || name === 'audio_effect') {
+    return applyVolume(session, name, args);
+  }
+  if (['crop_video', 'resize_video', 'resize_video_preset', 'rotate_video', 'flip_video_horizontal', 'flip_video_vertical'].includes(name)) {
+    return applyGeometry(session, name, args);
+  }
+  if (name === 'generate_captions' || name === 'lyric_captions' || name === 'style_captions') {
+    return applyCaptions(session, name, args);
+  }
+  if (name === 'remove_video_clip') {
+    return removeClip(session, args);
+  }
+  if (name === 'apply_edits') {
+    const edits = Array.isArray(args.edits) ? args.edits : [];
+    if (!edits.length) return fail('invalid_arguments', 'apply_edits needs edits[]');
+    const snap = snapshot(session);
+    for (const edit of edits) {
+      const { op, ...rest } = edit || {};
+      const sub = op === 'resize_video' && rest.preset && rest.width == null
+        ? { name: 'resize_video_preset', args: { ...rest, ...(args.target ? { target: args.target } : {}) } }
+        : { name: op, args: { ...rest, ...(args.target ? { target: args.target } : {}) } };
+      const result = await executeTool(session, sub);
+      if (result.ok === false) {
+        restore(session, snap);
+        return fail(result.error || 'edit_failed', 'apply_edits step ' + op + ': ' + result.message);
+      }
+    }
+    return ok('Applied ' + edits.length + ' edits.', await probeMessage(openClip(session).renderedPath));
   }
   if (name === 'run_ffmpeg') return runFfmpegCommand(session, String(args.command || ''));
   if (name === 'youtube_soundtrack') return youtube(session, args);

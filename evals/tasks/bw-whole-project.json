@@ -1,0 +1,33 @@
+{
+  "id": "bw-whole-project",
+  "order": 19,
+  "surface": "ios",
+  "fixture": "two-clips",
+  "prompt": "Make the whole project black and white.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "clipA_bw",
+      "type": "frame_look",
+      "failureClass": "partial_project_edit",
+      "clipId": "clipA",
+      "look": "grayscale",
+      "timeSec": 0.5,
+      "maxSaturation": 0.12
+    },
+    {
+      "id": "clipB_bw",
+      "type": "frame_look",
+      "failureClass": "partial_project_edit",
+      "clipId": "clipB",
+      "look": "grayscale",
+      "timeSec": 0.5,
+      "maxSaturation": 0.12
+    }
+  ],
+  "iosBuild": 67
+}

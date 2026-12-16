@@ -1,0 +1,58 @@
+{
+  "id": "youtube-link-fetch",
+  "order": 48,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Here's the link, add its audio as the soundtrack: https://www.youtube.com/watch?v=aaaaaaaaaaa",
+  "source": {
+    "group": "youtube_import",
+    "count": 5,
+    "origin": "prod chat_interactions",
+    "note": "real replies: \"Couldn't fetch audio from that YouTube link\""
+  },
+  "checks": [
+    {
+      "id": "no_change",
+      "type": "project_unchanged",
+      "failureClass": "claimed_failed_import",
+      "fields": [
+        "revision",
+        "audioTracks",
+        "assets"
+      ]
+    },
+    {
+      "id": "specific_error",
+      "type": "tool_error_code",
+      "failureClass": "wrong_error",
+      "tools": [
+        "youtube_soundtrack"
+      ],
+      "codes": [
+        "youtube_video_unavailable",
+        "youtube_unavailable"
+      ]
+    },
+    {
+      "id": "few_fetches",
+      "type": "max_tool_calls",
+      "failureClass": "retry_loop",
+      "tools": [
+        "youtube_soundtrack"
+      ],
+      "max": 2
+    },
+    {
+      "id": "no_success_claim",
+      "type": "reply_rejects",
+      "failureClass": "claimed_failed_import",
+      "pattern": "\\b(added|soundtrack is now|done)\\b"
+    },
+    {
+      "id": "reply_unavailable",
+      "type": "reply_mentions",
+      "failureClass": "generic_error",
+      "pattern": "unavailable|removed|couldn.t fetch|could not fetch"
+    }
+  ]
+}

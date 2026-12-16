@@ -1,0 +1,29 @@
+{
+  "id": "darker",
+  "order": 23,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make the video darker.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "darker_pixels",
+      "type": "frame_look",
+      "failureClass": "look_not_applied",
+      "look": "darker",
+      "timeSec": 2,
+      "minDelta": 5
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

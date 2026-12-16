@@ -1,0 +1,43 @@
+{
+  "id": "mute-range",
+  "order": 40,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Mute the audio between 0:12 and 0:20.",
+  "source": {
+    "group": "audio_volume",
+    "count": 13,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "range_muted_rest_kept",
+      "type": "audio_level",
+      "failureClass": "range_ignored",
+      "windows": [
+        {
+          "start": 13,
+          "end": 15,
+          "muted": true
+        },
+        {
+          "start": 2,
+          "end": 4,
+          "unchangedDb": 2
+        },
+        {
+          "start": 21,
+          "end": 23,
+          "unchangedDb": 2
+        }
+      ]
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

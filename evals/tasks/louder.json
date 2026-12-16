@@ -1,0 +1,33 @@
+{
+  "id": "louder",
+  "order": 39,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make it louder.",
+  "source": {
+    "group": "audio_volume",
+    "count": 13,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "louder",
+      "type": "audio_level",
+      "failureClass": "volume_not_changed",
+      "windows": [
+        {
+          "start": 1,
+          "end": 7,
+          "minDeltaDb": 2
+        }
+      ]
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

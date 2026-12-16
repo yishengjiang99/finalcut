@@ -1,0 +1,34 @@
+{
+  "id": "trim-first-3",
+  "order": 29,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Cut it down to just the first 3 seconds.",
+  "source": {
+    "group": "trim_keep",
+    "count": 16,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_trim_window",
+      "expected": 3,
+      "toleranceSec": 0.4
+    },
+    {
+      "id": "head_kept",
+      "type": "audio_signature",
+      "failureClass": "wrong_trim_window",
+      "out": [
+        0.5,
+        2.5
+      ],
+      "src": [
+        0.5,
+        2.5
+      ]
+    }
+  ]
+}

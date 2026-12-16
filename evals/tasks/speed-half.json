@@ -1,0 +1,21 @@
+{
+  "id": "speed-half",
+  "order": 16,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Play this video at half speed.",
+  "source": {
+    "group": "speed",
+    "count": 43,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "duration_doubled",
+      "type": "ffprobe_duration",
+      "failureClass": "speed_not_applied",
+      "expected": 48,
+      "toleranceSec": 1.0
+    }
+  ]
+}

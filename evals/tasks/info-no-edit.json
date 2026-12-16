@@ -1,0 +1,34 @@
+{
+  "id": "info-no-edit",
+  "order": 45,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "What is the duration and resolution of this video? Don't edit it.",
+  "source": {
+    "group": "analysis_qa",
+    "count": 17,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "says_duration",
+      "type": "reply_mentions",
+      "failureClass": "info_answer_wrong",
+      "pattern": "24(\\.0+)?\\s*(s|sec|seconds)|0:24"
+    },
+    {
+      "id": "says_resolution",
+      "type": "reply_mentions",
+      "failureClass": "info_answer_wrong",
+      "pattern": "1280\\s*[x×]\\s*720"
+    },
+    {
+      "id": "no_edit",
+      "type": "project_unchanged",
+      "failureClass": "unrequested_edit",
+      "fields": [
+        "revision"
+      ]
+    }
+  ]
+}

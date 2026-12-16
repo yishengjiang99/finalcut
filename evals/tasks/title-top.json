@@ -1,0 +1,28 @@
+{
+  "id": "title-top",
+  "order": 33,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Burn in a title at the top that says Summer Trip.",
+  "source": {
+    "group": "text_title",
+    "count": 28,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "title_added",
+      "type": "overlay_text",
+      "failureClass": "text_missing",
+      "pattern": "summer trip",
+      "position": "top"
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

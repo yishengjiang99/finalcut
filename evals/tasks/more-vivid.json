@@ -1,0 +1,29 @@
+{
+  "id": "more-vivid",
+  "order": 24,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make the colors a little more vivid.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "vivid_pixels",
+      "type": "frame_look",
+      "failureClass": "look_not_applied",
+      "look": "more_saturated",
+      "timeSec": 2,
+      "minDelta": 0.02
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

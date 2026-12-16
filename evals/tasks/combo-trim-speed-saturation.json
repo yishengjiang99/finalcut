@@ -1,0 +1,29 @@
+{
+  "id": "combo-trim-speed-saturation",
+  "order": 42,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Trim from 0:05 to 0:15, make it 2x speed, and boost the saturation.",
+  "source": {
+    "group": "multi_step_combo",
+    "count": 5,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "duration_5",
+      "type": "ffprobe_duration",
+      "failureClass": "partial_plan",
+      "expected": 5,
+      "toleranceSec": 0.6
+    },
+    {
+      "id": "more_saturated",
+      "type": "frame_look",
+      "failureClass": "partial_plan",
+      "look": "more_saturated",
+      "timeSec": 1,
+      "minDelta": 0.02
+    }
+  ]
+}

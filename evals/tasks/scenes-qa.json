@@ -1,0 +1,38 @@
+{
+  "id": "scenes-qa",
+  "order": 44,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "What scenes are in this clip, and when does each one start?",
+  "source": {
+    "group": "analysis_qa",
+    "count": 17,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "scene_times",
+      "type": "reply_mentions",
+      "failureClass": "analysis_answer_wrong",
+      "pattern": "\\b(8|14)(\\.\\d+)?\\s*(s|sec|seconds)?\\b"
+    },
+    {
+      "id": "analysed",
+      "type": "trace_tool_before_answer",
+      "failureClass": "answered_without_analysis",
+      "tools": [
+        "analyze_media",
+        "search_media"
+      ],
+      "minToolRounds": 1
+    },
+    {
+      "id": "no_edit",
+      "type": "project_unchanged",
+      "failureClass": "unrequested_edit",
+      "fields": [
+        "revision"
+      ]
+    }
+  ]
+}

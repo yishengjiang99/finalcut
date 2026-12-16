@@ -1,0 +1,27 @@
+{
+  "id": "captions-german",
+  "order": 12,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Generate German captions for this video.",
+  "source": {
+    "group": "captions_translated",
+    "count": 77,
+    "origin": "prod chat_interactions"
+  },
+  "checks": [
+    {
+      "id": "captions_de",
+      "type": "captions_state",
+      "failureClass": "wrong_caption_language",
+      "language": "de"
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "unwanted_timeline_change",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}
