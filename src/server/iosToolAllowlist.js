@@ -121,10 +121,12 @@ export { REFRAME_MIN_BUILD };
 
 /**
  * First FinalCap-iOS build that restyles on-device captions (`style_captions`) and
- * removes them in one step (`clear_captions`). Same TestFlight build as media analysis:
- * the next build is 67. Older builds keep burned-in captions with no restyle tool.
+ * removes them in one step (`clear_captions`). The gate is the first TestFlight
+ * build that contains this executor. Builds 67 and 68 shipped without it, and 69
+ * is building from main a3bcaae, which also does not. Older builds keep burned-in
+ * captions with no restyle tool.
  */
-export const CAPTION_OVERLAY_MIN_BUILD = 67;
+export const CAPTION_OVERLAY_MIN_BUILD = 70;
 
 /**
  * First FinalCap-iOS build whose chat can save and apply edit recipes

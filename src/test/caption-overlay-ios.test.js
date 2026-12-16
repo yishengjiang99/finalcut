@@ -31,7 +31,7 @@ const names = (list) => list.map(t => t.function.name);
 
 describe('caption overlay tools', () => {
   it('offers style_captions and clear_captions from the overlay build, and not before', () => {
-    expect(CAPTION_OVERLAY_MIN_BUILD).toBe(67);
+    expect(CAPTION_OVERLAY_MIN_BUILD).toBe(70);
     const older = names(offeredToolsFor({ userAgent: ios(CAPTION_OVERLAY_MIN_BUILD - 1), mediaType: 'video' }));
     expect(older).not.toContain('style_captions');
     expect(older).not.toContain(CLEAR_CAPTIONS_TOOL_NAME);

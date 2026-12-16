@@ -1,4 +1,5 @@
-// iOS caption overlay tools (build CAPTION_OVERLAY_MIN_BUILD).
+// iOS caption overlay tools (build CAPTION_OVERLAY_MIN_BUILD, the first TestFlight
+// build that contains the executor).
 // style_captions already lives in src/tools.js (the web editor restyles in the browser).
 // clear_captions is iOS-only: one undo removes every on-device caption. The web editor
 // keeps its own caption-track store and is not offered this tool.

@@ -244,7 +244,7 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     'The calls run sequentially and each one operates on the output of the one before it, so work out the arguments of later calls ' +
     'from the result you expect from earlier ones: after a crop to 800x600 the frame is 800x600 and later coordinates are relative to it; ' +
     'after a trim, later timestamps are relative to the trimmed clip.',
-    // Web only: the iOS app draws its own captions. Build 67+ gets captionOverlay instead.
+    // Web only: the iOS app draws its own captions. Build 70+ gets captionOverlay instead.
     captionStyle && mediaType !== 'image' && mediaType !== 'none' ? CAPTION_STYLE_GUIDANCE : '',
     captionOverlay && mediaType !== 'image' && mediaType !== 'none' ? IOS_CAPTION_OVERLAY_GUIDANCE : '',
     'Write your reply to the user as plain text, once, with no heading or label.',
