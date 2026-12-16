@@ -11,7 +11,7 @@ import {
 import { enqueueChatInteraction } from '../db.js';
 import { PHOTO_SUPPORTED_OPS, PHOTO_OUTPUT_FORMATS, COLOR_FILTER_PRESETS } from './ffmpegOps.js';
 import { buildToolsSchema, mediaTypesForTool, offeredToolsFor, toolsForMediaType } from './toolsSchema.js';
-import { EFFECT_INDEX_PROMPT } from '../effects/effectModel.js';
+import { EFFECT_INDEX_PROMPT, EFFECT_PARAMS_PROMPT } from '../effects/effectModel.js';
 import {
   CLIENT_SCHEMA_VERSION,
   CLIENT_EXECUTION_INSTRUCTIONS,
@@ -28,6 +28,8 @@ import {
   timelineTurnStats,
   toClientToolCalls,
   unsupportedToolsInTurn,
+  unrecoveredArgumentError,
+  argumentRetryMessage,
   validateMedia,
   validateClips,
   clipsContextText,
@@ -232,6 +234,7 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     mediaGuidance(mediaType, { ffmpegFallback: fallbackGuidance ? ffmpegFallback : false, stillVideoFromPhotos, effectIndex }),
     fallbackGuidance,
     effectIndex ? EFFECT_INDEX_PROMPT : '',
+    effectIndex ? EFFECT_PARAMS_PROMPT : '',
     'When a request needs several edits, emit one tool call per edit, in the order they should be applied. ' +
     'The calls run sequentially and each one operates on the output of the one before it, so work out the arguments of later calls ' +
     'from the result you expect from earlier ones: after a crop to 800x600 the frame is 800x600 and later coordinates are relative to it; ' +
@@ -605,6 +608,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   let modelToolCalls = [];
   const convId = grokConversationId(userId, conversation);
   let usageTotals = null;
+  let argumentRetryAsked = false;
   for (let lookups = 0; ; lookups += 1) {
     requestBody.messages = modelMessages;
     let response;
@@ -657,6 +661,17 @@ export async function handleClientExecution(req, res, userId, profile = null) {
     modelToolCalls = (Array.isArray(choice.tool_calls) ? choice.tool_calls : [])
       .filter(call => !roundCapReached && allowedNames.has(call?.function?.name));
 
+    // A final answer right after an edit was rejected for its arguments is the
+    // "done" reply over an unchanged video. Ask once more, with the error in front
+    // of the model, before letting that answer through.
+    if (!modelToolCalls.length && !argumentRetryAsked && requestBody.tools) {
+      const failed = unrecoveredArgumentError(conversation);
+      if (failed) {
+        argumentRetryAsked = true;
+        modelMessages.push({ role: 'system', content: argumentRetryMessage(failed) });
+        continue;
+      }
+    }
     const lookupCalls = modelToolCalls.filter(call => Object.hasOwn(serverTools, call.function.name));
     if (!lookupCalls.length) break;
     if (lookups >= MAX_SERVER_LOOKUPS) {

@@ -83,6 +83,65 @@ export function effectIndexPrompt(source = registry) {
 
 export const EFFECT_INDEX_PROMPT = effectIndexPrompt();
 
+function paramSignature(param) {
+  return `${param.name}${param.required ? '*' : ''}${param.enum ? `=${param.enum.join('|')}` : ''}`;
+}
+
+/**
+ * Parameter names for every effect, for the system prompt. Without them the
+ * model guessed names (color_filter {preset}, saturation {value}, {sepia: 0.3}),
+ * got invalid_arguments, and often answered "done" anyway. Sorted and static so
+ * the prompt-cache prefix does not move.
+ */
+export function effectParamsPrompt(source = registry) {
+  const body = [...source.effects]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map(effect => `${effect.id}(${effect.params.map(paramSignature).join(', ')})`)
+    .join('; ');
+  return 'Effect params: apply_effect params use exactly these names (* = required, a|b = the allowed values); list_effects adds ranges and defaults. ' +
+    'A look such as sepia, grayscale, black_and_white, warm or vintage is a value of color_filter\'s filter param, not an effect id: ' +
+    'apply it with { effect: "color_filter", params: { filter: "sepia" } } and remove it with clear_effect { effect: "color_filter" }. ' +
+    `${body}`;
+}
+
+export const EFFECT_PARAMS_PROMPT = effectParamsPrompt();
+
+/** "filter* (one of: a, b), intensity" — what an effect accepts, for error messages. */
+function acceptedParams(effect) {
+  if (!effect.params.length) return `${effect.id} takes no params`;
+  return `${effect.id} takes: ${effect.params.map(param => {
+    const bits = [];
+    if (param.required) bits.push('required');
+    if (param.enum) bits.push(`one of ${param.enum.join(', ')}`);
+    else if (param.min !== undefined || param.max !== undefined) bits.push(`${param.type} ${param.min ?? ''}..${param.max ?? ''}`);
+    return bits.length ? `${param.name} (${bits.join('; ')})` : param.name;
+  }).join(', ')}`;
+}
+
+/** An unknown effect id that is really a param value (sepia → color_filter.filter). */
+function effectOwningValue(value, source) {
+  const text = String(value || '').trim().toLowerCase();
+  if (!text) return null;
+  for (const effect of source.effects) {
+    for (const param of effect.params) {
+      if (param.enum && param.enum.includes(text)) return { effect, param, value: text };
+    }
+  }
+  return null;
+}
+
+function unknownEffectError(name, source, { clearing = false } = {}) {
+  const owner = effectOwningValue(name, source);
+  if (owner) {
+    const how = clearing
+      ? `clear it with effect "${owner.effect.id}"`
+      : `use effect "${owner.effect.id}" with params { "${owner.param.name}": "${owner.value}" }`;
+    return new EffectArgError(`unknown effect "${name}": "${owner.value}" is a value of ${owner.effect.id}.${owner.param.name}, so ${how}`);
+  }
+  const ids = source.effects.map(effect => effect.id).sort().join(', ');
+  return new EffectArgError(`unknown effect "${name}". Effect ids: ${ids}`);
+}
+
 export function listEffects({ category } = {}, source = registry) {
   if (category !== undefined && category !== null && !source.categories.includes(category)) {
     throw new EffectArgError(`category must be one of: ${source.categories.join(', ')}`);
@@ -173,7 +232,7 @@ export function resolveParams(effect, raw) {
   }
   const known = new Set(effect.params.map(param => param.name));
   const unknown = Object.keys(input).filter(key => !known.has(key));
-  if (unknown.length) throw new EffectArgError(`unknown params: ${unknown.sort().join(', ')}`);
+  if (unknown.length) throw new EffectArgError(`unknown params: ${unknown.sort().join(', ')}. ${acceptedParams(effect)}`);
   const params = {};
   const clamped = {};
   for (const param of effect.params) {
@@ -214,7 +273,7 @@ export function resolveApplyEffect(args = {}, source = registry) {
   const range = readRange(args.range);
   if (typeof args.effect !== 'string' || !args.effect.trim()) throw new EffectArgError('effect is required');
   const effect = findEffect(args.effect.trim(), source);
-  if (!effect) throw new EffectArgError(`unknown effect "${args.effect}"`);
+  if (!effect) throw unknownEffectError(args.effect, source);
   const { params, clamped } = resolveParams(effect, args.params);
   // A ranged fade places the ramp on that window (duration and start follow the range).
   if (effect.id === 'fade' && range) {
@@ -247,7 +306,7 @@ export function resolveClearEffect(args = {}, source = registry) {
   if (args.effect !== undefined && args.effect !== null) {
     if (typeof args.effect !== 'string' || !args.effect.trim()) throw new EffectArgError('effect must be a string');
     const found = findEffect(args.effect.trim(), source);
-    if (!found) throw new EffectArgError(`unknown effect "${args.effect}"`);
+    if (!found) throw unknownEffectError(args.effect, source, { clearing: true });
     effect = found.id;
   }
   return { effect, target, range };

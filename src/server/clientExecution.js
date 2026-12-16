@@ -465,6 +465,37 @@ export function toolRoundStopMessage(assessment) {
   return `Tool-call limit (${MAX_TOOL_ROUNDS} rounds) reached for this turn: do not call tools; give the final answer now.`;
 }
 
+/** Result codes the model can fix itself by changing the call. */
+const CORRECTABLE_ERRORS = new Set(['invalid_arguments', 'invalid_arguments_json']);
+
+/**
+ * The last edit in this turn that was rejected for its arguments, when no edit
+ * has succeeded since. Reads (list_effects, get_*) do not count either way.
+ * Returns { name, message } or null.
+ */
+export function unrecoveredArgumentError(messages) {
+  let pending = null;
+  for (const m of currentTurn(messages)) {
+    if (m.role !== 'tool') continue;
+    const name = toolNameForCall(messages, m.tool_call_id);
+    if (!name || INFO_TOOLS.has(name)) continue;
+    const result = parseToolResult(m.content);
+    if (result?.ok === true) {
+      pending = null;
+    } else if (result && (CORRECTABLE_ERRORS.has(result.error) || CORRECTABLE_ERRORS.has(result.code))) {
+      pending = { name, message: String(result.message || result.error || '').slice(0, 400) };
+    }
+  }
+  return pending;
+}
+
+/** What the model is told before it may answer over an edit that never ran. */
+export function argumentRetryMessage(failed) {
+  return `Your ${failed.name} call was rejected for its arguments and no edit has succeeded since: ${failed.message} ` +
+    'Nothing changed yet, so do not tell the user it is done. Call the tool again now with corrected arguments (the error and any list_effects result above name the valid ones). ' +
+    'Only if no tool can do it, tell the user plainly that the edit did not run.';
+}
+
 /** Tool results with `ok: true` in the current user turn (edits the device applied). */
 export function countOkToolResultsInTurn(messages) {
   return currentTurn(messages)
