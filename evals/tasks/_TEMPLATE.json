@@ -261,6 +261,17 @@
     {
       "id": "soundtrack_added",
       "type": "soundtrack_added"
+    },
+    {
+      "id": "frames_distinct",
+      "type": "frames_distinct",
+      "minDistinct": 3,
+      "samples": 12
+    },
+    {
+      "id": "vignette_present",
+      "type": "vignette_present",
+      "maxRatio": 0.8
     }
   ]
 }
