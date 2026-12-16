@@ -228,6 +228,8 @@ function targetIds(session, args) {
     if (target.project === true) return session.clips.map(clip => clip.id);
   }
   if (typeof args?.clipId === 'string') return [args.clipId];
+  // The web tools have no clip target: they edit the whole project output.
+  if (session.surface === 'web') return session.clips.map(clip => clip.id);
   return [session.selectedClipId];
 }
 

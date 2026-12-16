@@ -414,4 +414,32 @@ describe.skipIf(!ffmpeg)('artifact checks against known good and bad outputs', (
     const br = await one(blurCheck, ctxFrom(introBlur.session));
     expect(br.pass, br.evidence).toBe(true);
   }, 300_000);
+
+  it('web edits with no target reach every clip; sketch is not black and white', async () => {
+    const task = tasks['vintage-grain-project'];
+    const web = await sessionFor(manifest, { ...task, surface: 'web' });
+    const res = await executeTool(web.session, {
+      name: 'apply_edits',
+      args: { edits: [{ op: 'apply_color_filter', filter: 'vintage', intensity: 0.8 }, { op: 'apply_color_filter', filter: 'warm', intensity: 0.5 }] },
+    });
+    expect(res.ok, res.message).toBe(true);
+    const grade = await gradeTask(task, ctxFrom(web.session, { beforeProject: web.beforeProject }));
+    for (const check of grade.checks) expect(check.pass, check.id + ' ' + check.evidence).toBe(true);
+
+    // Known bad: on iOS an untargeted edit stays on the open clip only.
+    const ios = await sessionFor(manifest, { ...task, surface: 'ios' });
+    await executeTool(ios.session, { name: 'apply_edits', args: { edits: [{ op: 'apply_color_filter', filter: 'vintage' }] } });
+    const iosGrade = await gradeTask(task, ctxFrom(ios.session, { beforeProject: ios.beforeProject }));
+    expect(iosGrade.checks.find(c => c.id === 'clipA_changed').pass).toBe(false);
+
+    // Known bad: stylize sketch on clipA is recorded but is not a black-and-white look.
+    const cross = tasks['cross-clip-target'];
+    const sk = await sessionFor(manifest, cross);
+    const sketch = await executeTool(sk.session, { name: 'stylize', args: { preset: 'sketch', target: { clipId: 'clipA' } } });
+    const skGrade = await gradeTask(cross, ctxFrom(sk.session, {
+      trace: [{ name: 'stylize', args: { preset: 'sketch', target: { clipId: 'clipA' } }, result: sketch }],
+      beforeProject: sk.beforeProject,
+    }));
+    expect(skGrade.checks.find(c => c.id === 'clipA_grayscale').pass).toBe(false);
+  }, 180_000);
 });
