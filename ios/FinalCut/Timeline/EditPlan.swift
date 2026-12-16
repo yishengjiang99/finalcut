@@ -80,6 +80,7 @@ enum EditPlan {
         [
             "remove_silences", "trim", "trim_clip", "trim_video", "trim_video_clip", "trim_audio_clip",
             "speed", "adjust_speed", "set_clip_speed", "split", "split_clip", "split_video_clip",
+            "sync_cuts_to_beats",
         ].contains(tool)
     }
 

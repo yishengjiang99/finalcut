@@ -1985,6 +1985,7 @@ final class EditorViewModel: ObservableObject {
             "add_text": "Text", "adjust_audio_volume": "Volume", "audio_fade": "Fade",
             "youtube_soundtrack": "Soundtrack", "add_soundtrack": "Soundtrack",
             "stabilize_video": "Stabilize", "remove_silences": "Remove silences",
+            "sync_cuts_to_beats": "Cut to the beat",
             "convert_video_format": "Format", "convert_image_format": "Format",
         ]
         return names[tool] ?? tool.replacingOccurrences(of: "_", with: " ").capitalized

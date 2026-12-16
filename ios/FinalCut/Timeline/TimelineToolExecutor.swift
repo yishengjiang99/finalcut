@@ -24,7 +24,7 @@ enum TimelineTools {
         "set_audio_clip_volume", "set_audio_track_volume", "mute_audio_track",
         "set_audio_clip_fade", "loop_audio_clip", "apply_audio_ducking",
         "set_project_canvas", "batch_timeline_edits", "run_edit_plan",
-        "select_timeline_clip", "seek_playhead",
+        "select_timeline_clip", "seek_playhead", BeatSync.toolName,
     ]
 
     static let inspectionNames: Set<String> = [
@@ -92,6 +92,8 @@ extension EditorViewModel {
         let result: ClientToolResult
         if tool == "run_edit_plan" {
             result = await executeEditPlan(args: args)
+        } else if tool == BeatSync.toolName {
+            result = await executeBeatSync(args: args)
         } else if tool == "batch_timeline_edits" {
             result = await executeBatch(args: args, project: project)
         } else if tool == "apply_audio_ducking" {
@@ -492,6 +494,33 @@ extension EditorViewModel {
         return contractSuccess(updated, affected: r.affectedIDs, createdClip: r.createdID)
     }
 
+    /// Beat sync is one undo: analysis plus every snap commits together, or not at all.
+    private func executeBeatSync(args: [String: JSONValue]) async -> ClientToolResult {
+        guard var stack = editStack else { return failure("no_media") }
+        let transaction: PlanTransaction
+        do {
+            transaction = try stack.openPlanTransaction()
+        } catch {
+            return failure("no_media")
+        }
+        var working = transaction.working
+        switch await BeatSyncSession.apply(arguments: args, project: &working) {
+        case .failure(let code, let message):
+            return failure(code, output: ["message": .string(message), "changed": .bool(false)])
+        case .success(let info):
+            if info["changed"]?.boolValue == true {
+                var committed = transaction
+                committed.working = working
+                stack.commitPlanTransaction(committed)
+                commitEdit(stack)
+                saveTimelineProject()
+                await refreshPreview()
+            }
+            guard let updated = timelineProject else { return failure("no_media") }
+            return contractSuccess(updated, extra: info)
+        }
+    }
+
     /// Ordered plan: resolve `$stepId.field`, apply every step on one working
     /// copy, then commit a single undo. A failure drops the copy.
     private func executeEditPlan(args: [String: JSONValue]) async -> ClientToolResult {
@@ -529,6 +558,24 @@ extension EditorViewModel {
                 return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: error.text)
             } catch {
                 return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: "bad step reference")
+            }
+            if step.tool == BeatSync.toolName {
+                var working = workspace.working
+                switch await BeatSyncSession.apply(arguments: resolved, project: &working) {
+                case .failure(let code, let message):
+                    return planStepFailure(index: index, count: steps.count, step: step, code: code, message: message)
+                case .success(let info):
+                    workspace.working = working
+                    outputs[step.id] = info
+                    prior.insert(step.id)
+                    stepRows.append(.object([
+                        "id": .string(step.id),
+                        "tool": .string(step.tool),
+                        "ok": .bool(true),
+                        "output": .object(info),
+                    ]))
+                    continue
+                }
             }
             let built = await planCommands(tool: step.tool, args: resolved, project: workspace.working)
             let commands: [ProjectCommand]

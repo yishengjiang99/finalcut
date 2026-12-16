@@ -102,7 +102,8 @@ enum EditFailureKind: String, Codable, Equatable {
              "audio_clip_nonpositive_duration", "project_revision_conflict", "reorder_ids_mismatch",
              "split_outside_clip", "asset_not_video", "asset_has_no_audio", "duplicate_clip_id",
              "duplicate_asset_id", "duplicate_audio_clip_id", "clip_missing_asset",
-             "audio_clip_missing_asset", "selected_clip_missing":
+             "audio_clip_missing_asset", "selected_clip_missing",
+             "no_music_track", "no_clear_beat":
             return .invalidArguments
         case "unsupported_on_device": return .unavailable
         case ServerErrorCode.unsupportedForPhoto: return .photoUnsupported

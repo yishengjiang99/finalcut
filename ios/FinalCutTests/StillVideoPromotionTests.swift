@@ -51,6 +51,7 @@ final class StillVideoPromotionTests: XCTestCase {
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "remove_silences"))
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "get_video_dimensions"))
         XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "run_edit_plan"))
+        XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "sync_cuts_to_beats"))
         XCTAssertFalse(StillVideoPromotion.planNeedsStillVideo([
             "steps": .array([.object(["tool": .string("add_text"), "arguments": .object([:])])]),
         ]))

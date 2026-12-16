@@ -14,6 +14,7 @@ export const DURATION_CHANGING_TOOLS = Object.freeze(new Set([
   'trim', 'trim_clip', 'trim_video', 'trim_video_clip', 'trim_audio_clip',
   'speed', 'adjust_speed', 'set_clip_speed',
   'split', 'split_clip', 'split_video_clip',
+  'sync_cuts_to_beats',
 ]));
 
 /** Cloud jobs. They run before a plan, never inside the on-device transaction. */
@@ -171,6 +172,7 @@ const IOS_PLAN_EXTRAS = new Set([
   'resize_video', 'resize_video_preset', 'trim_video', 'adjust_speed',
   'channel_mixer', 'color_adjust', 'apply_filter', 'stylize', 'blur_sharpen',
   'lut', 'vignette_grain', 'segment', 'audio_effect',
+  'sync_cuts_to_beats',
 ]);
 
 const IOS_PLAN_BLOCKED = new Set([

@@ -115,6 +115,13 @@ export const EDIT_PLAN_MIN_BUILD = 66;
  */
 export const MEDIA_ANALYSIS_MIN_BUILD = 67;
 
+/**
+ * First FinalCap-iOS build whose chat snaps clip cuts and transitions to the
+ * music (`sync_cuts_to_beats`). Detection runs on device with Accelerate.
+ * Same TestFlight build as media analysis: 67.
+ */
+export const BEAT_SYNC_MIN_BUILD = 67;
+
 /** Inclusive range that ends the build before the effect registry ships. */
 const untilEffectRegistry = (minBuild) => Object.freeze({ minBuild, maxBuild: EFFECT_REGISTRY_MIN_BUILD - 1 });
 
@@ -220,6 +227,8 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   // Read-only media index: analyze once, then search evidence. See mediaAnalysisTools.js.
   analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
+  // Snap video cuts and transitions onto the music. See beatSyncTool.js.
+  sync_cuts_to_beats: BEAT_SYNC_MIN_BUILD,
   // Cloud jobs on the shipped TestFlight binaries (62, and 63 in flight).
   // Build RUN_FILTER_GRAPH_MIN_BUILD runs these as run_filter_graph recipes instead.
   stabilize_video: { minBuild: CLOUD_MEDIA_EDITS_MIN_BUILD, maxBuild: RUN_FILTER_GRAPH_MIN_BUILD - 1 },

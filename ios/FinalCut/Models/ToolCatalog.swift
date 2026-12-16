@@ -108,6 +108,7 @@ enum ToolCatalog {
         "set_project_canvas": ["width", "height"],
         "batch_timeline_edits": ["operations"],
         "run_edit_plan": ["steps"],
+        "sync_cuts_to_beats": [],
         "select_timeline_clip": [],
         "seek_playhead": ["seconds"],
         "apply_color_filter": ["filter"],

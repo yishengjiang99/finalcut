@@ -53,6 +53,7 @@ import { issueTurnToken, turnIdFor } from './turnToken.js';
 import { filterToolsForUserAgent, EFFECT_REGISTRY_MIN_BUILD, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
+import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
 import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 import { RUN_FILTER_GRAPH_GUIDANCE, runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
@@ -567,6 +568,9 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   if (offeredTools.some(t => t.function.name === ANALYZE_MEDIA_TOOL_NAME)) {
     contextLines.push(MEDIA_ANALYSIS_GUIDANCE);
   }
+  if (offeredTools.some(t => t.function.name === SYNC_CUTS_TO_BEATS_TOOL_NAME)) {
+    contextLines.push(BEAT_SYNC_GUIDANCE);
+  }
   if (roundCapReached) {
     contextLines.push(toolRoundStopMessage(roundBudget));
   }
@@ -740,12 +744,16 @@ export async function handleClientExecution(req, res, userId, profile = null) {
         error = validatePlanStructure(call.arguments, {
           surface: iosInfo.isFinalCapIos ? 'ios' : 'web',
           knownTools,
-          checkStepArguments: (tool, args) => (
-            IOS_TIMELINE_TOOL_NAMES.includes(tool)
-              ? validateTimelineToolArguments(tool, args, 0, { allowStepRefs: true })
-              : null
-          ),
+          checkStepArguments: (tool, args) => {
+            if (IOS_TIMELINE_TOOL_NAMES.includes(tool)) {
+              return validateTimelineToolArguments(tool, args, 0, { allowStepRefs: true });
+            }
+            if (tool === SYNC_CUTS_TO_BEATS_TOOL_NAME) return validateBeatSyncArguments(args, { allowStepRefs: true });
+            return null;
+          },
         });
+      } else if (call.name === SYNC_CUTS_TO_BEATS_TOOL_NAME) {
+        error = validateBeatSyncArguments(call.arguments);
       } else if (IOS_TIMELINE_TOOL_NAMES.includes(call.name)) {
         error = call.name === 'batch_timeline_edits'
           ? validateBatchOperations(call.arguments)
