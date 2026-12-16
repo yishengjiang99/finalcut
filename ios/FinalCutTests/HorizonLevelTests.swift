@@ -45,7 +45,7 @@ final class HorizonLevelTests: XCTestCase {
     }
 
     func testTiltUnderHalfADegreeSkipsWithTheMeasuredAngle() {
-        let tilt = 0.4 * .pi / 180
+        let tilt = 0.4 * Double.pi / 180
         let outcome = HorizonLevel.decide(radians: [tilt, tilt, .nan])
         guard case .skipped(let reason, let degrees, let samples) = outcome else {
             return XCTFail("expected skip, got \(outcome)")
@@ -61,7 +61,7 @@ final class HorizonLevelTests: XCTestCase {
     }
 
     func testExactlyHalfADegreeAppliesTheNegatedFilterAngle() {
-        let tilt = 0.5 * .pi / 180
+        let tilt = 0.5 * Double.pi / 180
         let outcome = HorizonLevel.decide(radians: [tilt])
         guard case .apply(let straighten, let degrees, let samples) = outcome else {
             return XCTFail("0.5° is applied, got \(outcome)")
@@ -76,14 +76,14 @@ final class HorizonLevelTests: XCTestCase {
 
     func testMedianOfFiveFramesIsNegatedForTheFilter() {
         // 1°, 2°, 3°, 4°, 9° → median 3°.
-        let samples = [1, 9, 3, 2, 4].map { $0 * .pi / 180 }
+        let samples = [1, 9, 3, 2, 4].map { Double($0) * Double.pi / 180 }
         let outcome = HorizonLevel.decide(radians: samples)
         guard case .apply(let straighten, let degrees, let count) = outcome else {
             return XCTFail("expected apply, got \(outcome)")
         }
         XCTAssertEqual(count, 5)
         XCTAssertEqual(degrees, 3, accuracy: 0.001)
-        XCTAssertEqual(straighten, -3 * .pi / 180, accuracy: 1e-9)
+        XCTAssertEqual(straighten, -3 * Double.pi / 180, accuracy: 1e-9)
         let output = HorizonLevel.fields(outcome)
         XCTAssertEqual(output["status"]?.stringValue, "applied")
         XCTAssertEqual(output["filter"]?.stringValue, "CIStraightenFilter")
@@ -108,7 +108,7 @@ final class HorizonLevelTests: XCTestCase {
     }
 
     func testMixedClipsRollUpToPartial() {
-        let applied = HorizonLevel.decide(radians: [2 * .pi / 180])
+        let applied = HorizonLevel.decide(radians: [2 * Double.pi / 180])
         let skipped = HorizonLevel.decide(radians: [])
         let output = HorizonLevel.toolOutput(rows: [
             (UUID(uuidString: "00000000-0000-0000-0000-000000000001"), applied),
