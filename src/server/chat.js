@@ -30,6 +30,8 @@ import {
   unsupportedToolsInTurn,
   unrecoveredArgumentError,
   argumentRetryMessage,
+  missingCompoundEdits,
+  completionCheckMessage,
   validateMedia,
   validateClips,
   clipsContextText,
@@ -54,6 +56,7 @@ import { filterToolsForUserAgent, EFFECT_REGISTRY_MIN_BUILD, FFMPEG_CLI_MIN_BUIL
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
+import { EDIT_RECIPE_GUIDANCE, EDIT_RECIPE_TOOL_NAME } from './editRecipeTools.js';
 import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 import { RUN_FILTER_GRAPH_GUIDANCE, runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
@@ -571,6 +574,9 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   if (offeredTools.some(t => t.function.name === REFRAME_TOOL_NAME)) {
     contextLines.push(REFRAME_GUIDANCE);
   }
+  if (offeredTools.some(t => t.function.name === EDIT_RECIPE_TOOL_NAME)) {
+    contextLines.push(EDIT_RECIPE_GUIDANCE);
+  }
   if (roundCapReached) {
     contextLines.push(toolRoundStopMessage(roundBudget));
   }
@@ -613,6 +619,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   const convId = grokConversationId(userId, conversation);
   let usageTotals = null;
   let argumentRetryAsked = false;
+  let completionCheckAsked = false;
   for (let lookups = 0; ; lookups += 1) {
     requestBody.messages = modelMessages;
     let response;
@@ -673,6 +680,16 @@ export async function handleClientExecution(req, res, userId, profile = null) {
       if (failed) {
         argumentRetryAsked = true;
         modelMessages.push({ role: 'system', content: argumentRetryMessage(failed) });
+        continue;
+      }
+    }
+    // Compound request: the model answered while a requested edit was never
+    // attempted (a skipped step with a false "done"). Ask once more.
+    if (!modelToolCalls.length && !completionCheckAsked && requestBody.tools) {
+      const missing = missingCompoundEdits(conversation);
+      if (missing.length) {
+        completionCheckAsked = true;
+        modelMessages.push({ role: 'system', content: completionCheckMessage(missing) });
         continue;
       }
     }

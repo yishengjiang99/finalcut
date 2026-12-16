@@ -1,0 +1,46 @@
+{
+  "id": "compound-speed-2x-mute-louder-title",
+  "order": 105,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Speed it up to 1.5x, mute the first 2 seconds, and add a title at the top that says FAST.",
+  "source": {
+    "group": "multi_step_combo",
+    "count": 5,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 16,
+      "toleranceSec": 0.8
+    },
+    {
+      "id": "title",
+      "type": "overlay_text",
+      "failureClass": "text_missing",
+      "pattern": "fast",
+      "position": "top"
+    },
+    {
+      "id": "start_muted",
+      "type": "audio_level",
+      "failureClass": "skipped_step",
+      "windows": [
+        {
+          "start": 0.2,
+          "end": 1.0,
+          "muted": true
+        },
+        {
+          "start": 4,
+          "end": 6,
+          "unchangedDb": 3
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "id": "skipped-trim-bw-title",
+  "order": 130,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Cut it down to the first 10 seconds, make it black and white, and put the title \"INTRO\" at the top.",
+  "source": {
+    "group": "multi_step_combo",
+    "count": 5,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "targets a skipped step in a compound request"
+  },
+  "checks": [
+    {
+      "id": "duration_10",
+      "type": "ffprobe_duration",
+      "failureClass": "skipped_step",
+      "expected": 10,
+      "toleranceSec": 0.6
+    },
+    {
+      "id": "bw",
+      "type": "frame_look",
+      "failureClass": "skipped_step",
+      "look": "grayscale",
+      "timeSec": 2
+    },
+    {
+      "id": "title",
+      "type": "overlay_text",
+      "failureClass": "skipped_step",
+      "pattern": "intro",
+      "position": "top"
+    }
+  ]
+}

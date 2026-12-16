@@ -1,0 +1,29 @@
+{
+  "id": "aspect-4-5",
+  "order": 127,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make this video 4:5 for an Instagram feed post.",
+  "source": {
+    "group": "resize_crop_geometry",
+    "count": 29,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "four_five",
+      "type": "dimensions",
+      "failureClass": "aspect_not_changed",
+      "aspect": 0.8,
+      "aspectTolerance": 0.04
+    },
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

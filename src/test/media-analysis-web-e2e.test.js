@@ -337,14 +337,20 @@ describe('web media analysis — gating', () => {
     expect(ios67).toContain('search_media');
   });
 
-  it('MEDIA_ANALYSIS=off removes the web tools and 404s the analyze route', async () => {
+  it('MEDIA_ANALYSIS=off removes the web tools', () => {
     process.env.MEDIA_ANALYSIS = 'off';
     try {
       const names = webToolsFor({ mediaType: 'video' }).map((t) => t.function.name);
       expect(names).not.toContain('analyze_media');
-      // The fixture server starts only when ffmpeg can build a clip. CI's full
-      // suite has no ffmpeg, so there is no route to 404.
-      if (!base) return;
+    } finally {
+      delete process.env.MEDIA_ANALYSIS;
+    }
+  });
+
+  // The jobs server in beforeAll starts only when ffmpeg can build a fixture.
+  it.skipIf(!hasFfmpeg)('MEDIA_ANALYSIS=off 404s the analyze route', async () => {
+    process.env.MEDIA_ANALYSIS = 'off';
+    try {
       const res = await realFetch(`${base}/api/jobs/analyze-media`, {
         method: 'POST',
         headers: { 'sample-access-token': sampleToken },
