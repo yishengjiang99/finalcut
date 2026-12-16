@@ -49,6 +49,11 @@ describe('web offering of the media analysis tools', () => {
     // The profile the chat handler actually uses is this same function.
     expect(WEB_PROFILE.tools).toBe(webToolsFor);
   });
+
+  it('tells the web model that visual signals are skipped on the server', () => {
+    expect(WEB_PROFILE.guidance.join('\n')).toMatch(/Vision runs on device only/);
+    expect(WEB_PROFILE.guidance.join('\n')).toMatch(/never estimated/);
+  });
 });
 
 describe('iOS gating is not weakened by the web offering', () => {

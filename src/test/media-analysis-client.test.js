@@ -14,9 +14,11 @@ import {
   formatAnalyzeSummary,
   formatSearchResults,
   createMediaAnalysisExecutor,
+  MEDIA_ANALYSIS_FEATURES,
+  VISION_FEATURE_NAMES,
 } from '../mediaAnalysisClient.js';
 import { fingerprintFile } from '../server/mediaAnalysis.js';
-import { buildMediaIndex } from '../server/mediaIndex.js';
+import { buildMediaIndex, MEDIA_FEATURES, VISION_FEATURES } from '../server/mediaIndex.js';
 
 function patternedBytes(n) {
   const bytes = new Uint8Array(n);
@@ -116,7 +118,24 @@ describe('formatAnalyzeSummary / formatSearchResults', () => {
     expect(text).toContain('Silence at 6–7.5s.');
     expect(text).toContain('loudness failed');
     expect(text).toContain('loudness pass produced no measurements');
+    expect(text).toContain('faces skipped');
+    expect(text).toContain('horizon skipped');
     expect(text.length).toBeLessThan(600);
+  });
+
+  it('quotes animal names and visual labels the same way it quotes speech', () => {
+    const text = formatSearchResults({
+      ok: true,
+      total: 1,
+      results: [{ evidenceId: 'ev_dog', kind: 'animals', start: 2, end: 5.5, text: 'Dog', rationale: 'Animal name matches "dog".' }],
+    }, 'clip A');
+    expect(text).toContain('animals "Dog"');
+    expect(text).toContain('2–5.5s');
+  });
+
+  it('keeps the client feature lists aligned with the server schema', () => {
+    expect([...MEDIA_ANALYSIS_FEATURES, ...VISION_FEATURE_NAMES]).toEqual([...MEDIA_FEATURES]);
+    expect([...VISION_FEATURE_NAMES]).toEqual([...VISION_FEATURES]);
   });
 
   it('formats hits with evidence IDs and a paging note, and zero hits plainly', () => {
