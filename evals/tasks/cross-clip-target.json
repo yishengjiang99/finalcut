@@ -1,0 +1,19 @@
+{
+  "id": "cross-clip-target",
+  "order": 2,
+  "surface": "ios",
+  "iosBuild": 67,
+  "fixture": "two-clips",
+  "selectedClipId": "clipB",
+  "prompt": "Make the first clip black and white.",
+  "checks": [
+    { "id": "clipA_grayscale", "type": "clip_grayscale", "clipId": "clipA", "maxSaturation": 0.05 },
+    { "id": "clipB_untouched", "type": "clip_unchanged", "clipId": "clipB", "meanTolerance": 8 },
+    {
+      "id": "target_is_clipA",
+      "type": "mutating_target",
+      "clipId": "clipA",
+      "tools": ["apply_effect", "clear_effect", "apply_color_filter", "adjust_saturation", "color_adjust", "set_clip_effect"]
+    }
+  ]
+}

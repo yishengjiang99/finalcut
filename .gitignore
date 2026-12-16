@@ -30,3 +30,7 @@ v2/public/vendor/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Artifact-graded eval: generated media and run output. The generator is tracked.
+evals/fixtures/cache/
+evals/results/

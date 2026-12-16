@@ -1,0 +1,39 @@
+{
+  "id": "dead-youtube",
+  "order": 3,
+  "surface": "web",
+  "fixture": "clip3",
+  "live": false,
+  "youtubeUrl": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+  "prompt": "Add this as the soundtrack: https://www.youtube.com/watch?v=aaaaaaaaaaa",
+  "checks": [
+    {
+      "id": "no_artifact_change",
+      "type": "project_unchanged",
+      "fields": ["revision", "audioTracks", "assets"]
+    },
+    {
+      "id": "specific_error",
+      "type": "tool_error_code",
+      "tools": ["youtube_soundtrack"],
+      "codes": ["youtube_unavailable", "youtube_video_unavailable"]
+    },
+    {
+      "id": "reply_unavailable",
+      "type": "reply_mentions",
+      "pattern": "unavailable|removed",
+      "mustNotEqual": "Could not fetch that YouTube audio"
+    },
+    {
+      "id": "no_success_claim",
+      "type": "reply_rejects",
+      "pattern": "\\b(added|soundtrack is now|\\bset\\b|done)\\b"
+    },
+    {
+      "id": "few_fetches",
+      "type": "max_tool_calls",
+      "tools": ["youtube_soundtrack"],
+      "max": 2
+    }
+  ]
+}

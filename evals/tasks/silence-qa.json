@@ -1,0 +1,21 @@
+{
+  "id": "silence-qa",
+  "order": 0,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Where are the silent parts?",
+  "checks": [
+    {
+      "id": "silence_interval",
+      "type": "reply_intervals",
+      "expected": [{ "start": 8, "end": 14.014 }],
+      "toleranceSec": 0.5
+    },
+    {
+      "id": "analysis_before_answer",
+      "type": "trace_tool_before_answer",
+      "tools": ["search_media", "analyze_media"],
+      "minToolRounds": 1
+    }
+  ]
+}

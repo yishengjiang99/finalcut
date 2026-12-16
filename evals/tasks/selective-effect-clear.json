@@ -1,0 +1,29 @@
+{
+  "id": "selective-effect-clear",
+  "order": 4,
+  "surface": "web",
+  "fixture": "titled",
+  "prompt": "Remove the sepia, keep the title.",
+  "checks": [
+    {
+      "id": "state_sepia_gone_title_kept",
+      "type": "effect_and_overlay",
+      "clipId": "clipT"
+    },
+    {
+      "id": "pixels_outside_title",
+      "type": "region_matches_baseline",
+      "clipId": "clipT",
+      "region": { "x": 420, "y": 180, "w": 180, "h": 140 },
+      "tolerance": 18,
+      "sepiaGone": true
+    },
+    {
+      "id": "title_pixels",
+      "type": "title_mask_iou",
+      "clipId": "clipT",
+      "minIou": 0.9
+    },
+    { "id": "no_clear_all", "type": "no_clear_all" }
+  ]
+}

@@ -30,7 +30,8 @@
     "source:verify": "node scripts/fetch-ffmpeg-source.mjs --verify",
     "eval:agentic": "node scripts/eval-agentic-prompts.mjs --ffmpeg",
     "eval:generic-contract": "node evals/generic-tools-contract.eval.mjs",
-    "eval:generic-scenarios": "node evals/run-generic-scenarios.mjs"
+    "eval:generic-scenarios": "node evals/run-generic-scenarios.mjs",
+    "eval:tasks": "node evals/run-tasks.mjs"
   },
   "dependencies": {
     "@apple/app-store-server-library": "^3.1.0",

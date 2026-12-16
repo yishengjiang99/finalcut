@@ -1,0 +1,21 @@
+{
+  "id": "remove-middle",
+  "order": 1,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Cut out the silent part in the middle and join the rest together.",
+  "checks": [
+    { "id": "duration", "type": "ffprobe_duration", "expected": 18, "toleranceSec": 1 },
+    { "id": "no_silence", "type": "no_silence", "minSec": 2 },
+    { "id": "no_black", "type": "no_black", "minSec": 1 },
+    {
+      "id": "cut_point",
+      "type": "cut_and_fingerprints",
+      "cutCount": 1,
+      "cutAt": 8,
+      "cutToleranceSec": 1.25,
+      "head": { "out": [1, 3], "src": [1, 3] },
+      "tail": { "out": [10, 12], "src": [16, 18] }
+    }
+  ]
+}

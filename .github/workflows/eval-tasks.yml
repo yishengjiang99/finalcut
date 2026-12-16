@@ -1,0 +1,59 @@
+name: Artifact-graded tasks
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: 'Run only this task id. Leave empty to run every non-live task.'
+        required: false
+        type: string
+        default: ''
+
+jobs:
+  eval-tasks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Run eval:tasks
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          EVAL_TASK_ID: ${{ github.event.inputs.task_id }}
+        run: |
+          if [ -z "$XAI_API_KEY" ]; then
+            echo "eval:tasks skipped: XAI_API_KEY is not set."
+            echo "### eval:tasks" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipped: XAI_API_KEY is not set." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -n "$EVAL_TASK_ID" ]; then
+            npm run eval:tasks -- --only "$EVAL_TASK_ID"
+          else
+            npm run eval:tasks
+          fi
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-tasks-results
+          path: evals/results/*.json
+          if-no-files-found: ignore
