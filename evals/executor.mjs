@@ -796,10 +796,28 @@ export async function executeTool(session, call) {
   if (name === 'run_edit_plan') {
     const steps = Array.isArray(args.steps) ? args.steps : [];
     const snap = snapshot(session);
+    const outputs = {};
+    const substitute = (value) => {
+      if (typeof value === 'string') {
+        const m = value.match(/^\$([A-Za-z_][\w-]*)\.([A-Za-z_]\w*)$/);
+        if (!m) return value;
+        const out = outputs[m[1]];
+        if (!out || out[m[2]] == null) throw new Error('unresolved step reference ' + value);
+        return out[m[2]];
+      }
+      if (Array.isArray(value)) return value.map(substitute);
+      if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substitute(v)]));
+      return value;
+    };
     try {
       for (const step of steps) {
         if (step?.tool === 'run_edit_plan') throw new Error('nested plan');
-        const result = await executeTool(session, { name: step.tool, args: step.arguments || {} });
+        const stepArgs = substitute(step.arguments || {});
+        const result = await executeTool(session, { name: step.tool, args: stepArgs });
+        if (step?.id) {
+          const ids = targetIds(session, stepArgs);
+          outputs[step.id] = { clipId: ids[0] ?? session.selectedClipId, ...(result.output || {}) };
+        }
         if (result.ok === false) throw new Error(result.message);
       }
       return ok(`Ran ${steps.length} steps.`);
