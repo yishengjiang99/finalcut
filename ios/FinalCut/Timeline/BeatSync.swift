@@ -159,13 +159,15 @@ enum BeatSync {
         guard hopSeconds > 0, duration > 0.4, strength.count >= 8 else { return empty }
         let onsets = peakTimes(strength: strength, hopSeconds: hopSeconds)
         guard onsets.count >= 4, let tempo = autocorrelate(strength: strength, hopSeconds: hopSeconds) else { return empty }
-        let phase = bestPhase(period: tempo.period, duration: duration, strength: strength, hopSeconds: hopSeconds)
-        let beats = beatTimes(phase: phase, period: tempo.period, duration: duration)
+        let period = refinedPeriod(tempo.period, onsets: onsets)
+        let phase = bestPhase(period: period, duration: duration, strength: strength, hopSeconds: hopSeconds)
+        let anchor = onsets.min { abs($0 - phase) < abs($1 - phase) } ?? phase
+        let beats = beatTimes(anchor: anchor, period: period, duration: duration)
         guard beats.count >= 4 else { return empty }
-        let explained = onsets.filter { explained($0, period: tempo.period, phase: phase) }.count
+        let explained = onsets.filter { explained($0, period: period, phase: anchor) }.count
         let ratio = Double(explained) / Double(onsets.count)
-        let clear = tempo.confidence >= 0.18 && ratio >= 0.5
-        return Analysis(bpm: (60 / tempo.period * 10).rounded() / 10, confidence: tempo.confidence, beats: beats, clear: clear)
+        let clear = (tempo.confidence >= 0.15 || regularOnsets(onsets)) && ratio >= 0.45
+        return Analysis(bpm: (60 / period * 10).rounded() / 10, confidence: tempo.confidence, beats: beats, clear: clear)
     }
 
     static func analyze(samples: [Float], sampleRate: Double) -> Analysis {
@@ -457,29 +459,59 @@ enum BeatSync {
         let minLag = max(1, Int((60 / 180 / hopSeconds).rounded()))
         let maxLag = min(Int((60 / 60 / hopSeconds).rounded()), strength.count / 2 - 1)
         guard maxLag > minLag + 1 else { return nil }
-        var bestLag = minLag
-        var best: Float = 0
-        var total: Float = 0
-        let lags = maxLag - minLag + 1
+        var corr = [Float](repeating: 0, count: maxLag + 1)
         strength.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return }
             for lag in minLag...maxLag {
                 var correlation: Float = 0
                 vDSP_dotpr(base, 1, base + lag, 1, &correlation, vDSP_Length(strength.count - lag))
-                total += correlation
-                if correlation > best {
-                    best = correlation
-                    bestLag = lag
-                }
+                corr[lag] = correlation
+            }
+        }
+        var bestLag = minLag
+        var best = corr[minLag]
+        var total: Float = 0
+        for lag in minLag...maxLag {
+            total += corr[lag]
+            if corr[lag] > best {
+                best = corr[lag]
+                bestLag = lag
             }
         }
         guard best > 0 else { return nil }
-        let mean = total / Float(lags)
+        let mean = total / Float(maxLag - minLag + 1)
         let confidence = Double((best - mean) / best)
-        let period = Double(bestLag) * hopSeconds
+        var refined = Double(bestLag)
+        if bestLag > minLag, bestLag < maxLag {
+            let left = Double(corr[bestLag - 1])
+            let mid = Double(corr[bestLag])
+            let right = Double(corr[bestLag + 1])
+            let denom = left - 2 * mid + right
+            if abs(denom) > 1e-6 {
+                let delta = 0.5 * (left - right) / denom
+                if abs(delta) <= 1 { refined += delta }
+            }
+        }
+        let period = refined * hopSeconds
         let bpm = 60 / period
         guard (55...190).contains(bpm), confidence > 0 else { return nil }
         return (bpm, confidence, period)
+    }
+
+    /// Prefer the onset spacing when it agrees with the autocorrelation period.
+    private static func refinedPeriod(_ period: Double, onsets: [Double]) -> Double {
+        let gaps = zip(onsets, onsets.dropFirst()).map { $1 - $0 }.filter { abs($0 - period) / period < 0.2 }
+        guard gaps.count >= 3 else { return period }
+        let sorted = gaps.sorted()
+        return sorted[sorted.count / 2]
+    }
+
+    private static func regularOnsets(_ onsets: [Double]) -> Bool {
+        let gaps = zip(onsets, onsets.dropFirst()).map { $1 - $0 }.filter { $0 > 0.28 && $0 < 1.05 }
+        guard gaps.count >= 3 else { return false }
+        let median = gaps.sorted()[gaps.count / 2]
+        let close = gaps.filter { abs($0 - median) / median < 0.15 }.count
+        return Double(close) / Double(gaps.count) >= 0.6
     }
 
     private static func bestPhase(period: Double, duration: Double, strength: [Float], hopSeconds: Double) -> Double {
@@ -506,10 +538,12 @@ enum BeatSync {
         return bestPhase
     }
 
-    private static func beatTimes(phase: Double, period: Double, duration: Double) -> [Double] {
+    private static func beatTimes(anchor: Double, period: Double, duration: Double) -> [Double] {
         guard period > 0 else { return [] }
+        var time = anchor
+        while time - period >= -0.001 { time -= period }
+        if time < -0.001 { time += period }
         var times: [Double] = []
-        var time = phase
         while time < duration - 0.001 {
             if time >= -0.001 { times.append(max(0, time)) }
             time += period

@@ -523,7 +523,7 @@ extension EditorViewModel {
 
     /// Ordered plan: resolve `$stepId.field`, apply every step on one working
     /// copy, then commit a single undo. A failure drops the copy.
-    private func executeEditPlan(args: [String: JSONValue]) async -> ClientToolResult {
+    func executeEditPlan(args: [String: JSONValue]) async -> ClientToolResult {
         let parsed = EditPlan.parseSteps(args)
         let steps: [EditPlanStep]
         switch parsed {

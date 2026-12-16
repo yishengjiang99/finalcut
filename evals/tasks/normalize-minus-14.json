@@ -1,0 +1,30 @@
+{
+  "id": "normalize-minus-14",
+  "order": 118,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Normalize the loudness to -14 LUFS.",
+  "source": {
+    "group": "audio_volume",
+    "count": 13,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "real prompt from the Dec 13 session"
+  },
+  "checks": [
+    {
+      "id": "loudness",
+      "type": "loudness_lufs",
+      "failureClass": "loudness_not_normalized",
+      "expected": -14,
+      "toleranceLu": 2
+    },
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

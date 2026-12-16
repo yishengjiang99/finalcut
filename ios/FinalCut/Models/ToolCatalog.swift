@@ -109,6 +109,7 @@ enum ToolCatalog {
         "batch_timeline_edits": ["operations"],
         "run_edit_plan": ["steps"],
         "sync_cuts_to_beats": [],
+        "edit_recipe": ["action"],
         "select_timeline_clip": [],
         "seek_playhead": ["seconds"],
         "apply_color_filter": ["filter"],

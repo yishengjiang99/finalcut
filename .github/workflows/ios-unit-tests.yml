@@ -107,6 +107,7 @@ jobs:
               -only-testing:FinalCutTests/APIModelsTests
               -only-testing:FinalCutTests/BeatSyncTests
               -only-testing:FinalCutTests/DictationEndpointerTests
+              -only-testing:FinalCutTests/EditRecipeTests
               -only-testing:FinalCutTests/EditRoutingAndMediaTypeTests
               -only-testing:FinalCutTests/NativeToolParserTests
               -only-testing:FinalCutTests/ProjectModelTests

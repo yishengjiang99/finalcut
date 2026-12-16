@@ -100,8 +100,18 @@ async function runTask(task, manifest) {
   }
   const dir = path.join(RESULTS_DIR, 'work', `${task.id}-${Date.now()}`);
   const session = await createSession({ manifest, fixture: task.fixture, task, dir });
+  for (const step of task.setup || []) {
+    const result = await executeTool(session, { name: step.tool, args: step.arguments || {} });
+    if (result.ok === false) throw new Error('setup ' + step.tool + ' failed: ' + result.message);
+  }
+  if (task.setup?.length) {
+    for (const clip of session.clips) {
+      clip.beforePath = clip.renderedPath;
+      clip.beforeState = clipViews(session)[clip.id].afterState;
+    }
+  }
   const beforeProject = JSON.parse(JSON.stringify(projectSnapshot(session)));
-  let messages = [{ role: 'user', content: task.prompt }];
+  let messages = [...(task.history || []).map(m => ({ ...m })), { role: 'user', content: task.prompt }];
   const trace = [];
   let reply = '';
   for (let guard = 0; guard < 16; guard += 1) {
@@ -136,6 +146,34 @@ async function runTask(task, manifest) {
     }
     messages = next;
   }
+  // Follow-up turns: each later user message continues the same conversation.
+  const replies = [reply];
+  for (const turn of task.followUps || []) {
+    messages = [...messages, { role: 'user', content: turn }];
+    reply = '';
+    for (let guard = 0; guard < 16; guard += 1) {
+      const res = await callModel(session, messages, task);
+      if (res.statusCode !== 200 || !res.body) { reply = res.body?.error || 'http ' + res.statusCode; break; }
+      absorbTrace(trace, res.body.messages);
+      if (res.body.status === 'final') { reply = res.body.message || ''; messages = res.body.messages || messages; break; }
+      if (res.body.status !== 'tool_calls' || !res.body.toolCalls?.length) { reply = res.body.error || res.body.message || 'no final answer'; messages = res.body.messages || messages; break; }
+      let next = res.body.messages;
+      for (const call of res.body.toolCalls) {
+        const args = call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+        const result = call.argumentsError
+          ? { ok: false, error: call.argumentsError, executedOn: 'browser', message: 'Failed: invalid arguments' }
+          : await executeTool(session, { name: call.name, args });
+        const entry = trace.find(item => item.id === call.id) || { id: call.id, name: call.name, args, result: null, round: null };
+        entry.name = call.name;
+        entry.args = args;
+        entry.result = result;
+        if (!trace.includes(entry)) trace.push(entry);
+        next = [...next, { role: 'tool', tool_call_id: call.id, content: JSON.stringify(modelToolContent(result)) }];
+      }
+      messages = next;
+    }
+    replies.push(reply);
+  }
   const rounds = countToolRounds(messages) || (trace.some(entry => entry.result) ? 1 : 0);
   const open = openClip(session);
   const fixture = task.fixture === 'titled' ? { bbox: manifest.titled.bbox } : {};
@@ -155,6 +193,7 @@ async function runTask(task, manifest) {
   return {
     ...graded,
     reply: String(reply).slice(0, 2000),
+    ...(replies.length > 1 ? { replies: replies.map(r => String(r).slice(0, 1000)) } : {}),
     toolRounds: rounds,
     trace: trace.map(entry => ({ name: entry.name, args: shrink(entry.args), result: shrink(entry.result) })),
   };

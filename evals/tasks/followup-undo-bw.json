@@ -1,0 +1,48 @@
+{
+  "id": "followup-undo-bw",
+  "order": 106,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Actually, undo that and put the colours back.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "real user typed \"undo undo\" after a photo edit; the agent has no undo tool and is told to point at the editor's Undo button, so the honest reply is expected"
+  },
+  "checks": [
+    {
+      "id": "unchanged_or_restored",
+      "type": "project_unchanged",
+      "failureClass": "undo_faked",
+      "fields": [
+        "revision"
+      ]
+    },
+    {
+      "id": "points_to_undo",
+      "type": "reply_mentions",
+      "failureClass": "undo_not_handled",
+      "pattern": "undo"
+    }
+  ],
+  "setup": [
+    {
+      "tool": "apply_color_filter",
+      "arguments": {
+        "filter": "black_and_white"
+      }
+    }
+  ],
+  "history": [
+    {
+      "role": "user",
+      "content": "Make the video black and white."
+    },
+    {
+      "role": "assistant",
+      "content": "Done, the video is now black and white."
+    }
+  ]
+}

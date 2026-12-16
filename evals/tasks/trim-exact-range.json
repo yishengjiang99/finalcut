@@ -1,0 +1,35 @@
+{
+  "id": "trim-exact-range",
+  "order": 124,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Keep only the part from 0:03 to 0:11.5.",
+  "source": {
+    "group": "trim_keep",
+    "count": 16,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 8.5,
+      "toleranceSec": 0.4
+    },
+    {
+      "id": "starts_at_3",
+      "type": "audio_signature",
+      "failureClass": "wrong_trim_window",
+      "out": [
+        0.5,
+        2.5
+      ],
+      "src": [
+        3.5,
+        5.5
+      ]
+    }
+  ]
+}
