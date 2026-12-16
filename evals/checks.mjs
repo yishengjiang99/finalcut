@@ -55,7 +55,7 @@ export function parseIntervals(text) {
   );
   const patterns = [
     /(\d+(?:\.\d+)?)\s*s?\s*(?:-|–|—)\s*(\d+(?:\.\d+)?)\s*s?/gi,
-    /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?\s+to\s+(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?/gi,
+    /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?\s+to\s+(?:(?:about|around|roughly|approximately|~)\s*)?(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?/gi,
     /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)\s+and\s+(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)/gi,
   ];
   for (const pattern of patterns) {
