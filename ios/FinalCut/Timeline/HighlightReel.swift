@@ -114,7 +114,7 @@ enum HighlightReel {
         }
     }
 
-    enum Failure: Equatable {
+    enum Failure: Error, Equatable {
         case noSignal
         case tooManyClips
         case invalid(String)
