@@ -32,8 +32,8 @@ enum HorizonLeveling {
     static func plan(args: [String: JSONValue], project: EditorProject) async -> HorizonEditPlan {
         let resolved: (ids: [UUID], range: EditRange?)
         switch resolve(args: args, project: project) {
-        case .failure(let code):
-            return .failure(code)
+        case .failure(let error):
+            return .failure(error.code)
         case .success(let value):
             resolved = value
         }
@@ -214,25 +214,25 @@ enum HorizonLeveling {
         return image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
     }
 
-    private static func resolve(args: [String: JSONValue], project: EditorProject) -> Result<(ids: [UUID], range: EditRange?), String> {
+    private static func resolve(args: [String: JSONValue], project: EditorProject) -> Result<(ids: [UUID], range: EditRange?), EditScopeFailure> {
         var parsed: ParsedEditScope
         switch EditTargetParsing.parse(args: args, legacyKey: nil) {
         case .failure(let error):
-            return .failure(error.code)
+            return .failure(error)
         case .success(let value):
             parsed = value
         }
         if parsed.target == nil {
             guard let fallback = project.selectedClipID ?? project.videoClips.first?.id else {
-                return .failure("clip_not_found")
+                return .failure(.code("clip_not_found"))
             }
             parsed.legacyID = fallback
         }
         switch EditTargetResolver.resolve(parsed, domain: .video, project: project, omittedMeansAll: false) {
         case .failure(let error):
-            return .failure(error.code)
+            return .failure(error)
         case .success(let resolved):
-            if resolved.ids.isEmpty { return .failure("clip_not_found") }
+            if resolved.ids.isEmpty { return .failure(.code("clip_not_found")) }
             return .success((resolved.ids, resolved.range))
         }
     }
