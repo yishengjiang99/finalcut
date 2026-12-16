@@ -153,7 +153,8 @@ enum BeatSync {
     }
 
     /// Tempo and beat grid from an onset envelope. `clear` is false when the
-    /// envelope has no steady pulse in the 60–180 BPM range.
+    /// envelope has no steady pulse in the 60–180 BPM range. The period is
+    /// refined from the onset spacing so a hop-quantized pulse stays on the clicks.
     static func analyze(strength: [Float], hopSeconds: Double, duration: Double) -> Analysis {
         let empty = Analysis(bpm: 0, confidence: 0, beats: [], clear: false)
         guard hopSeconds > 0, duration > 0.4, strength.count >= 8 else { return empty }
