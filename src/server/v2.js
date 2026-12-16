@@ -409,7 +409,8 @@ export function webToolsFor({ mediaType } = {}) {
 
 export const WEB_MEDIA_ANALYSIS_GUIDANCE =
   'analyze_media and search_media are the exception to local editing: the analysis runs on the server, so the browser asks the user before uploading the clip for it. ' +
-  'Their results are measurements (scene changes, silences, loudness, transcript evidence with timestamps) — present them as measured on the server, never as computed on the device.';
+  'Their results are measurements (scene changes, silences, loudness, transcript evidence with timestamps) — present them as measured on the server, never as computed on the device. ' +
+  'Faces, people, animals, image labels, aesthetics, and horizon are skipped on the server (Vision runs on device only) and are never estimated; if the user asks where a dog or a face is, say this index does not contain that signal.';
 
 export const WEB_PROFILE = {
   tools: webToolsFor,
