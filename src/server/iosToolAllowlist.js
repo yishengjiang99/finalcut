@@ -19,6 +19,7 @@
 
 import { parseFinalCapIosUserAgent } from './clientInfo.js';
 import { APPLY_COLOR_FILTER_GROUPED_DESCRIPTION } from './iosGroupedTools.js';
+import { STYLE_CAPTIONS_IOS_DESCRIPTION, withCaptionOverlayHint } from './iosCaptionTools.js';
 import { CLOUD_MEDIA_EDITS_MIN_BUILD, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
 
@@ -114,6 +115,13 @@ export const EDIT_PLAN_MIN_BUILD = 66;
  * no shipped build may be offered a tool it cannot run.
  */
 export const MEDIA_ANALYSIS_MIN_BUILD = 67;
+
+/**
+ * First FinalCap-iOS build that restyles on-device captions (`style_captions`) and
+ * removes them in one step (`clear_captions`). Same TestFlight build as media analysis:
+ * the next build is 67. Older builds keep burned-in captions with no restyle tool.
+ */
+export const CAPTION_OVERLAY_MIN_BUILD = 67;
 
 /** Inclusive range that ends the build before the effect registry ships. */
 const untilEffectRegistry = (minBuild) => Object.freeze({ minBuild, maxBuild: EFFECT_REGISTRY_MIN_BUILD - 1 });
@@ -217,6 +225,10 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   seek_playhead: TIMELINE_TOOLS_MIN_BUILD,
   // Read the spoken words into chat. Does not burn captions. See iosSpeechTools.js.
   read_speech: READ_SPEECH_MIN_BUILD,
+  // Restyle and remove on-device captions. style_captions is the shared web tool;
+  // clear_captions is iOS-only (iosCaptionTools.js).
+  style_captions: CAPTION_OVERLAY_MIN_BUILD,
+  clear_captions: CAPTION_OVERLAY_MIN_BUILD,
   // Read-only media index: analyze once, then search evidence. See mediaAnalysisTools.js.
   analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
@@ -331,6 +343,10 @@ export const IOS_TOOL_OVERRIDES = Object.freeze({
     // The app runs it (client mode), not the server: the description says what the user will see.
     description: LYRIC_CAPTIONS_IOS_DESCRIPTION,
   },
+  style_captions: {
+    minBuild: CAPTION_OVERLAY_MIN_BUILD,
+    description: STYLE_CAPTIONS_IOS_DESCRIPTION,
+  },
   youtube_soundtrack: {
     // Same split as lyric_captions: shared tool, app-specific wording for the on-device flow.
     description: YOUTUBE_SOUNDTRACK_IOS_DESCRIPTION,
@@ -426,5 +442,5 @@ export function filterToolsForUserAgent(tools, userAgent, allowlist = IOS_TOOL_A
   if (!Array.isArray(tools)) return [];
   return tools
     .filter(t => isToolAllowedForIosBuild(t?.function?.name, build, allowlist))
-    .map(t => effectRegistryWording(applyIosOverrides(t, build), build));
+    .map(t => withCaptionOverlayHint(effectRegistryWording(applyIosOverrides(t, build), build), build, CAPTION_OVERLAY_MIN_BUILD));
 }

@@ -21,21 +21,47 @@ struct OnDeviceCaptioner: CaptionTranscribing {
         case notAuthorized
         case unavailable
         case failed
+        /// Longer than `CaptionChunker.maxDurationSeconds`. Nothing was transcribed.
+        case tooLong
     }
 
     func transcribe(_ composed: ComposedVideo, language: String?) async throws -> CaptionTranscript {
-        let audio = try await Self.exportAudio(composed)
-        defer { try? FileManager.default.removeItem(at: audio) }
         let locale = Self.locale(for: language)
+        guard let ranges = CaptionChunker.chunks(duration: composed.duration) else { throw Failure.tooLong }
+        if ranges.isEmpty {
+            return CaptionTranscript(words: [], language: locale.identifier)
+        }
+        // A short clip is one file, the same path as before. Longer clips are cut into
+        // windows the on-device recognizer can finish, then stitched back onto the timeline.
+        if ranges.count == 1 {
+            let audio = try await Self.exportAudio(composed)
+            defer { try? FileManager.default.removeItem(at: audio) }
+            return try await Self.transcribeFile(url: audio, locale: locale)
+        }
+        var words: [TimedWord] = []
+        var languageCode = locale.identifier
+        for (index, range) in ranges.enumerated() {
+            let audio = try await Self.exportAudio(composed, range: range)
+            defer { try? FileManager.default.removeItem(at: audio) }
+            let part = try await Self.transcribeFile(url: audio, locale: locale)
+            languageCode = part.language
+            let drop = index == 0 ? 0.0 : CaptionChunker.chunkOverlap
+            words.append(contentsOf: CaptionChunker.wordsByAdding(part.words, chunkStart: range.lowerBound, dropBefore: drop))
+        }
+        return CaptionTranscript(words: words, language: languageCode)
+    }
 
+    /// SpeechAnalyzer when the OS has it, otherwise SFSpeechRecognizer. Timestamps are
+    /// relative to `url`, which is one window of the timeline.
+    static func transcribeFile(url: URL, locale: Locale) async throws -> CaptionTranscript {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            if let transcript = try? await SpeechAnalyzerCaptioner.transcribe(url: audio, locale: locale) {
+            if let transcript = try? await SpeechAnalyzerCaptioner.transcribe(url: url, locale: locale) {
                 return transcript
             }
         }
         #endif
-        return try await Self.recognizerTranscribe(url: audio, locale: locale)
+        return try await recognizerTranscribe(url: url, locale: locale)
     }
 
     /// `language` from the tool call ("es", "Spanish", "en-US"); nil → the device language.
@@ -49,7 +75,8 @@ struct OnDeviceCaptioner: CaptionTranscribing {
     }
 
     /// The edited timeline's audio (trims, speed, volume, fades) as an m4a file.
-    static func exportAudio(_ composed: ComposedVideo) async throws -> URL {
+    /// `range` limits the export to one caption window; nil exports the whole timeline.
+    static func exportAudio(_ composed: ComposedVideo, range: Range<Double>? = nil) async throws -> URL {
         guard let session = AVAssetExportSession(asset: composed.asset, presetName: AVAssetExportPresetAppleM4A) else {
             throw Failure.failed
         }
@@ -58,6 +85,11 @@ struct OnDeviceCaptioner: CaptionTranscribing {
         session.outputFileType = .m4a
         session.audioMix = composed.audioMix
         session.audioTimePitchAlgorithm = .spectral
+        if let range {
+            let start = CMTime(seconds: max(0, range.lowerBound), preferredTimescale: 600)
+            let end = CMTime(seconds: max(range.lowerBound, range.upperBound), preferredTimescale: 600)
+            session.timeRange = CMTimeRange(start: start, end: end)
+        }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             session.exportAsynchronously { continuation.resume() }
         }

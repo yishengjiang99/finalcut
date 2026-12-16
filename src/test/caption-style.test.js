@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { tools, systemPrompt } from '../tools.js';
 import { offeredToolsFor } from '../server/toolsSchema.js';
-import { IOS_TOOL_ALLOWLIST } from '../server/iosToolAllowlist.js';
+import { CAPTION_OVERLAY_MIN_BUILD, IOS_TOOL_ALLOWLIST } from '../server/iosToolAllowlist.js';
 import {
   resolveCaptionStyle, resolveCaptionStylePatch, CAPTION_FONTS, CAPTION_SIZE_PRESETS, marginVFor, assStyleFor, buildAss, LYRIC_FONT,
 } from '../lyricShared.js';
@@ -52,10 +52,11 @@ describe('style_captions: the re-style tool', () => {
     expect(sc.description).toMatch(/without transcribing or translating again/);
     expect(sc.description).toMatch(/no new edit is used/);
   });
-  it('is web-only: the iOS allowlist never offers it', () => {
-    expect(IOS_TOOL_ALLOWLIST.style_captions).toBeUndefined();
+  it('is on the web, and on iOS only from the caption-overlay build', () => {
+    expect(IOS_TOOL_ALLOWLIST.style_captions).toBe(CAPTION_OVERLAY_MIN_BUILD);
     expect(offeredToolsFor({ userAgent: 'FinalCap-iOS/12', mediaType: 'video' }).map(t => t.function.name)).not.toContain('style_captions');
     expect(offeredToolsFor({ userAgent: 'FinalCap-iOS/10', mediaType: 'video' }).map(t => t.function.name)).not.toContain('style_captions');
+    expect(offeredToolsFor({ userAgent: `FinalCap-iOS/${CAPTION_OVERLAY_MIN_BUILD - 1}`, mediaType: 'video' }).map(t => t.function.name)).not.toContain('style_captions');
     expect(offeredToolsFor({ userAgent: 'Mozilla/5.0', mediaType: 'video' }).map(t => t.function.name)).toContain('style_captions');
     expect(offeredToolsFor({ userAgent: 'Mozilla/5.0', mediaType: 'image' }).map(t => t.function.name)).not.toContain('style_captions');
   });

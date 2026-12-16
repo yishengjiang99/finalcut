@@ -1659,6 +1659,10 @@ final class EditorViewModel: ObservableObject {
             return record(localQueryResult(name, media: await currentMedia()), kind: nil)
         case .success(.captions(let language, let burnIn)):
             return await runOnDeviceCaptions(call: call, stack: stack, language: language, burnIn: burnIn)
+        case .success(.styleCaptions(let patch)):
+            return await runStyleCaptions(call: call, stack: stack, patch: patch)
+        case .success(.clearCaptions):
+            return await runClearCaptions(call: call, stack: stack)
         case .success(.lyricCaptions(let request)):
             return await runLyricCaptions(call: call, stack: stack, request: request)
         case .success(.readSpeech(let task)):
@@ -1736,6 +1740,10 @@ final class EditorViewModel: ObservableObject {
             }
             composed = fresh
         }
+        if CaptionChunker.chunks(duration: composed.duration) == nil {
+            messages.append(ChatMessage(role: .system, content: UXCopy.captionsTooLong))
+            return record(.failure("audio_too_long", on: .device), kind: nil)
+        }
         let transcript: CaptionTranscript
         do {
             transcript = try await captioner.transcribe(composed, language: language)
@@ -1745,6 +1753,9 @@ final class EditorViewModel: ObservableObject {
         } catch OnDeviceCaptioner.Failure.unavailable {
             messages.append(.failure(EditFailureCard(kind: .unavailable)))
             return record(.failure("unsupported_on_device", on: .device), kind: .unavailable)
+        } catch OnDeviceCaptioner.Failure.tooLong {
+            messages.append(ChatMessage(role: .system, content: UXCopy.captionsTooLong))
+            return record(.failure("audio_too_long", on: .device), kind: nil)
         } catch {
             return record(.failure("captions_failed", on: .device), kind: .generic)
         }
@@ -1756,8 +1767,9 @@ final class EditorViewModel: ObservableObject {
         let srt = CaptionFormatter.srt(cues)
         let vtt = CaptionFormatter.vtt(cues)
         captionArtifacts = CaptionArtifacts(srt: srt, vtt: vtt, language: transcript.language)
+        let style = CaptionOverlayStyle.standard.applying(CaptionStylePatch.parse(call.arguments))
         if burnIn, var current = editStack {
-            current.push(EditEntry(tool: "generate_captions", op: .captions(cues), toolCallId: call.id))
+            current.push(EditEntry(tool: "generate_captions", op: .captions(CaptionBurn(cues: cues, style: style)), toolCallId: call.id))
             commitEdit(current)
             await refreshPreview()
         }
@@ -1771,7 +1783,57 @@ final class EditorViewModel: ObservableObject {
             "cues": .number(Double(cues.count)),
             "language": .string(transcript.language),
             "burnedIn": .bool(burnIn),
+            "style": .string(style.summary),
             "text": .string(String(text.prefix(600))),
+        ]), kind: nil)
+    }
+
+    /// `style_captions`: change the look of captions already on the timeline. The words stay.
+    private func runStyleCaptions(call: ClientToolCall, stack: EditStack, patch: CaptionStylePatch) async -> ClientToolResult {
+        guard stack.hasVisibleCaptions else {
+            messages.append(ChatMessage(role: .system, content: UXCopy.captionsNoneToRestyle))
+            return record(.failure("no_captions", on: .device), kind: nil)
+        }
+        let currentStyle = stack.lyricTrack.map { stack.lyricStyleOverride ?? CaptionOverlayStyle.fromLyric($0) } ?? stack.plainCaptionStyle
+        guard patch.changesStyle else {
+            return record(.success(on: .device, output: [
+                "unchanged": .bool(true),
+                "style": .string(currentStyle.summary),
+                "ignored": .array(patch.ignored.map { .string($0) }),
+            ]), kind: nil)
+        }
+        let next = currentStyle.applying(patch)
+        var updated = stack
+        updated.push(EditEntry(tool: "style_captions", op: .captionStyle(next), toolCallId: call.id))
+        commitEdit(updated)
+        await refreshPreview()
+        messages.append(ChatMessage(role: .system, content: "\(UXCopy.captionsRestyled) · \(next.summary)"))
+        var output: [String: JSONValue] = [
+            "restyled": .bool(true),
+            "style": .string(next.summary),
+            "position": .string(next.placement.rawValue),
+            "sizeScale": .number(next.sizeScale),
+            "positionFromBottomPct": .number(next.positionFromBottomPct),
+        ]
+        if !patch.ignored.isEmpty { output["ignored"] = .array(patch.ignored.map { .string($0) }) }
+        return record(.success(on: .device, output: output), kind: nil)
+    }
+
+    /// `clear_captions`: drop every caption. One undo puts them back.
+    private func runClearCaptions(call: ClientToolCall, stack: EditStack) async -> ClientToolResult {
+        let removed = stack.captionCues.count + (stack.lyricTrack?.lines.count ?? 0)
+        guard removed > 0 else {
+            messages.append(ChatMessage(role: .system, content: UXCopy.captionsNoneToClear))
+            return record(.failure("no_captions", on: .device), kind: nil)
+        }
+        var updated = stack
+        updated.push(EditEntry(tool: "clear_captions", op: .captions(CaptionBurn(cues: [])), toolCallId: call.id))
+        commitEdit(updated)
+        await refreshPreview()
+        messages.append(ChatMessage(role: .system, content: UXCopy.captionsCleared))
+        return record(.success(on: .device, output: [
+            "cleared": .bool(true),
+            "removed": .number(Double(removed)),
         ]), kind: nil)
     }
 
@@ -1984,6 +2046,7 @@ final class EditorViewModel: ObservableObject {
             "adjust_saturation": "Saturation", "adjust_hue": "Hue", "apply_color_filter": "Color filter",
             "add_text": "Text", "adjust_audio_volume": "Volume", "audio_fade": "Fade",
             "youtube_soundtrack": "Soundtrack", "add_soundtrack": "Soundtrack",
+            "generate_captions": "Captions", "style_captions": "Caption style", "clear_captions": "Remove captions",
             "stabilize_video": "Stabilize", "remove_silences": "Remove silences",
             "convert_video_format": "Format", "convert_image_format": "Format",
         ]
