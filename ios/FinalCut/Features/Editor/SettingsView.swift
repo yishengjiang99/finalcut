@@ -7,6 +7,8 @@ struct SettingsView: View {
     @AppStorage(NativeSettings.cloudProcessingKey) private var cloudProcessing = false
     @ObservedObject private var push = PushManager.shared
     @Environment(\.openURL) private var openURL
+    /// Hidden Phase 0 Vision benchmark. DEBUG and TestFlight (sandbox receipt) only.
+    @State private var showVisionBenchmark = false
 
     var body: some View {
         NavigationStack {
@@ -48,6 +50,11 @@ struct SettingsView: View {
                     Text(UXCopy.privacyFirstRun)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .contentShape(Rectangle())
+                        .onLongPressGesture(minimumDuration: 1) {
+                            guard VisionBenchmarkAccess.isReachable else { return }
+                            showVisionBenchmark = true
+                        }
                 }
             }
             .navigationTitle("Settings")
@@ -59,6 +66,9 @@ struct SettingsView: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .sheet(isPresented: $showVisionBenchmark) {
+            VisionBenchmarkView()
+        }
     }
 }
 

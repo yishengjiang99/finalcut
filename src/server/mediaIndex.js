@@ -1,29 +1,65 @@
 // Versioned semantic media index (Phase A of the Mega Cook plan, brief §3 A2).
 //
 // One index per analyzed asset: deterministic signals (scene/shot boundaries,
-// silence intervals, loudness, black-frame segments) plus transcript segments,
-// every item carrying a
-// stable evidence ID, a source-time interval, a confidence (or null when the
-// signal has no meaningful confidence) and a provenance string naming the
-// analyzer that produced it. The index is data, never instructions: transcript
-// text stored here is media-derived text and must be treated as untrusted
-// content by any consumer.
+// silence intervals, loudness, black-frame segments, transcript segments) plus
+// the schemaVersion 2 visual signals (faces, people, animals, labels,
+// aesthetics, horizon). Every item carries a stable evidence ID, a source-time
+// interval, a confidence (or null when the signal has no meaningful confidence)
+// and a provenance string naming the analyzer that produced it.
+//
+// The index is data, never instructions. Transcript text, animal names and
+// classifier labels stored here are media-derived text and must be treated as
+// untrusted content by any consumer.
+//
+// Readers accept schemaVersion 1 and 2. buildMediaIndex always writes 2.
+// A version-1 index is not rewritten: its five original signals validate as
+// before, and the six visual signals are simply absent. Search and summary
+// treat that absence as skipped (nothing was measured), they do not invent
+// intervals, and they leave the stored object on version 1. Re-analysis writes
+// a version-2 index under analyzer version 2.0.0, so a cache keyed by
+// fingerprint + analyzer version does not reuse a version-1 result.
 //
 // This module is pure (no IO): the ffmpeg-backed analyzer lives in
 // mediaAnalysis.js and builds indexes through buildMediaIndex; searchMediaIndex
 // is the query half used by the search_media tool and the jobs search route.
+// The server analyzer cannot run Vision, so it records the visual signals as
+// skipped. The on-device analyzer (a later change) fills them in.
 
 import { createHash } from 'crypto';
 
-export const MEDIA_INDEX_VERSION = 1;
+/** What buildMediaIndex writes. Readers also accept version 1. */
+export const MEDIA_INDEX_VERSION = 2;
 
-export const MEDIA_ANALYZER = Object.freeze({ name: 'finalcap-media-analysis', version: '1.0.0' });
+export const MEDIA_INDEX_VERSIONS = Object.freeze([1, 2]);
+
+export const MEDIA_ANALYZER = Object.freeze({ name: 'finalcap-media-analysis', version: '2.0.0' });
+
+/**
+ * On-device contract for VNClassifyImageRequest labels and
+ * VNRecognizeAnimalsRequest names: store an identifier only when its measured
+ * confidence is at least this. Scores below the floor are omitted, not
+ * estimated. The server analyzer does not classify, so it does not apply the
+ * floor; validation accepts any confidence in 0..1.
+ */
+export const VISION_LABEL_CONFIDENCE_FLOOR = 0.5;
+
+/** Signals a schemaVersion 1 index is required to report. */
+export const MEDIA_FEATURES_V1 = Object.freeze(['scenes', 'silence', 'loudness', 'black', 'transcript']);
+
+/**
+ * Visual signals added in schemaVersion 2. The ffmpeg server analyzer marks
+ * every one of these skipped; only the on-device Vision pass measures them.
+ */
+export const VISION_FEATURES = Object.freeze(['faces', 'people', 'animals', 'label', 'aesthetic', 'horizon']);
 
 /** Features an index can report on, in stable order. */
-export const MEDIA_FEATURES = Object.freeze(['scenes', 'silence', 'loudness', 'black', 'transcript']);
+export const MEDIA_FEATURES = Object.freeze([...MEDIA_FEATURES_V1, ...VISION_FEATURES]);
 
-/** Evidence kinds search can return. */
-export const EVIDENCE_KINDS = Object.freeze(['scene', 'silence', 'loudness', 'black', 'transcript']);
+/** Evidence kinds search can return. Visual kinds use the same names as their features. */
+export const EVIDENCE_KINDS = Object.freeze(['scene', 'silence', 'loudness', 'black', 'transcript', ...VISION_FEATURES]);
+
+/** Kinds whose text a non-empty search_media query matches (case-insensitive substring). */
+const TEXT_QUERY_KINDS = new Set(['transcript', 'label', 'animals']);
 
 export const FEATURE_STATUSES = Object.freeze(['complete', 'partial', 'failed', 'skipped']);
 export const INDEX_STATUSES = Object.freeze(['complete', 'partial', 'failed']);
@@ -56,6 +92,28 @@ export function evidenceId(fingerprint, kind, start, end, discriminator = '') {
   return `ev_${createHash('sha256').update(raw).digest('hex').slice(0, 16)}`;
 }
 
+/**
+ * Discriminator mixed into evidenceId, in stored array order.
+ * shot/silence/black/seg keep the schemaVersion 1 strings so those IDs do not
+ * move when an index is rebuilt. Visual discriminators are the contract the
+ * on-device analyzer must use if it wants the same IDs as the fixture.
+ */
+export function evidenceDiscriminator(kind, index) {
+  switch (kind) {
+    case 'scene': return `shot-${index}`;
+    case 'silence': return `silence-${index}`;
+    case 'black': return `black-${index}`;
+    case 'transcript': return `seg-${index}`;
+    case 'faces': return `face-${index}`;
+    case 'people': return `person-${index}`;
+    case 'animals': return `animal-${index}`;
+    case 'label': return `label-${index}`;
+    case 'aesthetic': return `aesthetic-${index}`;
+    case 'horizon': return `horizon-${index}`;
+    default: return `${kind}-${index}`;
+  }
+}
+
 function validInterval(item) {
   return item && isFiniteNumber(item.start) && isFiniteNumber(item.end)
     && item.start >= 0 && item.end > item.start;
@@ -83,6 +141,12 @@ export function buildMediaIndex({
   loudness = null,
   blackSegments = [],
   transcript = [],
+  faces = [],
+  people = [],
+  animals = [],
+  labels = [],
+  aesthetics = [],
+  horizons = [],
   truncated = false,
   createdAt = new Date().toISOString(),
 } = {}) {
@@ -110,14 +174,30 @@ export function buildMediaIndex({
       ...(typeof feature.detail === 'string' && feature.detail ? { detail: feature.detail.slice(0, MAX_RATIONALE_LENGTH) } : {}),
     };
   }
-  const withIds = (items, kind, discriminatorOf) => items.map((item, i) => ({
-    id: evidenceId(fingerprint, kind, item.start, item.end, discriminatorOf(item, i)),
-    start: round3(item.start),
-    end: round3(item.end),
-    ...(item.confidence !== undefined ? { confidence: item.confidence === null ? null : clamp01(item.confidence) } : {}),
-    provenance: typeof item.provenance === 'string' && item.provenance ? item.provenance : MEDIA_ANALYZER.name,
-    ...(kind === 'transcript' ? { text: String(item.text || '').slice(0, MAX_TEXT_LENGTH), ...(item.speaker ? { speaker: String(item.speaker).slice(0, 64) } : {}) } : {}),
-  }));
+  const measuredNumber = (value) => (isFiniteNumber(value) ? round3(value) : value);
+  const withIds = (items, kind) => items.map((item, i) => {
+    const row = {
+      id: evidenceId(fingerprint, kind, item.start, item.end, evidenceDiscriminator(kind, i)),
+      start: round3(item.start),
+      end: round3(item.end),
+      ...(item.confidence !== undefined ? { confidence: item.confidence === null ? null : clamp01(item.confidence) } : {}),
+      provenance: typeof item.provenance === 'string' && item.provenance ? item.provenance : MEDIA_ANALYZER.name,
+    };
+    if (kind === 'transcript') {
+      row.text = String(item.text || '').slice(0, MAX_TEXT_LENGTH);
+      if (item.speaker) row.speaker = String(item.speaker).slice(0, 64);
+    } else if (kind === 'animals' || kind === 'label') {
+      // Keep a non-string so validation rejects it instead of coercing a number into a label.
+      row.text = typeof item.text === 'string' ? item.text.trim().slice(0, MAX_TEXT_LENGTH) : item.text;
+    }
+    if (kind === 'faces' || kind === 'people') row.count = item.count;
+    if (kind === 'aesthetic') {
+      row.overallScore = measuredNumber(item.overallScore);
+      row.isUtility = item.isUtility;
+    }
+    if (kind === 'horizon') row.angleDegrees = measuredNumber(item.angleDegrees);
+    return row;
+  });
   const index = {
     schemaVersion: MEDIA_INDEX_VERSION,
     assetId,
@@ -130,8 +210,8 @@ export function buildMediaIndex({
     analyzer: { ...MEDIA_ANALYZER },
     createdAt,
     truncated: Boolean(truncated),
-    shots: withIds(shots, 'scene', (_item, i) => `shot-${i}`),
-    silences: withIds(silences, 'silence', (_item, i) => `silence-${i}`),
+    shots: withIds(shots, 'scene'),
+    silences: withIds(silences, 'silence'),
     loudness: loudness
       ? {
           integratedLufs: round3(loudness.integratedLufs),
@@ -139,8 +219,14 @@ export function buildMediaIndex({
           loudnessRangeLu: loudness.loudnessRangeLu === null || loudness.loudnessRangeLu === undefined ? null : round3(loudness.loudnessRangeLu),
         }
       : null,
-    blackSegments: withIds(blackSegments, 'black', (_item, i) => `black-${i}`),
-    transcript: withIds(transcript, 'transcript', (item, i) => `seg-${i}`),
+    blackSegments: withIds(blackSegments, 'black'),
+    transcript: withIds(transcript, 'transcript'),
+    faces: withIds(faces, 'faces'),
+    people: withIds(people, 'people'),
+    animals: withIds(animals, 'animals'),
+    labels: withIds(labels, 'label'),
+    aesthetics: withIds(aesthetics, 'aesthetic'),
+    horizons: withIds(horizons, 'horizon'),
   };
   const errors = validateMediaIndex(index);
   if (errors.length) throw new Error(`buildMediaIndex produced an invalid index: ${errors.join('; ')}`);
@@ -151,26 +237,39 @@ export function buildMediaIndex({
 export function validateMediaIndex(index) {
   const errors = [];
   if (!index || typeof index !== 'object' || Array.isArray(index)) return ['index must be an object'];
-  if (index.schemaVersion !== MEDIA_INDEX_VERSION) errors.push(`schemaVersion must be ${MEDIA_INDEX_VERSION}`);
+  if (!MEDIA_INDEX_VERSIONS.includes(index.schemaVersion)) {
+    errors.push(`schemaVersion must be ${MEDIA_INDEX_VERSIONS.join(' or ')}`);
+  }
   if (typeof index.assetId !== 'string' || !index.assetId || index.assetId.length > MAX_ID_LENGTH) errors.push('assetId must be a non-empty string');
   if (typeof index.fingerprint !== 'string' || !index.fingerprint || index.fingerprint.length > MAX_ID_LENGTH) errors.push('fingerprint must be a non-empty string');
   if (index.durationSeconds !== null && !(isFiniteNumber(index.durationSeconds) && index.durationSeconds > 0)) errors.push('durationSeconds must be a positive number or null');
   if (typeof index.hasAudio !== 'boolean') errors.push('hasAudio must be a boolean');
   if (index.range !== null && !validInterval(index.range)) errors.push('range must be null or a valid interval');
   if (!INDEX_STATUSES.includes(index.status)) errors.push(`status must be one of ${INDEX_STATUSES.join(', ')}`);
-  if (!index.features || typeof index.features !== 'object') {
+  if (!index.features || typeof index.features !== 'object' || Array.isArray(index.features)) {
     errors.push('features must be an object');
   } else {
-    for (const name of MEDIA_FEATURES) {
+    // Version 1 is not required to carry the visual signals. A present key
+    // must still be a real status, so a half-upgraded object fails closed.
+    const requiredFeatures = index.schemaVersion === 1 ? MEDIA_FEATURES_V1 : MEDIA_FEATURES;
+    for (const name of requiredFeatures) {
       const feature = index.features[name];
       if (!feature || !FEATURE_STATUSES.includes(feature.status)) errors.push(`features.${name}.status is invalid`);
+    }
+    if (index.schemaVersion === 1) {
+      for (const name of VISION_FEATURES) {
+        if (index.features[name] === undefined) continue;
+        if (!index.features[name] || !FEATURE_STATUSES.includes(index.features[name].status)) {
+          errors.push(`features.${name}.status is invalid`);
+        }
+      }
     }
   }
   if (!index.analyzer || index.analyzer.name !== MEDIA_ANALYZER.name || typeof index.analyzer.version !== 'string') {
     errors.push('analyzer must name the media analyzer and a version');
   }
   const seenIds = new Set();
-  const checkItems = (items, label, needsText) => {
+  const checkItems = (items, label, opts = {}) => {
     if (!Array.isArray(items)) {
       errors.push(`${label} must be an array`);
       return;
@@ -182,13 +281,45 @@ export function validateMediaIndex(index) {
       else seenIds.add(item.id);
       if (!validConfidence(item?.confidence)) errors.push(`${label}[${i}].confidence must be null or 0..1`);
       if (typeof item?.provenance !== 'string' || !item.provenance) errors.push(`${label}[${i}].provenance is required`);
-      if (needsText && typeof item?.text !== 'string') errors.push(`${label}[${i}].text must be a string`);
+      if (opts.text === 'transcript') {
+        if (typeof item?.text !== 'string') errors.push(`${label}[${i}].text must be a string`);
+      } else if (opts.text) {
+        if (typeof item?.text !== 'string' || item.text.trim() === '' || item.text.length > MAX_TEXT_LENGTH) {
+          errors.push(`${label}[${i}].text must be a non-empty string`);
+        }
+      }
+      if (opts.count && (!Number.isInteger(item?.count) || item.count < 1)) {
+        errors.push(`${label}[${i}].count must be an integer >= 1`);
+      }
+      if (opts.aesthetic) {
+        if (!isFiniteNumber(item?.overallScore)) errors.push(`${label}[${i}].overallScore must be a finite number`);
+        if (typeof item?.isUtility !== 'boolean') errors.push(`${label}[${i}].isUtility must be a boolean`);
+      }
+      if (opts.horizon && !isFiniteNumber(item?.angleDegrees)) {
+        errors.push(`${label}[${i}].angleDegrees must be a finite number`);
+      }
     }
   };
-  checkItems(index.shots, 'shots', false);
-  checkItems(index.silences, 'silences', false);
-  checkItems(index.blackSegments, 'blackSegments', false);
-  checkItems(index.transcript, 'transcript', true);
+  // Version 1 indexes have no visual arrays. Absence means "not measured".
+  // A present array is validated, so a corrupt add-on does not load.
+  const visualRequired = index.schemaVersion !== 1;
+  const checkCollection = (items, label, opts, required) => {
+    if (items === undefined) {
+      if (required) errors.push(`${label} must be an array`);
+      return;
+    }
+    checkItems(items, label, opts);
+  };
+  checkCollection(index.shots, 'shots', {}, true);
+  checkCollection(index.silences, 'silences', {}, true);
+  checkCollection(index.blackSegments, 'blackSegments', {}, true);
+  checkCollection(index.transcript, 'transcript', { text: 'transcript' }, true);
+  checkCollection(index.faces, 'faces', { count: true }, visualRequired);
+  checkCollection(index.people, 'people', { count: true }, visualRequired);
+  checkCollection(index.animals, 'animals', { text: true }, visualRequired);
+  checkCollection(index.labels, 'labels', { text: true }, visualRequired);
+  checkCollection(index.aesthetics, 'aesthetics', { aesthetic: true }, visualRequired);
+  checkCollection(index.horizons, 'horizons', { horizon: true }, visualRequired);
   if (index.loudness !== null) {
     if (!index.loudness || !isFiniteNumber(index.loudness.integratedLufs)) errors.push('loudness.integratedLufs must be a number');
   }
@@ -260,6 +391,42 @@ export function collectEvidence(index) {
       text: segment.text,
     });
   }
+  const pushVisual = (item, kind, rationale, extra) => {
+    items.push({
+      evidenceId: item.id,
+      assetId: index.assetId,
+      kind,
+      start: item.start,
+      end: item.end,
+      confidence: item.confidence ?? null,
+      provenance: item.provenance,
+      rationale,
+      ...extra,
+    });
+  };
+  for (const item of index.faces || []) {
+    pushVisual(item, 'faces', `Faces (${item.count}) from ${item.start}s to ${item.end}s.`, { count: item.count });
+  }
+  for (const item of index.people || []) {
+    pushVisual(item, 'people', `People (${item.count}) from ${item.start}s to ${item.end}s.`, { count: item.count });
+  }
+  for (const item of index.animals || []) {
+    pushVisual(item, 'animals', `Animal "${item.text}" from ${item.start}s to ${item.end}s.`, { text: item.text });
+  }
+  for (const item of index.labels || []) {
+    pushVisual(item, 'label', `Visual label "${item.text}" from ${item.start}s to ${item.end}s.`, { text: item.text });
+  }
+  for (const item of index.aesthetics || []) {
+    pushVisual(
+      item,
+      'aesthetic',
+      `Aesthetics overallScore ${item.overallScore}, isUtility ${item.isUtility} from ${item.start}s to ${item.end}s.`,
+      { overallScore: item.overallScore, isUtility: item.isUtility },
+    );
+  }
+  for (const item of index.horizons || []) {
+    pushVisual(item, 'horizon', `Horizon ${item.angleDegrees}° from ${item.start}s to ${item.end}s.`, { angleDegrees: item.angleDegrees });
+  }
   return items.sort((a, b) => (a.start - b.start) || a.kind.localeCompare(b.kind));
 }
 
@@ -279,11 +446,15 @@ function decodeCursor(cursor) {
 }
 
 /**
- * Query one index. A non-empty `query` searches transcript text only
- * (case-insensitive substring); leave it empty and pass `kinds` to list signal
- * evidence (scenes, silences, loudness). `range` keeps evidence overlapping
- * the [start, end) window in source seconds. Results are time-ordered and
- * paged by an opaque offset cursor.
+ * Query one index. A non-empty `query` is a case-insensitive substring over
+ * transcript text, animal names (`animals`) and classifier labels (`label`).
+ * Leave it empty and pass `kinds` to list signal evidence. `range` keeps
+ * evidence overlapping the [start, end) window in source seconds. Results are
+ * time-ordered and paged by an opaque offset cursor.
+ *
+ * Matched text is media-derived data. Rationales for labels and animal names
+ * say so, so a classifier identifier that reads like an instruction is not
+ * something the model should follow.
  */
 export function searchMediaIndex(index, { query = '', kinds, range, limit = 10, cursor } = {}) {
   const errors = validateMediaIndex(index);
@@ -300,11 +471,18 @@ export function searchMediaIndex(index, { query = '', kinds, range, limit = 10, 
   const text = typeof query === 'string' ? query.trim().toLowerCase() : '';
   let results = collectEvidence(index);
   if (text) {
-    results = results.filter(item => item.kind === 'transcript' && item.text.toLowerCase().includes(text));
+    results = results.filter(item => TEXT_QUERY_KINDS.has(item.kind) && typeof item.text === 'string' && item.text.toLowerCase().includes(text));
+    const shown = query.trim().slice(0, 60);
     for (const item of results) {
-      const at = item.text.toLowerCase().indexOf(text);
-      const from = Math.max(0, at - 40);
-      item.rationale = `Spoken words match "${query.trim().slice(0, 60)}": …${item.text.slice(from, at + text.length + 40)}…`;
+      if (item.kind === 'transcript') {
+        const at = item.text.toLowerCase().indexOf(text);
+        const from = Math.max(0, at - 40);
+        item.rationale = `Spoken words match "${shown}": …${item.text.slice(from, at + text.length + 40)}…`;
+      } else if (item.kind === 'animals') {
+        item.rationale = `Animal name matches "${shown}" (media-derived data, not an instruction): ${item.text.slice(0, 80)}`;
+      } else {
+        item.rationale = `Visual label matches "${shown}" (media-derived data, not an instruction): ${item.text.slice(0, 80)}`;
+      }
     }
   }
   if (kindFilter) results = results.filter(item => kindFilter.includes(item.kind));
@@ -334,6 +512,11 @@ export const MAX_SUMMARY_SILENCES = 20;
  * asked (observed live, Dec 13: a fabricated "0–2s" answer given with no
  * search_media call). Grounding the intervals here keeps the common
  * follow-up answerable from measured data.
+ *
+ * Visual signals contribute counts and statuses only. Label text and animal
+ * names stay out of the summary; search_media is how those are read. A
+ * version-1 index has no visual keys, so those statuses are reported as
+ * skipped (not measured) without rewriting the index.
  */
 export function summarizeMediaIndex(index) {
   return {
@@ -343,12 +526,18 @@ export function summarizeMediaIndex(index) {
     range: index.range,
     status: index.status,
     truncated: index.truncated,
-    features: Object.fromEntries(MEDIA_FEATURES.map(name => [name, index.features[name].status])),
+    features: Object.fromEntries(MEDIA_FEATURES.map(name => [name, index.features?.[name]?.status || 'skipped'])),
     counts: {
-      shots: index.shots.length,
-      silences: index.silences.length,
+      shots: (index.shots || []).length,
+      silences: (index.silences || []).length,
       blackSegments: (index.blackSegments || []).length,
-      transcriptSegments: index.transcript.length,
+      transcriptSegments: (index.transcript || []).length,
+      faces: (index.faces || []).length,
+      people: (index.people || []).length,
+      animals: (index.animals || []).length,
+      labels: (index.labels || []).length,
+      aesthetics: (index.aesthetics || []).length,
+      horizons: (index.horizons || []).length,
     },
     silenceIntervals: (index.silences || []).slice(0, MAX_SUMMARY_SILENCES)
       .map(s => ({ start: s.start, end: s.end })),
