@@ -562,7 +562,6 @@ enum BeatSyncAudio {
             AVLinearPCMBitDepthKey: 32,
             AVLinearPCMIsFloatKey: true,
             AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleavedKey: false,
             AVNumberOfChannelsKey: 1,
             AVSampleRateKey: sampleRate,
         ])
