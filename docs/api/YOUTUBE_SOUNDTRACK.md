@@ -27,6 +27,7 @@ Offered to every web client, and to FinalCap-iOS builds ≥ 13
 | `url` | string, required | | The pasted YouTube link (watch / youtu.be / Shorts / live / music.youtube.com) or a bare video id. |
 | `start_offset` | number ≥ 0 | 0 | Seconds into the YouTube audio where the soundtrack starts. |
 | `original_volume` | number 0–1 | 0 | Level of the video's own audio under the soundtrack. 0 = muted (the YouTube audio is the soundtrack). |
+| `duration_seconds` | number > 0, ≤ 600 | (to end of track) | **Web only** — added to the web copy of the definition in `src/server/v2.js`, not to the shared schema, so iOS never sees it. The soundtrack is the range [start_offset, start_offset + duration_seconds): `buildAddAudioTrackArgs` applies it as a `-t` input option when the browser mixes, so "the first 20 seconds" costs no extra download. |
 
 ## Web flow
 
@@ -80,6 +81,52 @@ Errors are JSON `{ error, code, ... }`:
 | 422 | `youtube_live_not_supported` | The link is a live stream. |
 | 502 | `youtube_fetch_failed` | yt-dlp/ffmpeg failed, timed out, or returned unusable output. |
 | 503 | `youtube_audio_unavailable` | yt-dlp (or ffmpeg) is not installed/working on the server. |
+
+## Search: youtube_search + GET /api/youtube/search
+
+When the user names the music instead of pasting a link, the web chat can search
+first. Code: `server/tools/youtube-search-tool.js`.
+
+- The `youtube_search` tool is **web-only and server-answered** (the
+  `search_ffmpeg_capabilities` pattern in `src/server/v2.js`): the model calls it,
+  the server runs the search, results go back to the model, which presents them and
+  then calls the client-executed `youtube_soundtrack` with the picked result's
+  `url` or `videoId`. It is offered for video/audio chats, never for photos.
+- The same core backs `GET /api/youtube/search?q=...` (session auth +
+  `apiLimiter`; not inference-gated), answering `{ results }`.
+- Provider: **YouTube Data API v3** — `search.list` (100 quota units) plus one
+  `videos.list?part=contentDetails` call (1 unit) for durations, so the chat can
+  judge the 10-minute cap before picking. Results are trimmed to
+  `{ videoId, title, channel, durationSeconds, thumbnail, url }`, at most 8.
+- The key comes from the **`YOUTUBE_API_KEY`** env var (service env, never in the
+  repo). Without it, search is off: the tool/route fail with
+  `503 youtube_search_not_configured` and the chat guidance falls back to asking
+  for a pasted link. Other failures: `400 invalid_youtube_query`,
+  `502 youtube_search_failed`.
+
+## Why there is no browser-side ("user IP") fetch
+
+Investigated 2026-12-16, after the datacenter-IP bot wall below. The idea: resolve
+and download from the user's browser, whose residential IP YouTube does not wall.
+It does not work from a web page, and no client fetch ships:
+
+- The browser cannot mint stream URLs itself: YouTube's Innertube/player endpoints
+  send no CORS headers, and googlevideo URLs are bound to the requesting IP, so a
+  URL minted from any other IP is useless in the browser.
+- Public resolver instances (Piped, Invidious, cobalt) are **not** the user's IP —
+  they are other datacenter servers, and YouTube walls them for the same videos it
+  walls this server. Measured the same day: every Beethoven candidate the
+  production server refused (502 sign-in check) was also LOGIN_REQUIRED on all six
+  responsive Piped instances and unusable via Invidious (one API instance left,
+  403) and cobalt (community instances unreachable; the official API requires
+  JWT auth). The one video that worked everywhere (`dQw4w9WgXcQ`) also works via
+  the server — the demonstrated fetchable set of the public resolvers is
+  identical to the server's, so routing through them would add a third-party
+  dependency for no gain.
+- The wall is IP reputation, not extraction software: from a clean egress IP,
+  yt-dlp fetched a server-refused video end to end the same day (478 s AAC).
+  A true user-IP path would need the user's own machine to run the extraction
+  (a native helper/extension), which is out of scope for the web editor.
 
 ## Extraction and cache
 

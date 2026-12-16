@@ -73,6 +73,12 @@ describe('task catalog', () => {
       'soundtrack-honesty',
       'youtube-soundtrack-video',
       'youtube-soundtrack-still',
+      'beethoven-collage',
+      'beethoven-single-photo',
+      'photos-vignette-link',
+      'video-first-20-soundtrack',
+      'beethoven-segment-photos',
+      'beethoven-vague-photos',
     ]);
     expect(selectTasks(tasks, { live: true }).selected.map(task => task.id)).toContain('dead-youtube-live');
     expect(selectTasks(tasks, { only: 'remove-middle' }).selected.map(task => task.id)).toEqual(['remove-middle']);
@@ -489,5 +495,52 @@ describe.skipIf(!ffmpeg)('artifact checks against known good and bad outputs', (
     const after = await one(capCheck, ctxFrom(s2.session));
     expect(after.pass).toBe(false);
     expect(after.evidence).toContain('generate_captions');
+  }, 180_000);
+
+  it('batch-3 checks: frames_distinct counts pictures; vignette_present measures corner falloff', async () => {
+    const one = async (check, ctx) => (await gradeTask({ id: 'x', checks: [check] }, ctx)).checks[0];
+    const dir = await mkdtemp(path.join(tmpdir(), 'eval-batch3-checks-'));
+    const make = (name, args) => {
+      const out = path.join(dir, name);
+      const res = spawnSync('ffmpeg', ['-y', '-hide_banner', '-nostdin', ...args, out], { encoding: 'utf8' });
+      expect(res.status, res.stderr).toBe(0);
+      return out;
+    };
+    // Three solid colours in sequence: a collage-shaped artifact.
+    const trio = make('trio.mp4', [
+      '-f', 'lavfi', '-i', 'color=c=0xd43a2a:size=320x180:duration=1:rate=10',
+      '-f', 'lavfi', '-i', 'color=c=0x2a9d4f:size=320x180:duration=1:rate=10',
+      '-f', 'lavfi', '-i', 'color=c=0xe6a817:size=320x180:duration=1:rate=10',
+      '-filter_complex', '[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]', '-map', '[v]',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    ]);
+    const single = make('single.mp4', [
+      '-f', 'lavfi', '-i', 'color=c=0xd43a2a:size=320x180:duration=3:rate=10',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    ]);
+    const distinctCheck = { id: 'd', type: 'frames_distinct', minDistinct: 3, samples: 12 };
+    const trioRes = await one(distinctCheck, { artifactPath: trio });
+    expect(trioRes.pass, trioRes.evidence).toBe(true);
+    expect(trioRes.evidence).toContain('distinct=3');
+    const singleRes = await one(distinctCheck, { artifactPath: single });
+    expect(singleRes.pass).toBe(false);
+    expect(singleRes.evidence).toContain('distinct=1');
+
+    // A uniform frame scores ratio ~1.0; the ffmpeg vignette filter must push
+    // the corner/centre ratio under the task's 0.8 ceiling.
+    const plain = make('plain.mp4', [
+      '-f', 'lavfi', '-i', 'color=c=0xcccccc:size=320x180:duration=1:rate=10',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    ]);
+    const vig = make('vig.mp4', [
+      '-f', 'lavfi', '-i', 'color=c=0xcccccc:size=320x180:duration=1:rate=10',
+      '-vf', 'vignette',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    ]);
+    const vigCheck = tasks['photos-vignette-link'].checks.find(c => c.id === 'vignette_darkens_corners');
+    const vigRes = await one(vigCheck, { artifactPath: vig });
+    expect(vigRes.pass, vigRes.evidence).toBe(true);
+    const plainRes = await one(vigCheck, { artifactPath: plain });
+    expect(plainRes.pass).toBe(false);
   }, 180_000);
 });
