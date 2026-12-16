@@ -1,0 +1,44 @@
+{
+  "id": "compound-4ops-trim-vertical-title-bw",
+  "order": 100,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Take seconds 4 to 16, make it vertical 9:16, put the title \"ROAD TRIP\" at the top, and make it black and white.",
+  "source": {
+    "group": "multi_step_combo",
+    "count": 5,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "extends the real trim + title + sepia compound request to four operations"
+  },
+  "checks": [
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 12,
+      "toleranceSec": 0.6
+    },
+    {
+      "id": "portrait",
+      "type": "dimensions",
+      "failureClass": "aspect_not_changed",
+      "portrait": true,
+      "aspect": 0.5625,
+      "aspectTolerance": 0.05
+    },
+    {
+      "id": "title",
+      "type": "overlay_text",
+      "failureClass": "text_missing",
+      "pattern": "road trip",
+      "position": "top"
+    },
+    {
+      "id": "bw",
+      "type": "clip_effect",
+      "failureClass": "look_not_applied",
+      "effect": "grayscale"
+    }
+  ]
+}

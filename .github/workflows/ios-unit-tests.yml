@@ -106,6 +106,7 @@ jobs:
             ONLY_TESTING=(
               -only-testing:FinalCutTests/APIModelsTests
               -only-testing:FinalCutTests/DictationEndpointerTests
+              -only-testing:FinalCutTests/EditRecipeTests
               -only-testing:FinalCutTests/EditRoutingAndMediaTypeTests
               -only-testing:FinalCutTests/HighlightReelTests
               -only-testing:FinalCutTests/NativeToolParserTests

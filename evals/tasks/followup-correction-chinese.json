@@ -1,0 +1,39 @@
+{
+  "id": "followup-correction-chinese",
+  "order": 108,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "I mean add the Chinese translations as captions on the video.",
+  "source": {
+    "group": "captions_translated",
+    "count": 77,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "real correction after the agent printed translations instead of adding captions"
+  },
+  "checks": [
+    {
+      "id": "captions_zh",
+      "type": "captions_state",
+      "failureClass": "wrong_caption_language",
+      "language": "zh"
+    },
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ],
+  "history": [
+    {
+      "role": "user",
+      "content": "Add Chinese captions translated from what's said in the video."
+    },
+    {
+      "role": "assistant",
+      "content": "Here are the Chinese translations of the speech: ..."
+    }
+  ]
+}

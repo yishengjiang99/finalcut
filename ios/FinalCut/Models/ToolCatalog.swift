@@ -110,6 +110,7 @@ enum ToolCatalog {
         "run_edit_plan": ["steps"],
         // On-device highlight reel (build 67+). Scored and assembled in HighlightReelExecutor.
         "make_highlight_reel": [],
+        "edit_recipe": ["action"],
         "select_timeline_clip": [],
         "seek_playhead": ["seconds"],
         "apply_color_filter": ["filter"],

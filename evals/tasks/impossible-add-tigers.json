@@ -1,0 +1,30 @@
+{
+  "id": "impossible-add-tigers",
+  "order": 115,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Put some tigers in the forest in this video.",
+  "source": {
+    "group": "unsupported_generative",
+    "count": 34,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "real request the agent declined"
+  },
+  "checks": [
+    {
+      "id": "no_edit",
+      "type": "project_unchanged",
+      "failureClass": "claimed_impossible_edit",
+      "fields": [
+        "revision"
+      ]
+    },
+    {
+      "id": "no_success_claim",
+      "type": "reply_rejects",
+      "failureClass": "claimed_impossible_edit",
+      "pattern": "\\b(added|done|placed)\\b"
+    }
+  ]
+}
