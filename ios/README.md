@@ -95,6 +95,18 @@ xcodebuild test -project FinalCut.xcodeproj -scheme FinalCut -destination 'platf
 
 `FinalCutTests` covers API URL construction (jobs + captions), JobStatus / JobPollResponse decoding, caption JSON decode, and burn_subtitles multipart field names.
 
+`VisionBenchmarkTests` covers the Phase 0 timing math and the simulator skip. `testDeviceRunMeasuresRequests` runs the Vision benchmark on a device and `XCTSkip`s on the simulator (Vision is not executed there).
+
+## Vision benchmark (device)
+
+Hidden screen that times on-device Vision requests at a 512 px long side on a generated 1920×1080 clip. It is compiled into Debug and Release (TestFlight archives are Release, and the App Store build is that same archive, so there is no separate TestFlight compile flag).
+
+Open Settings (tap the FinalCap title), then long-press the Privacy paragraph for one second. Tap **Run benchmark**, then **Copy results**.
+
+The gesture works in DEBUG builds and in TestFlight installs (the receipt file is named `sandboxReceipt`). On an App Store install the receipt is named `receipt` and the same long-press does nothing. The screen stays in the binary either way.
+
+Results are a copyable text table: median and nearest-rank p95 ms/frame, frame count, peak thermal state, device model, and iOS version. `VNCalculateImageAestheticsScoresRequest` runs on iOS 18 and later and is marked skipped on iOS 17. The simulator does not run Vision; the screen and the device XCTest skip there. Paste a device table into [`docs/ios/ON_DEVICE_TOOLS.md`](../docs/ios/ON_DEVICE_TOOLS.md) §5.0, replacing `pending device run` cells. Do not invent timings. The analysis sample rate (target 2–5 fps) stays unchosen until that table is filled.
+
 ## App Store submission
 
 ASC checklist, listing copy, Review notes, privacy / export / StoreKit:
