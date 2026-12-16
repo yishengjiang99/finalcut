@@ -111,7 +111,7 @@ enum ToolCatalog {
         "set_project_canvas": ["width", "height"],
         "batch_timeline_edits": ["operations"],
         "run_edit_plan": ["steps"],
-        // On-device highlight reel (build 67+). Scored and assembled in HighlightReelExecutor.
+        // On-device highlight reel (build 70+). Scored and assembled in HighlightReelExecutor.
         "make_highlight_reel": [],
         "edit_recipe": ["action"],
         "select_timeline_clip": [],

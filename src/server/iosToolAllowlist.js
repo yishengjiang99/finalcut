@@ -122,10 +122,10 @@ export { REFRAME_MIN_BUILD };
  * First FinalCap-iOS build whose chat executor runs make_highlight_reel:
  * on-device scoring (motion, faces, audio energy, scene changes, plus a
  * stored media index when analyze_media has one) assembled as one
- * run_edit_plan undo. The next TestFlight is 67. Builds through 66 are
- * not offered the tool.
+ * run_edit_plan undo. TestFlight 67 and 68 shipped without it, and 69 is
+ * building from main without it. Builds through 69 are not offered the tool.
  */
-export const HIGHLIGHT_REEL_MIN_BUILD = 67;
+export const HIGHLIGHT_REEL_MIN_BUILD = 70;
 
 /**
  * First FinalCap-iOS build whose chat can save and apply edit recipes

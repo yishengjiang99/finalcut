@@ -1,4 +1,4 @@
-// Highlight reel (FinalCap iOS build 67+).
+// Highlight reel (FinalCap iOS build 70+).
 //
 // The model calls make_highlight_reel once. The device scores the footage
 // (motion, faces, audio energy, scene changes; a media index from
