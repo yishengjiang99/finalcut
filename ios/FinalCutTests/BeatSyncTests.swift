@@ -49,7 +49,9 @@ final class BeatSyncTests: XCTestCase {
             for sample in 0..<burst {
                 let at = start + sample
                 guard at < samples.count else { break }
-                samples[at] = sin(2 * .pi * 1_000 * Double(sample) / sampleRate) * 0.9
+                let phase = Double(sample) / sampleRate
+                let tone = sin(2 * Double.pi * 1_000 * phase)
+                samples[at] = Float(tone * 0.9)
             }
         }
         return samples
