@@ -415,16 +415,26 @@ describe.skipIf(!ffmpeg)('artifact checks against known good and bad outputs', (
     expect(br.pass, br.evidence).toBe(true);
   }, 300_000);
 
-  it('web edits with no target reach every clip; sketch is not black and white', async () => {
+  it('untargeted apply_edits stays on the open clip; sketch is not black and white', async () => {
     const task = tasks['vintage-grain-project'];
+    // Correct: apply_effect with a project target reaches every clip.
     const web = await sessionFor(manifest, { ...task, surface: 'web' });
-    const res = await executeTool(web.session, {
+    for (const filter of ['vintage', 'warm']) {
+      const res = await executeTool(web.session, { name: 'apply_effect', args: { target: { project: true }, effect: 'color_filter', params: { filter } } });
+      expect(res.ok, res.message).toBe(true);
+    }
+    const grade = await gradeTask(task, ctxFrom(web.session, { beforeProject: web.beforeProject }));
+    for (const check of grade.checks) expect(check.pass, check.id + ' ' + check.evidence).toBe(true);
+
+    // Known bad: apply_edits with no target edits only the open clip.
+    const open = await sessionFor(manifest, { ...task, surface: 'web' });
+    const res = await executeTool(open.session, {
       name: 'apply_edits',
       args: { edits: [{ op: 'apply_color_filter', filter: 'vintage', intensity: 0.8 }, { op: 'apply_color_filter', filter: 'warm', intensity: 0.5 }] },
     });
     expect(res.ok, res.message).toBe(true);
-    const grade = await gradeTask(task, ctxFrom(web.session, { beforeProject: web.beforeProject }));
-    for (const check of grade.checks) expect(check.pass, check.id + ' ' + check.evidence).toBe(true);
+    const openGrade = await gradeTask(task, ctxFrom(open.session, { beforeProject: open.beforeProject }));
+    expect(openGrade.checks.find(c => c.id === 'clipA_changed').pass).toBe(false);
 
     // Known bad: on iOS an untargeted edit stays on the open clip only.
     const ios = await sessionFor(manifest, { ...task, surface: 'ios' });
