@@ -16,7 +16,7 @@ struct EditRecipeStep: Codable, Equatable, Sendable {
     var arguments: [String: JSONValue]
 }
 
-enum EditRecipeError: Equatable {
+enum EditRecipeError: Error, Equatable {
     case invalidName
     case nothingToSave
     case notFound
