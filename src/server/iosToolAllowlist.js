@@ -115,6 +115,14 @@ export const EDIT_PLAN_MIN_BUILD = 66;
  */
 export const MEDIA_ANALYSIS_MIN_BUILD = 67;
 
+/**
+ * First FinalCap-iOS build whose chat can save and apply edit recipes
+ * (`edit_recipe`). A recipe is the last on-device edit or run_edit_plan with
+ * clip targets and time ranges removed. Applying one runs as one undo.
+ * Same TestFlight build as media analysis (67).
+ */
+export const EDIT_RECIPE_MIN_BUILD = 67;
+
 /** Inclusive range that ends the build before the effect registry ships. */
 const untilEffectRegistry = (minBuild) => Object.freeze({ minBuild, maxBuild: EFFECT_REGISTRY_MIN_BUILD - 1 });
 
@@ -220,6 +228,8 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   // Read-only media index: analyze once, then search evidence. See mediaAnalysisTools.js.
   analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
+  // Saved looks: last on-device edit or plan, with targets and ranges removed.
+  edit_recipe: EDIT_RECIPE_MIN_BUILD,
   // Cloud jobs on the shipped TestFlight binaries (62, and 63 in flight).
   // Build RUN_FILTER_GRAPH_MIN_BUILD runs these as run_filter_graph recipes instead.
   stabilize_video: { minBuild: CLOUD_MEDIA_EDITS_MIN_BUILD, maxBuild: RUN_FILTER_GRAPH_MIN_BUILD - 1 },
