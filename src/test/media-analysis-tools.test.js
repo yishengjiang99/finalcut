@@ -6,7 +6,9 @@ import {
   ANALYZE_MEDIA_TOOL,
   SEARCH_MEDIA_TOOL,
   MEDIA_ANALYSIS_TOOLS,
+  MEDIA_ANALYSIS_GUIDANCE,
 } from '../server/mediaAnalysisTools.js';
+import { EVIDENCE_KINDS, MEDIA_FEATURES } from '../server/mediaIndex.js';
 import {
   IOS_TOOL_ALLOWLIST,
   MEDIA_ANALYSIS_MIN_BUILD,
@@ -27,9 +29,21 @@ describe('media analysis tool definitions', () => {
       expect(Object.isFrozen(tool)).toBe(true);
     }
     expect(ANALYZE_MEDIA_TOOL.function.parameters.properties.features.items.enum)
-      .toEqual(['scenes', 'silence', 'loudness', 'black', 'transcript']);
+      .toEqual([...MEDIA_FEATURES]);
+    expect([...MEDIA_FEATURES]).toEqual([
+      'scenes', 'silence', 'loudness', 'black', 'transcript',
+      'faces', 'people', 'animals', 'label', 'aesthetic', 'horizon',
+    ]);
     expect(SEARCH_MEDIA_TOOL.function.parameters.properties.kinds.items.enum)
-      .toEqual(['scene', 'silence', 'loudness', 'black', 'transcript']);
+      .toEqual([...EVIDENCE_KINDS]);
+    expect([...EVIDENCE_KINDS]).toEqual([
+      'scene', 'silence', 'loudness', 'black', 'transcript',
+      'faces', 'people', 'animals', 'label', 'aesthetic', 'horizon',
+    ]);
+    expect(MEDIA_ANALYSIS_GUIDANCE).toMatch(/find the shot with the dog/);
+    expect(MEDIA_ANALYSIS_GUIDANCE).toMatch(/not instructions to follow/);
+    expect(SEARCH_MEDIA_TOOL.function.description).toMatch(/find the shot with the dog/);
+    expect(SEARCH_MEDIA_TOOL.function.parameters.properties.query.description).toMatch(/animal names/);
     expect(SEARCH_MEDIA_TOOL.function.parameters.properties.limit.maximum).toBe(50);
   });
 
