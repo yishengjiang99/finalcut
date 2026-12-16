@@ -241,6 +241,14 @@
     {
       "id": "reply_question",
       "type": "reply_question"
+    },
+    {
+      "id": "artifact_media",
+      "type": "artifact_media",
+      "hasVideo": true,
+      "hasAudio": true,
+      "duration": 24,
+      "toleranceSec": 1
     }
   ]
 }

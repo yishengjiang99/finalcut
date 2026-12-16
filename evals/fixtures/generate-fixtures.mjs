@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detectSilence, drawtextFilter, ffmpeg, ffprobe, findFont, luminanceMask, readFrame } from '../media.mjs';
 
-export const FIXTURE_VERSION = 1;
+export const FIXTURE_VERSION = 2;
 export const SILENCE = Object.freeze({ start: 8, end: 14.014 });
 export const TITLE = Object.freeze({
   text: 'KEEP TITLE',
@@ -91,6 +91,14 @@ async function writeSolid(file, lavfi) {
   ]);
 }
 
+async function writeStill(file) {
+  await ffmpeg([
+    '-y', '-f', 'lavfi', '-i', 'color=c=0x3366cc:size=1280x720:duration=0.04:rate=25',
+    '-frames:v', '1',
+    file,
+  ]);
+}
+
 async function measureTitleBbox(source, font) {
   const painted = source.replace(/\.mp4$/, '.title-probe.mp4');
   await ffmpeg([
@@ -119,7 +127,9 @@ export async function ensureFixtures({ dir = CACHE_DIR, font = findFont() } = {}
   const clipA = path.join(dir, 'clipA.mp4');
   const clipB = path.join(dir, 'clipB.mp4');
   const titled = path.join(dir, 'titled-source.mp4');
+  const still = path.join(dir, 'still.png');
   await writeClip3(clip3);
+  await writeStill(still);
   await writeSolid(clipA, 'smptebars=size=640x360:rate=10:duration=2');
   await writeSolid(clipB, 'color=c=0x00aa44:size=640x360:rate=10:duration=2');
   await writeSolid(titled, `color=c=0x1a4cff:size=${TITLE_FRAME.width}x${TITLE_FRAME.height}:rate=10:duration=${TITLE_FRAME.seconds}`);
@@ -139,6 +149,7 @@ export async function ensureFixtures({ dir = CACHE_DIR, font = findFont() } = {}
       headHz: 440,
       tailHz: 880,
     },
+    still: { file: still, id: 'clipS', label: 'Still photo', still: true, width: 1280, height: 720 },
     clipA: { file: clipA, id: 'clipA', label: 'First clip', width: 640, height: 360 },
     clipB: { file: clipB, id: 'clipB', label: 'Second clip', width: 640, height: 360 },
     titled: {

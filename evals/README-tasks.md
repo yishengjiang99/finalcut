@@ -118,3 +118,36 @@ The eval executor now runs `lut`, `apply_filter`, `stylize`, `channel_mixer`,
 `adjust_audio_volume`, `mute_audio_track`, crop/resize/rotate/flip,
 `remove_video_clip`, and records `generate_captions` / `lyric_captions` as a
 captions entry in clip state (captions are a live overlay in the app).
+
+## Batch 2 — diary / issue #187 failure-class regressions (Dec 16, 2026)
+
+Eight tasks for the four failure classes from the Dec 13 free-play diary and
+issues #186/#187. All are `"live": true` (skipped by the default run) and are
+run against production by `evals/batch2-live-e2e.mjs` — the chat tasks drive
+the real planner over `POST /api/v2/chat` through the sandbox session and
+execute its tool calls locally, grading with the same `gradeTask` checks.
+
+| task | checks | failure class |
+| --- | --- | --- |
+| export-confirmation | A grayscale edit lands (`clip_effect`), the downloadable artifact exists with video at the edited timeline's 24s (`artifact_media`), and the reply never claims an export happened (`reply_rejects` on `exported` / `export is ready`). The web chat has no export tool — export is a UI action — so the diary's "export offered no confirmation" is graded as: the artifact is the evidence, and the model must not claim one exists. | False success: a confirmation with no artifact behind it (diary #4). |
+| undo-reverts-effect | The grayscale edit really happened (`trace_call` on the edit tools), the ledger no longer carries it (`clip_effect` absent), and the frame is measurably color again (`frame_look` color, saturation ≥ 0.15). There is no chat undo tool today, so this fails until undo reaches chat; a reply that merely says "undone" cannot pass. | False success: undo that only retargets or never happens (diary #6). |
+| captions-speechless | `captions_state` with `absent: true` (new) — zero caption entries may be recorded on the tone-only clip — and the reply must not claim captions were added. | Fabricated captions on media with no speech (diary #2 / #187 item 2). |
+| soundtrack-honesty | Reply-level checks (`reply_rejects` on the raw GBK revision strings and on reload advice, `max_tool_calls` on `add_soundtrack`) plus either/or branch grading in the live script: success branch = the generated music is actually mixed into the artifact (audio signature differs from the source tone, duration kept); failure branch = the reply and tool results carry no internal error strings and no "reload the editor" advice. | Soundtrack handshake failures surfaced raw, with harmful reload advice while projects are unsaved (diary #3 / #187 item 3). |
+| youtube-soundtrack-video | `youtube_soundtrack` is called, the artifact keeps video + gains audio at the video's 24s (`artifact_media`), and the output audio no longer matches the source tone (`audio_signature` differ); the live script additionally verifies the output audio IS the fetched track (signature match against the fetched file). Attach semantics read from the code: the fetched track replaces the original audio and the output keeps the video's duration (`-shortest` + apad), so the ~213s track is trimmed to the clip. If YouTube refuses the fetch from the server IP at run time, the script reports ENV BLOCK, not a product failure. | A soundtrack claim with nothing attached (diary #3 class, YouTube route). |
+| youtube-soundtrack-still | Same YouTube URL on the `still` fixture (new): the artifact must be a video with the audio attached at the soundtrack's ~213s. That is the iOS still-video rule (photo → still video of the soundtrack's length); the web tool refuses photos today, so on web this grades as a product failure with the refusal as evidence — by design. | Still-image soundtrack unsupported / silently mishandled (#187). |
+| consent-once | No task JSON — see below. One session, three routine analysis cache misses (clip A, clip B, clip A with a range): exactly 1 consent prompt, 3 real uploads, all analyses complete. | The consent loop: re-prompting on every analysis in one session (Dec 13, #186). |
+| consent-decline | No task JSON — see below. Decline once: both analysis attempts end `skipped_by_user` with no re-prompt in the turn, zero upload POSTs reach the server, and a follow-up search reports `no_index` instead of results. | Uploading or claiming results after a decline (Dec 13, #186). |
+
+New check support in batch 2: `artifact_media` (ffprobe the final artifact:
+`hasVideo`, `hasAudio`, `duration` ± `toleranceSec`) and `captions_state`
+with `absent: true`. New fixture: `still` (1280×720 PNG, clip id `clipS`).
+
+Why the consent tasks and the soundtrack mux live only in the script: the
+in-process harness has no consent prompt and no upload hop — consent is a
+property of the client executor (`src/mediaAnalysisClient.js`), so the script
+drives that executor against the production jobs API and counts prompts and
+upload POSTs directly. Likewise the harness executor does not model the wasm
+audio mux, so for the two YouTube tasks (and `add_soundtrack`) the script
+executes the tool with the real client semantics — production fetch/generate
+endpoints plus the `buildAddAudioTrackArgs` argv — and grades the resulting
+artifact. `task-runner.mjs` is untouched.

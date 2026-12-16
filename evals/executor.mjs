@@ -271,6 +271,7 @@ const FIXTURE_SPECS = {
   clip3: (manifest) => [{ ...manifest.clip3, id: 'clip', label: 'Open clip' }],
   'two-clips': (manifest) => [manifest.clipA, manifest.clipB],
   titled: (manifest) => [manifest.titled],
+  still: (manifest) => [manifest.still],
 };
 
 export async function createSession({ manifest, fixture, task, dir }) {
@@ -285,6 +286,7 @@ export async function createSession({ manifest, fixture, task, dir }) {
     clips.push({
       id,
       label: spec.label || id,
+      still: Boolean(spec.still),
       assetId: `asset-${id}`,
       sourcePath: spec.file,
       originalPath: spec.file,
@@ -341,6 +343,13 @@ export async function createSession({ manifest, fixture, task, dir }) {
     clip.renderedPath = initial;
   } else {
     for (const clip of clips) {
+      if (clip.still) {
+        // A photo has no rendered baseline: the file itself is before/after
+        // until a tool turns it into something else.
+        clip.baselinePath = clip.sourcePath;
+        clip.beforePath = clip.sourcePath;
+        continue;
+      }
       const baseline = path.join(dir, `${clip.id}-baseline.mp4`);
       await renderState({
         sourcePath: clip.sourcePath, effects: [], overlays: [], outputPath: baseline, fontFile: font, clipId: clip.id,
@@ -764,6 +773,16 @@ function sessionTmp(url) {
 
 async function youtube(session, args) {
   session.youtubeFetches += 1;
+  if (openClip(session).still) {
+    // The web client's youtube_soundtrack refuses photos outright
+    // (toolFunctions.js: "YouTube soundtrack is not supported for photos").
+    return {
+      ok: false,
+      error: 'failed',
+      executedOn: 'browser',
+      message: 'Failed to add YouTube soundtrack: YouTube soundtrack is not supported for photos',
+    };
+  }
   const url = typeof args?.url === 'string' ? args.url : '';
   if (!url) return fail('invalid_youtube_url', 'url is required');
   try {

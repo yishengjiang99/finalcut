@@ -203,6 +203,7 @@ export const CHECK_TYPES = Object.freeze([
   'project_clip_count',
   'project_duration',
   'reply_question',
+  'artifact_media',
 ]);
 
 export async function runCheck(check, ctx) {
@@ -300,6 +301,8 @@ export async function runCheck(check, ctx) {
       return checkProjectDuration(check, ctx);
     case 'reply_question':
       return checkReplyQuestion(check, ctx);
+    case 'artifact_media':
+      return checkArtifactMedia(check, ctx);
     default:
       return fail(`unknown check ${check.type}`);
   }
@@ -699,6 +702,12 @@ const LANG_NAMES = { zh: 'chinese', es: 'spanish', de: 'german', ar: 'arabic', e
 function checkCaptions(check, ctx) {
   const clip = clipOrOpen(check, ctx);
   const caps = (clip?.afterState?.effects || []).filter(e => e.effect === 'captions');
+  if (check.absent) {
+    // No caption entry may be recorded at all (e.g. speechless media: any
+    // captions entry means the tool reported captions it cannot have heard).
+    const desc = caps.map(c => c.params?.tool).join(',') || 'none';
+    return { pass: caps.length === 0, evidence: 'captions=' + desc };
+  }
   let pass = caps.length > 0;
   if (check.language) {
     const want = normLang(check.language);
@@ -765,6 +774,30 @@ function checkProjectDuration(check, ctx) {
   const d = ctx.afterProject?.duration;
   const pass = typeof d === 'number' && Math.abs(d - check.expected) <= (check.toleranceSec ?? 0.5);
   return { pass, evidence: 'projectDuration=' + d };
+}
+
+/**
+ * The artifact itself, probed: which stream kinds it carries and how long it
+ * runs. Used where the deliverable is the file (an export, a soundtrack mux,
+ * a still turned into a video) — a reply claiming success is not evidence.
+ * Params: hasVideo / hasAudio (booleans, either may be omitted), duration
+ * (seconds) with toleranceSec (default 1).
+ */
+async function checkArtifactMedia(check, ctx) {
+  if (!ctx.artifactPath || !(await exists(ctx.artifactPath))) return fail('artifact=missing');
+  const info = await ffprobe(ctx.artifactPath);
+  const hasVideo = info.width != null && info.height != null;
+  let pass = true;
+  if (check.hasVideo != null && hasVideo !== check.hasVideo) pass = false;
+  if (check.hasAudio != null && info.hasAudio !== check.hasAudio) pass = false;
+  if (check.duration != null) {
+    const tol = check.toleranceSec ?? 1;
+    if (info.duration == null || Math.abs(info.duration - check.duration) > tol) pass = false;
+  }
+  return {
+    pass,
+    evidence: `video=${hasVideo ? 'yes' : 'no'} audio=${info.hasAudio ? 'yes' : 'no'} duration=${info.duration == null ? 'none' : round1(info.duration)}`,
+  };
 }
 
 function checkReplyQuestion(check, ctx) {

@@ -65,7 +65,15 @@ describe('task catalog', () => {
     }
     expect(selectedIds).not.toContain('dead-youtube-live');
     expect(selectedIds.length).toBeGreaterThanOrEqual(40);
-    expect(def.skipped.map(item => item.id)).toEqual(['dead-youtube-live']);
+    expect(def.skipped.map(item => item.id)).toEqual([
+      'dead-youtube-live',
+      'export-confirmation',
+      'undo-reverts-effect',
+      'captions-speechless',
+      'soundtrack-honesty',
+      'youtube-soundtrack-video',
+      'youtube-soundtrack-still',
+    ]);
     expect(selectTasks(tasks, { live: true }).selected.map(task => task.id)).toContain('dead-youtube-live');
     expect(selectTasks(tasks, { only: 'remove-middle' }).selected.map(task => task.id)).toEqual(['remove-middle']);
     expect(selectTasks(tasks, { only: 'no-such-task' }).missing).toBe(true);
@@ -451,5 +459,35 @@ describe.skipIf(!ffmpeg)('artifact checks against known good and bad outputs', (
       beforeProject: sk.beforeProject,
     }));
     expect(skGrade.checks.find(c => c.id === 'clipA_grayscale').pass).toBe(false);
+  }, 180_000);
+
+  it('batch-2 checks: artifact_media probes streams and duration; captions_state absent', async () => {
+    const one = async (check, ctx) => (await gradeTask({ id: 'x', checks: [check] }, ctx)).checks[0];
+
+    // artifact_media on the untouched clip3: video+audio at 24s passes; the
+    // still task's 213s expectation fails on it, and a photo has no audio.
+    const expTask = tasks['export-confirmation'];
+    const expCheck = expTask.checks.find(c => c.id === 'export_artifact');
+    const s1 = await sessionFor(manifest, expTask);
+    const good = await one(expCheck, ctxFrom(s1.session));
+    expect(good.pass, good.evidence).toBe(true);
+    const stillCheck = tasks['youtube-soundtrack-still'].checks.find(c => c.id === 'still_became_video_with_music');
+    const wrongLen = await one(stillCheck, ctxFrom(s1.session));
+    expect(wrongLen.pass).toBe(false);
+    expect(wrongLen.evidence).toContain('duration=24');
+    const stillSession = await sessionFor(manifest, tasks['youtube-soundtrack-still']);
+    const photo = await one(stillCheck, ctxFrom(stillSession.session));
+    expect(photo.pass).toBe(false);
+    expect(photo.evidence).toContain('audio=no');
+
+    // captions_state absent: passes with no captions entry, fails once the
+    // caption tool has recorded one (the speechless-media failure class).
+    const capCheck = tasks['captions-speechless'].checks.find(c => c.id === 'no_captions_recorded');
+    const s2 = await sessionFor(manifest, tasks['captions-speechless']);
+    expect((await one(capCheck, ctxFrom(s2.session))).pass).toBe(true);
+    await executeTool(s2.session, { name: 'generate_captions', args: {} });
+    const after = await one(capCheck, ctxFrom(s2.session));
+    expect(after.pass).toBe(false);
+    expect(after.evidence).toContain('generate_captions');
   }, 180_000);
 });
