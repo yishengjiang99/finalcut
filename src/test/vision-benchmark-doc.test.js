@@ -1,6 +1,8 @@
 // @vitest-environment node
 // Phase 0 records no timings until a device run. This locks the skeleton so a
 // later edit cannot fill §5.0 with estimated milliseconds.
+// When a device table is pasted over those cells, update this assertion in the
+// same commit. Leaving it as-is will fail once the cells are no longer pending.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 

@@ -262,6 +262,12 @@ enum VisionBenchmark {
         var decodedHeight: Int
     }
 
+    /// Not `Result`: its failure type must conform to `Error`, and these details are plain strings.
+    private enum ClipLoad {
+        case ready(Prepared)
+        case failed(String)
+    }
+
     private final class CancelFlag: @unchecked Sendable {
         private let lock = NSLock()
         private var value = false
@@ -319,11 +325,11 @@ enum VisionBenchmark {
         notify("Preparing 1080p clip")
         let prepared = await loadFrames(flag: flag, notify: notify)
         switch prepared {
-        case .failure(let message) where message == cancelledDetail:
+        case .failed(let message) where message == cancelledDetail:
             return uniformReport(env: env, outcome: .skipped(cancelledDetail), thermalAtStart: thermalStateName(startThermal), peak: thermalStateName(peak), frames: 0)
-        case .failure(let message):
+        case .failed(let message):
             return uniformReport(env: env, outcome: .failed(message), thermalAtStart: thermalStateName(startThermal), peak: thermalStateName(peak), frames: 0)
-        case .success(let frames):
+        case .ready(let frames):
             var rows: [VisionBenchmarkRow] = []
             var cancelled = false
             for id in requestIDs {
@@ -529,12 +535,12 @@ enum VisionBenchmark {
 
     // MARK: - Clip
 
-    private static func loadFrames(flag: CancelFlag, notify: @Sendable (String) -> Void) async -> Result<Prepared, String> {
+    private static func loadFrames(flag: CancelFlag, notify: @Sendable (String) -> Void) async -> ClipLoad {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("vision-benchmark-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: url) }
         if let failure = await writeClip(to: url, flag: flag, notify: notify) {
-            return .failure(failure)
+            return .failed(failure)
         }
         notify("Reading frames")
         return await readFrames(from: url, notify: notify)
@@ -606,11 +612,11 @@ enum VisionBenchmark {
         return box.composited(over: ground.composited(over: sky)).cropped(to: canvas)
     }
 
-    private static func readFrames(from url: URL, notify: @Sendable (String) -> Void) async -> Result<Prepared, String> {
+    private static func readFrames(from url: URL, notify: @Sendable (String) -> Void) async -> ClipLoad {
         let asset = AVURLAsset(url: url)
         do {
             guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-                return .failure("clip has no video track")
+                return .failed("clip has no video track")
             }
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -618,7 +624,7 @@ enum VisionBenchmark {
             ])
             output.alwaysCopiesSampleData = true
             reader.add(output)
-            guard reader.startReading() else { return .failure("could not read the clip") }
+            guard reader.startReading() else { return .failed("could not read the clip") }
             let context = CIContext(options: [.cacheIntermediates: false])
             var images: [CGImage] = []
             var decodedWidth = 0
@@ -631,23 +637,23 @@ enum VisionBenchmark {
                     decodedWidth = width
                     decodedHeight = height
                 } else if width != decodedWidth || height != decodedHeight {
-                    return .failure("decoded frame size changed")
+                    return .failed("decoded frame size changed")
                 }
                 guard let image = analysisImage(from: buffer, context: context) else {
-                    return .failure("could not scale a frame")
+                    return .failed("could not scale a frame")
                 }
                 images.append(image)
                 notify("Scaled frame \(images.count)/\(frameCount)")
             }
             guard reader.status == .completed || reader.status == .reading || images.count == frameCount else {
-                return .failure("could not read the clip")
+                return .failed("could not read the clip")
             }
             guard images.count == frameCount else {
-                return .failure("decoded \(images.count) of \(frameCount) frames")
+                return .failed("decoded \(images.count) of \(frameCount) frames")
             }
-            return .success(Prepared(images: images, decodedWidth: decodedWidth, decodedHeight: decodedHeight))
+            return .ready(Prepared(images: images, decodedWidth: decodedWidth, decodedHeight: decodedHeight))
         } catch {
-            return .failure(sanitizeDetail(error.localizedDescription))
+            return .failed(sanitizeDetail(error.localizedDescription))
         }
     }
 
