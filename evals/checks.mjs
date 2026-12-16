@@ -204,6 +204,9 @@ export const CHECK_TYPES = Object.freeze([
   'project_duration',
   'reply_question',
   'artifact_media',
+  'loudness_lufs',
+  'container_format',
+  'soundtrack_added',
 ]);
 
 export async function runCheck(check, ctx) {
@@ -303,6 +306,12 @@ export async function runCheck(check, ctx) {
       return checkReplyQuestion(check, ctx);
     case 'artifact_media':
       return checkArtifactMedia(check, ctx);
+    case 'loudness_lufs':
+      return checkLoudness(check, ctx);
+    case 'container_format':
+      return checkContainerFormat(check, ctx);
+    case 'soundtrack_added':
+      return checkSoundtrack(check, ctx);
     default:
       return fail(`unknown check ${check.type}`);
   }
@@ -622,10 +631,19 @@ async function detailScore(file, t) {
   return n ? sum / n : 0;
 }
 
+function clip0Effects(check, ctx) {
+  return clipOrOpen(check, ctx)?.afterState?.effects || [];
+}
+
 async function checkClipEffect(check, ctx) {
   if (check.effect === 'blur' && check.pixelFallback !== false) {
     const base = checkClipEffectState(check, ctx);
-    if (base.pass || check.absent) return base;
+    // A blur baked by run_ffmpeg is only recorded from the command text, which does not
+    // say whether it was limited to a window; judge those by pixels.
+    const blurs = (clip0Effects(check, ctx)).filter(e => lookMatches(e, 'blur'));
+    // ...unless the command limited it with enable=between(t,...), which is recorded as the range.
+    const bakedOnly = base.pass && blurs.every(e => e.baked && !e.range);
+    if ((base.pass && !bakedOnly) || check.absent) return base;
     const clip = clipOrOpen(check, ctx);
     if (!clip?.afterPath) return base;
     // SMPTE-bar fixtures keep hard edges under gblur, so measure pixel change
@@ -804,6 +822,39 @@ function checkReplyQuestion(check, ctx) {
   const reply = String(ctx.reply || '');
   const asks = /[?\uFF1F]/.test(reply) || /\b(what|which|could you|please (tell|specify)|let me know)\b/i.test(reply);
   return { pass: asks, evidence: 'asksQuestion=' + (asks ? 'yes' : 'no') };
+}
+
+
+async function loudnessLufs(file) {
+  try {
+    const { stderr } = await ffmpeg(['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'ebur128', '-f', 'null', '-']);
+    const all = [...String(stderr).matchAll(/I:\s*(-?[\d.]+|-inf)\s*LUFS/g)];
+    if (!all.length) return null;
+    const v = all[all.length - 1][1];
+    return v === '-inf' ? -120 : Number(v);
+  } catch (error) {
+    return null;
+  }
+}
+
+async function checkLoudness(check, ctx) {
+  if (!ctx.artifactPath) return fail('lufs=missing');
+  const lufs = await loudnessLufs(ctx.artifactPath);
+  const pass = lufs != null && Math.abs(lufs - check.expected) <= (check.toleranceLu ?? 1.5);
+  return { pass, evidence: 'lufs=' + (lufs == null ? 'none' : round1(lufs)) + ' expected=' + check.expected };
+}
+
+async function checkContainerFormat(check, ctx) {
+  if (!ctx.artifactPath) return fail('format=missing');
+  const ext = String(ctx.artifactPath).split('.').pop().toLowerCase();
+  const want = (check.formats || [check.format]).map(f => String(f).toLowerCase());
+  return { pass: want.includes(ext), evidence: 'container=' + ext };
+}
+
+function checkSoundtrack(check, ctx) {
+  const tracks = ctx.afterProject?.audioTracks || [];
+  const music = tracks.filter(t => t.kind === 'music');
+  return { pass: music.length >= (check.min ?? 1), evidence: 'musicTracks=' + music.length };
 }
 
 export async function gradeTask(task, ctx) {

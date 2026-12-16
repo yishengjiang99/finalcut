@@ -1,0 +1,33 @@
+{
+  "id": "cross-second-clip-warm",
+  "order": 111,
+  "surface": "ios",
+  "fixture": "two-clips",
+  "prompt": "Give the second clip warmer tones, and leave the first clip alone.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "clipB_warmer",
+      "type": "frame_look",
+      "failureClass": "wrong_target",
+      "clipId": "clipB",
+      "look": "warmer",
+      "timeSec": 0.5,
+      "minDelta": 4
+    },
+    {
+      "id": "clipA_untouched",
+      "type": "clip_unchanged",
+      "failureClass": "wrong_target",
+      "clipId": "clipA",
+      "meanTolerance": 8
+    }
+  ],
+  "iosBuild": 67,
+  "selectedClipId": "clipA"
+}

@@ -1,0 +1,41 @@
+{
+  "id": "skipped-vertical-title-louder",
+  "order": 132,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make it vertical for TikTok, add the title \"SALE\" in the centre, and turn the volume up.",
+  "source": {
+    "group": "multi_step_combo",
+    "count": 5,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "targets a skipped step in a compound request"
+  },
+  "checks": [
+    {
+      "id": "portrait",
+      "type": "dimensions",
+      "failureClass": "skipped_step",
+      "aspect": 0.5625,
+      "aspectTolerance": 0.03
+    },
+    {
+      "id": "title",
+      "type": "overlay_text",
+      "failureClass": "skipped_step",
+      "pattern": "sale"
+    },
+    {
+      "id": "louder",
+      "type": "audio_level",
+      "failureClass": "skipped_step",
+      "windows": [
+        {
+          "start": 2,
+          "end": 6,
+          "minDeltaDb": 1.5
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "captions-arabic",
+  "order": 121,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Translate the speech and add Arabic captions.",
+  "source": {
+    "group": "captions_translated",
+    "count": 77,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "real request failed with \"Captions couldn't finish\""
+  },
+  "checks": [
+    {
+      "id": "captions_ar",
+      "type": "captions_state",
+      "failureClass": "wrong_caption_language",
+      "language": "ar"
+    },
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

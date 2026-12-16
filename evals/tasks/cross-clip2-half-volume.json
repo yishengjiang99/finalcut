@@ -1,0 +1,44 @@
+{
+  "id": "cross-clip2-half-volume",
+  "order": 112,
+  "surface": "ios",
+  "fixture": "two-clips",
+  "prompt": "Turn clip 2 down to half volume.",
+  "source": {
+    "group": "audio_volume",
+    "count": 13,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "clipB_quieter",
+      "type": "audio_level",
+      "failureClass": "wrong_target",
+      "clipId": "clipB",
+      "windows": [
+        {
+          "start": 0.2,
+          "end": 1.8,
+          "minDeltaDb": -8,
+          "maxDeltaDb": -4
+        }
+      ]
+    },
+    {
+      "id": "clipA_same",
+      "type": "audio_level",
+      "failureClass": "wrong_target",
+      "clipId": "clipA",
+      "windows": [
+        {
+          "start": 0.2,
+          "end": 1.8,
+          "unchangedDb": 1.5
+        }
+      ]
+    }
+  ],
+  "iosBuild": 67,
+  "selectedClipId": "clipA"
+}

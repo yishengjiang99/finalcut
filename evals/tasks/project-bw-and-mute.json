@@ -1,0 +1,59 @@
+{
+  "id": "project-bw-and-mute",
+  "order": 110,
+  "surface": "web",
+  "fixture": "two-clips",
+  "prompt": "Make the whole project black and white and mute all the audio.",
+  "source": {
+    "group": "color_look",
+    "count": 58,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "clipA_bw",
+      "type": "frame_look",
+      "failureClass": "partial_project_edit",
+      "clipId": "clipA",
+      "look": "grayscale",
+      "timeSec": 0.5,
+      "maxSaturation": 0.12
+    },
+    {
+      "id": "clipB_bw",
+      "type": "frame_look",
+      "failureClass": "partial_project_edit",
+      "clipId": "clipB",
+      "look": "grayscale",
+      "timeSec": 0.5,
+      "maxSaturation": 0.12
+    },
+    {
+      "id": "clipA_muted",
+      "type": "audio_level",
+      "failureClass": "volume_not_changed",
+      "clipId": "clipA",
+      "windows": [
+        {
+          "start": 0.2,
+          "end": 1.8,
+          "muted": true
+        }
+      ]
+    },
+    {
+      "id": "clipB_muted",
+      "type": "audio_level",
+      "failureClass": "volume_not_changed",
+      "clipId": "clipB",
+      "windows": [
+        {
+          "start": 0.2,
+          "end": 1.8,
+          "muted": true
+        }
+      ]
+    }
+  ]
+}

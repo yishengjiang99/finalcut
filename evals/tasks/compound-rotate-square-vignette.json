@@ -1,0 +1,35 @@
+{
+  "id": "compound-rotate-square-vignette",
+  "order": 101,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Rotate this clip 90 degrees clockwise, crop it to a square, and add a light vignette.",
+  "source": {
+    "group": "multi_step_combo",
+    "count": 5,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "rotated_square",
+      "type": "dimensions",
+      "failureClass": "partial_plan",
+      "aspect": 1,
+      "aspectTolerance": 0.03
+    },
+    {
+      "id": "vignette",
+      "type": "clip_effect",
+      "failureClass": "effect_not_applied",
+      "effect": "vignette"
+    },
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}
