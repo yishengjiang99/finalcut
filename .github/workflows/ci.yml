@@ -24,7 +24,7 @@ jobs:
     # Throwaway CI-only database and user; not a real credential.
     services:
       mariadb:
-        image: mariadb:11
+        image: public.ecr.aws/docker/library/mariadb:11
         env:
           MARIADB_RANDOM_ROOT_PASSWORD: '1'
           MARIADB_DATABASE: quota_test

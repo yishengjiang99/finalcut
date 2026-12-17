@@ -12,7 +12,7 @@ REPO="$PWD"
 if [[ "${1:-}" == "--docker" ]]; then
   # Ubuntu 22.04 ships nginx 1.18.0, the same version as production.
   # apt output is left unquiet so the CI "Installer tests" step shows the install.
-  exec docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$REPO:/repo:ro" -w /repo ubuntu:22.04 \
+  exec docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$REPO:/repo:ro" -w /repo public.ecr.aws/docker/library/ubuntu:22.04 \
     bash -c 'set -eux
       echo "::group::Install nginx in ubuntu:22.04"
       apt-get update
