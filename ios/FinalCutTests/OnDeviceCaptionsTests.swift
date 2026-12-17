@@ -53,10 +53,10 @@ final class OnDeviceCaptionsTests: XCTestCase {
     func testCaptionsFollowLaterTrimAndSpeed() throws {
         let clip = try XCTUnwrap(Bundle.main.url(forResource: "finalcap-test-video", withExtension: "mp4"))
         var stack = EditStack(base: clip, baseCanvas: NativeCanvas(width: 1280, height: 720, duration: 6, isPhoto: false, hasAudio: true))
-        stack.push(EditEntry(tool: "generate_captions", op: .captions([
+        stack.push(EditEntry(tool: "generate_captions", op: .captions(CaptionBurn(cues: [
             CaptionCue(start: 0.5, end: 1.5, text: "one"),
             CaptionCue(start: 3, end: 4, text: "two"),
-        ])))
+        ]))))
         stack.push(EditEntry(tool: "trim_video", op: .trim(start: 2, end: 6)))
         stack.push(EditEntry(tool: "adjust_speed", op: .speed(2)))
         XCTAssertEqual(stack.captionCues, [CaptionCue(start: 0.5, end: 1, text: "two")])
@@ -65,7 +65,7 @@ final class OnDeviceCaptionsTests: XCTestCase {
     func testBurnedInCaptionDrawsAtTheBottomOnlyWhileActive() async throws {
         let clip = try XCTUnwrap(Bundle.main.url(forResource: "finalcap-test-video", withExtension: "mp4"))
         var stack = EditStack(base: clip, baseCanvas: NativeCanvas(width: 1280, height: 720, duration: 6, isPhoto: false, hasAudio: true))
-        stack.push(EditEntry(tool: "generate_captions", op: .captions([CaptionCue(start: 0, end: 3, text: "HELLO FINALCAP")])))
+        stack.push(EditEntry(tool: "generate_captions", op: .captions(CaptionBurn(cues: [CaptionCue(start: 0, end: 3, text: "HELLO FINALCAP")]))))
         let composed = try await NativeComposer.compose(stack)
         let generator = composed.makeImageGenerator()
         let during = try await generator.image(at: CMTime(seconds: 1, preferredTimescale: 600)).image
@@ -102,8 +102,8 @@ final class OnDeviceCaptionsTests: XCTestCase {
         XCTAssertEqual(result.executedOn, .device)
         XCTAssertEqual(result.output?["cues"], .number(2))
         XCTAssertEqual(result.output?["burnedIn"], .bool(true))
-        guard case .captions(let cues)? = model.editStack?.entries.last?.op else { return XCTFail("captions entry") }
-        XCTAssertEqual(cues.count, 2)
+        guard case .captions(let burn)? = model.editStack?.entries.last?.op else { return XCTFail("captions entry") }
+        XCTAssertEqual(burn.cues.count, 2)
         let chips = try XCTUnwrap(model.messages.last?.downloadChips)
         XCTAssertEqual(chips.map(\.label), ["SRT", "VTT"])
         XCTAssertTrue(chips[0].content.contains("Hello world."))
@@ -139,5 +139,157 @@ final class OnDeviceCaptionsTests: XCTestCase {
         XCTAssertEqual(r2.error, "no_speech")
         XCTAssertEqual(silent.messages.last?.content, UXCopy.captionsNoSpeech)
         XCTAssertEqual(silent.editStack?.entries.count, 0)
+    }
+
+    @MainActor
+    func testCaptionsPermissionDeniedAndTooLong() async throws {
+        let clip = try XCTUnwrap(Bundle.main.url(forResource: "finalcap-test-video", withExtension: "mp4"))
+        let denied = EditorViewModel()
+        denied.localVideoURL = clip
+        denied.captioner = StubCaptioner(failure: .notAuthorized)
+        let r1 = await denied.executeToolCall(ClientToolCall(id: "c", name: "generate_captions", arguments: [:]))
+        XCTAssertEqual(r1.error, "speech_permission_denied")
+        XCTAssertEqual(denied.messages.last?.content, UXCopy.captionsPermission)
+        XCTAssertEqual(denied.editStack?.entries.count, 0)
+
+        let long = EditorViewModel()
+        long.localVideoURL = clip
+        long.captioner = StubCaptioner(failure: .tooLong)
+        let r2 = await long.executeToolCall(ClientToolCall(id: "c", name: "generate_captions", arguments: [:]))
+        XCTAssertEqual(r2.error, "audio_too_long")
+        XCTAssertEqual(long.messages.last?.content, UXCopy.captionsTooLong)
+        XCTAssertEqual(long.editStack?.entries.count, 0)
+    }
+
+    @MainActor
+    func testGenerateCaptionsAppliesNamedStyle() async throws {
+        let model = EditorViewModel()
+        model.localVideoURL = try XCTUnwrap(Bundle.main.url(forResource: "finalcap-test-video", withExtension: "mp4"))
+        model.captioner = StubCaptioner(words: words)
+        let result = await model.executeToolCall(ClientToolCall(id: "cap", name: "generate_captions", arguments: [
+            "position": .string("top"),
+            "size": .string("large"),
+        ]))
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(model.editStack?.plainCaptionStyle.placement, .top)
+        XCTAssertEqual(model.editStack?.plainCaptionStyle.sizeScale, 1.4)
+        XCTAssertEqual(result.output?["style"], .string("top, large"))
+    }
+
+    @MainActor
+    func testRestyleKeepsWordsAndClearRemovesThemInOneUndo() async throws {
+        let model = EditorViewModel()
+        model.localVideoURL = try XCTUnwrap(Bundle.main.url(forResource: "finalcap-test-video", withExtension: "mp4"))
+        model.captioner = StubCaptioner(words: words)
+        _ = await model.executeToolCall(ClientToolCall(id: "cap", name: "generate_captions", arguments: [:]))
+        let before = model.editStack?.captionCues
+
+        let restyle = await model.executeToolCall(ClientToolCall(id: "st", name: "style_captions", arguments: [
+            "position": .string("middle"),
+            "size": .string("xl"),
+            "font": .string("Comic Sans"),
+        ]))
+        XCTAssertTrue(restyle.ok)
+        XCTAssertEqual(model.editStack?.captionCues, before)
+        XCTAssertEqual(model.editStack?.plainCaptionStyle.placement, .middle)
+        XCTAssertEqual(model.editStack?.plainCaptionStyle.sizeScale, 1.8)
+        XCTAssertEqual(restyle.output?["ignored"], .array([.string("font")]))
+        model.undoLastEdit()
+        XCTAssertEqual(model.editStack?.plainCaptionStyle, .standard)
+        XCTAssertEqual(model.editStack?.captionCues, before)
+
+        let cleared = await model.executeToolCall(ClientToolCall(id: "cl", name: "clear_captions", arguments: [:]))
+        XCTAssertTrue(cleared.ok)
+        XCTAssertEqual(cleared.output?["removed"], .number(2))
+        XCTAssertEqual(model.editStack?.captionCues, [])
+        XCTAssertEqual(model.editStack?.hasVisibleCaptions, false)
+        model.undoLastEdit()
+        XCTAssertEqual(model.editStack?.captionCues, before)
+
+        let empty = EditorViewModel()
+        empty.localVideoURL = model.localVideoURL
+        let none = await empty.executeToolCall(ClientToolCall(id: "cl2", name: "clear_captions", arguments: [:]))
+        XCTAssertEqual(none.error, "no_captions")
+        XCTAssertEqual(empty.messages.last?.content, UXCopy.captionsNoneToClear)
+        XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "style_captions"))
+        XCTAssertFalse(StillVideoPromotion.needsStillVideo(tool: "clear_captions"))
+    }
+
+    func testStylePatchAndLayout() {
+        let bigger = CaptionStylePatch.parse(["size": .string("bigger"), "position": .string("top")])
+        XCTAssertEqual(bigger.sizeScale, 1.4)
+        XCTAssertEqual(bigger.placement, .top)
+        XCTAssertTrue(bigger.ignored.isEmpty)
+        let styled = CaptionOverlayStyle.standard.applying(bigger)
+        XCTAssertEqual(styled.summary, "top, large")
+
+        let bad = CaptionStylePatch.parse([
+            "size": .string("gigantic"),
+            "position_from_bottom_pct": .number(99),
+            "font_size": .number(12),
+        ])
+        XCTAssertEqual(bad.ignored, ["size"])
+        XCTAssertNil(bad.fontSize, "a named size, even a bad one, wins over font_size")
+        XCTAssertEqual(bad.positionFromBottomPct, 45)
+
+        let pixels = CaptionStylePatch.parse(["font_size": .number(4), "style": .string("yellow")])
+        XCTAssertEqual(pixels.ignored, ["font_size"])
+        XCTAssertEqual(pixels.textColor, .yellow)
+
+        XCTAssertEqual(CaptionOverlayStyle.boxOriginY(canvasHeight: 720, boxHeight: 40, style: .standard), 720 * 0.06, accuracy: 0.001)
+        let top = CaptionOverlayStyle(placement: .top)
+        XCTAssertEqual(CaptionOverlayStyle.boxOriginY(canvasHeight: 720, boxHeight: 80, style: top), 720 - 80 - 720 * 0.06, accuracy: 0.001)
+        let middle = CaptionOverlayStyle(placement: .middle)
+        XCTAssertEqual(CaptionOverlayStyle.boxOriginY(canvasHeight: 720, boxHeight: 80, style: middle), 320, accuracy: 0.001)
+        XCTAssertEqual(CaptionOverlayStyle.standard.resolvedFontSize(shortSide: 720), 40, accuracy: 0.001)
+        XCTAssertEqual(CaptionOverlayStyle(sizeScale: 1.4).resolvedFontSize(shortSide: 720), 56, accuracy: 0.001)
+    }
+
+    func testLongClipChunksAndWordMerge() throws {
+        XCTAssertEqual(CaptionChunker.chunks(duration: 0)?.isEmpty, true)
+        let twelve = try XCTUnwrap(CaptionChunker.chunks(duration: 12))
+        XCTAssertEqual(twelve.count, 1)
+        XCTAssertEqual(twelve[0].lowerBound, 0, accuracy: 0.001)
+        XCTAssertEqual(twelve[0].upperBound, 12, accuracy: 0.001)
+        let fifty = try XCTUnwrap(CaptionChunker.chunks(duration: 50))
+        XCTAssertEqual(fifty.count, 1)
+        XCTAssertEqual(fifty[0].upperBound, 50, accuracy: 0.001)
+        let eighty = try XCTUnwrap(CaptionChunker.chunks(duration: 80))
+        XCTAssertEqual(eighty.count, 2)
+        XCTAssertEqual(eighty[0].lowerBound, 0, accuracy: 0.001)
+        XCTAssertEqual(eighty[0].upperBound, 50, accuracy: 0.001)
+        XCTAssertLessThan(eighty[1].lowerBound, 50)
+        XCTAssertEqual(eighty[1].upperBound, 80, accuracy: 0.001)
+        XCTAssertNil(CaptionChunker.chunks(duration: 601))
+        XCTAssertNotNil(CaptionChunker.chunks(duration: 600))
+
+        let merged = CaptionChunker.merge(chunks: [
+            (start: 0, words: [TimedWord(text: "Hello", start: 1, duration: 0.4), TimedWord(text: "there", start: 49.7, duration: 0.3)]),
+            (start: 49.6, words: [
+                TimedWord(text: "there", start: 0.1, duration: 0.3),
+                TimedWord(text: "friend", start: 1.2, duration: 0.4),
+            ]),
+        ])
+        XCTAssertEqual(merged.map(\.text), ["Hello", "there", "friend"])
+        XCTAssertEqual(merged[1].start, 49.7, accuracy: 0.001)
+        XCTAssertEqual(merged[2].start, 50.8, accuracy: 0.001)
+    }
+
+    func testRestyleSurvivesALaterTrimAndProjectMirror() throws {
+        let clip = try XCTUnwrap(Bundle.main.url(forResource: "finalcap-test-video", withExtension: "mp4"))
+        var stack = EditStack(base: clip, baseCanvas: NativeCanvas(width: 1280, height: 720, duration: 6, isPhoto: false, hasAudio: true))
+        stack.push(EditEntry(tool: "generate_captions", op: .captions(CaptionBurn(cues: [
+            CaptionCue(start: 0.5, end: 1.5, text: "one"),
+            CaptionCue(start: 3, end: 4, text: "two"),
+        ], style: CaptionOverlayStyle(placement: .bottom, positionFromBottomPct: 6)))))
+        stack.push(EditEntry(tool: "style_captions", op: .captionStyle(CaptionOverlayStyle(placement: .top, sizeScale: 1.4))))
+        stack.push(EditEntry(tool: "trim_video", op: .trim(start: 2, end: 6)))
+        XCTAssertEqual(stack.captionCues, [CaptionCue(start: 1, end: 2, text: "two")])
+        XCTAssertEqual(stack.plainCaptionStyle.placement, .top)
+        XCTAssertEqual(stack.plainCaptionStyle.sizeScale, 1.4)
+
+        let project = stack.makeProject(name: "Captions")
+        XCTAssertEqual(project.captions.map(\.text), ["two"])
+        XCTAssertEqual(project.captionStyle?.placement, .top)
     }
 }

@@ -160,7 +160,7 @@ final class LyricCaptionsTests: XCTestCase {
     func testLyricCaptionsFollowLaterTrimAndSpeedAndReplaceEarlierCaptions() throws {
         let clip = try XCTUnwrap(Bundle.main.url(forResource: "finalcap-test-video", withExtension: "mp4"))
         var stack = EditStack(base: clip, baseCanvas: NativeCanvas(width: 1280, height: 720, duration: 6, isPhoto: false, hasAudio: true))
-        stack.push(EditEntry(tool: "generate_captions", op: .captions([CaptionCue(start: 0, end: 1, text: "plain")])))
+        stack.push(EditEntry(tool: "generate_captions", op: .captions(CaptionBurn(cues: [CaptionCue(start: 0, end: 1, text: "plain")]))))
         XCTAssertEqual(stack.captionCues.count, 1)
         XCTAssertNil(stack.lyricTrack)
         stack.push(EditEntry(tool: "lyric_captions", op: .lyricCaptions(LyricCaptionTrack(lines: [

@@ -61,6 +61,10 @@ final class AppModel: ObservableObject {
 
         Telemetry.shared.track("app_open")
 
+        // Finish StoreKit renewal transactions as they arrive so they never
+        // block a later purchase with a stale expired transaction.
+        StoreKitPurchase.startTransactionUpdatesListener()
+
         // Push: token upload only if notifications are already allowed (never asks here).
         PushManager.shared.configure(api: apiClient) { [weak self] in
             self?.presentPaywall(reason: .upgradeTapped)

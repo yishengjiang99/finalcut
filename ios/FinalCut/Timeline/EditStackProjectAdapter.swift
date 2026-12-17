@@ -81,7 +81,7 @@ extension EditStack {
                 var list = clip.audioEffects ?? []
                 list.append(effect)
                 clip.audioEffects = list
-            case .outputFormat, .captions, .lyricCaptions:
+            case .outputFormat, .captions, .lyricCaptions, .captionStyle:
                 break
             }
         }
@@ -93,10 +93,14 @@ extension EditStack {
         if !baseCanvas.isPhoto { project.videoClips = [clip] }
         project.selectedClipID = clip.id
         project.captions = captionCues
+        if !captionCues.isEmpty {
+            project.captionStyle = plainCaptionStyle
+        }
         if project.captions.isEmpty, let lyric = lyricTrack {
             project.captions = lyric.lines.map {
                 CaptionCue(start: $0.start, end: $0.end, text: $0.displayText)
             }
+            project.captionStyle = lyricStyleOverride
         }
 
         if let soundtrackOp {

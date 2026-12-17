@@ -312,6 +312,9 @@ struct EditorProject: Codable, Equatable, Sendable {
     var revision: Int = 0
     /// Captions already on PROJECT time (e.g. migrated from a single-clip EditStack).
     var captions: [CaptionCue] = []
+    /// Look of `captions`. Nil keeps the historical bottom style, so project files
+    /// saved before caption restyling still decode.
+    var captionStyle: CaptionOverlayStyle? = nil
     var schemaVersion: Int = EditorProject.currentSchemaVersion
     /// #125 Phase 2: true once the user renamed the project, so auto-titling
     /// never overwrites their title. Optional so project.json files saved

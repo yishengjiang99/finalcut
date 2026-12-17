@@ -970,6 +970,25 @@ enum APIError: Error, LocalizedError, Equatable {
         }
     }
 
+    /// Human-readable text for a failed subscription verification on the paywall.
+    /// Unlike `errorDescription` (which hides raw server text behind edit copy),
+    /// this surfaces the server's own `error` message and the HTTP status.
+    var purchaseVerificationFailureText: String {
+        switch self {
+        case .httpStatus(let status, let body):
+            if let body, let data = body.data(using: .utf8),
+               let payload = try? JSONDecoder().decode(APIErrorPayload.self, from: data),
+               let message = payload.error ?? payload.message, !message.isEmpty {
+                return "\(message) (HTTP \(status))"
+            }
+            return "Server returned HTTP \(status)."
+        case .decoding:
+            return "The server's response could not be read."
+        default:
+            return errorDescription ?? "Unknown error."
+        }
+    }
+
     /// Stable `code` from a non-2xx JSON body (Backend #88), lowercased. Nil when absent.
     var serverCode: String? {
         guard case .httpStatus(_, let body) = self, let body, let data = body.data(using: .utf8),

@@ -52,7 +52,8 @@ import { EDIT_PLAN_PROMPT, RUN_EDIT_PLAN_TOOL_NAME, validatePlanStructure } from
 import { isIosClient, parseFinalCapIosUserAgent } from './clientInfo.js';
 import { CAPTION_STYLE_GUIDANCE } from '../lyricShared.js';
 import { issueTurnToken, turnIdFor } from './turnToken.js';
-import { filterToolsForUserAgent, EFFECT_REGISTRY_MIN_BUILD, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
+import { filterToolsForUserAgent, CAPTION_OVERLAY_MIN_BUILD, EFFECT_REGISTRY_MIN_BUILD, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
+import { IOS_CAPTION_OVERLAY_GUIDANCE } from './iosCaptionTools.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
@@ -224,7 +225,7 @@ function mediaGuidance(mediaType, { ffmpegFallback = false, stillVideoFromPhotos
       : ffmpegFallback ? ` These photo limits take priority over the routing rule below: never call ${FFMPEG_CLI_TOOL_NAME} on a photo.` : '');
 }
 
-export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, stillVideoFromPhotos = false, speechAnswers = false, effectIndex = true } = {}) {
+export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, captionOverlay = false, stillVideoFromPhotos = false, speechAnswers = false, effectIndex = true } = {}) {
   // The FFmpeg fallback handles videos and audio only, so it is never described for a photo.
   const fallbackGuidance = mediaType === 'image' || mediaType === 'none' ? ''
     : ffmpegFallback === 'filter_graph' ? RUN_FILTER_GRAPH_GUIDANCE
@@ -244,8 +245,9 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     'The calls run sequentially and each one operates on the output of the one before it, so work out the arguments of later calls ' +
     'from the result you expect from earlier ones: after a crop to 800x600 the frame is 800x600 and later coordinates are relative to it; ' +
     'after a trim, later timestamps are relative to the trimmed clip.',
-    // Web only: the iOS app draws its own captions and has no style parameters to fill.
+    // Web only: the iOS app draws its own captions. Build 70+ gets captionOverlay instead.
     captionStyle && mediaType !== 'image' && mediaType !== 'none' ? CAPTION_STYLE_GUIDANCE : '',
+    captionOverlay && mediaType !== 'image' && mediaType !== 'none' ? IOS_CAPTION_OVERLAY_GUIDANCE : '',
     'Write your reply to the user as plain text, once, with no heading or label.',
   ];
 
@@ -585,7 +587,8 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   }
   const speechAnswers = offeredTools.some(t => t.function.name === READ_SPEECH_TOOL_NAME);
   const effectIndex = offeredTools.some(t => t.function.name === 'apply_effect');
-  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos, speechAnswers, effectIndex });
+  const captionOverlay = iosInfo.isFinalCapIos && Number.isSafeInteger(iosInfo.build) && iosInfo.build >= CAPTION_OVERLAY_MIN_BUILD;
+  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, captionOverlay, stillVideoFromPhotos, speechAnswers, effectIndex });
   const systemMessage = { role: 'system', content: `${baseSystem.content}\n\n${stableLines.join('\n')}` };
 
   const modelMessages = [systemMessage];
@@ -881,7 +884,8 @@ router.post('/api/chat', apiLimiter, requireAuthenticatedUser, requireInferenceA
     const mediaType = hasTools ? streamingMediaType(clientMedia) : 'none';
     const speechAnswers = iosInfo.isFinalCapIos && iosInfo.build >= READ_SPEECH_MIN_BUILD && mediaType !== 'image' && mediaType !== 'none';
     const effectIndex = !iosInfo.isFinalCapIos || (Number.isSafeInteger(iosInfo.build) && iosInfo.build >= EFFECT_REGISTRY_MIN_BUILD);
-    const systemMessage = buildSystemMessage({ ffmpegFallback: fallbackMode, mediaType, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos: iosInfo.isFinalCapIos && iosInfo.build >= STILL_VIDEO_PHOTOS_MIN_BUILD, speechAnswers, effectIndex });
+    const captionOverlay = iosInfo.isFinalCapIos && Number.isSafeInteger(iosInfo.build) && iosInfo.build >= CAPTION_OVERLAY_MIN_BUILD;
+    const systemMessage = buildSystemMessage({ ffmpegFallback: fallbackMode, mediaType, captionStyle: !iosInfo.isFinalCapIos, captionOverlay, stillVideoFromPhotos: iosInfo.isFinalCapIos && iosInfo.build >= STILL_VIDEO_PHOTOS_MIN_BUILD, speechAnswers, effectIndex });
 
     debugChat('request', JSON.stringify({
       userId,
