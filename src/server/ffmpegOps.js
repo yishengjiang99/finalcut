@@ -9,6 +9,7 @@ import { silenceCutOptions } from './silenceCut.js';
 import { stabilizeOptions } from './stabilize.js';
 import { assertPlanPresent, runFilterGraphToFile } from './filterGraphJob.js';
 import { buildReframeFilter } from './reframeVideo.js';
+import { buildTextRecolorFilter } from '../textRecolor.js';
 import {
   EffectArgError,
   fillFfmpegTemplate,
@@ -308,6 +309,12 @@ export function buildVisualFilter(operation, parsedArgs = {}, mediaType = MEDIA_
   switch (operation) {
     case 'apply_edits':
       return buildEditsFilter(parsedArgs.edits, mediaType);
+    case 'recolor_text':
+      try {
+        return buildTextRecolorFilter(parsedArgs);
+      } catch (error) {
+        throw new OpValidationError(error.message, 400, { code: ERROR_CODES.INVALID_ARGUMENTS });
+      }
     case 'resize_video': {
       const width = Math.round(requireFiniteNumber(parsedArgs.width, 'width', { min: -2, max: 16384 }));
       const height = Math.round(requireFiniteNumber(parsedArgs.height, 'height', { min: -2, max: 16384 }));
@@ -434,7 +441,7 @@ export const PHOTO_SUPPORTED_OPS = [
   'resize_video', 'crop_video', 'rotate_video', 'flip_video_horizontal', 'flip_video_vertical',
   'add_text', 'adjust_brightness', 'adjust_contrast', 'adjust_hue', 'adjust_saturation',
   'apply_color_filter', 'convert_image_format', 'apply_edits', 'apply_effect',
-  'reframe_video',
+  'reframe_video', 'recolor_text',
 ];
 
 export const PHOTO_OUTPUT_FORMATS = ['jpg', 'jpeg', 'png', 'webp'];

@@ -20,6 +20,7 @@ import {
   round3,
   signaturesMatch,
 } from './media.mjs';
+import { resolveTargetColor } from '../src/textRecolor.js';
 
 export function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
@@ -209,6 +210,9 @@ export const CHECK_TYPES = Object.freeze([
   'soundtrack_added',
   'frames_distinct',
   'vignette_present',
+  'region_color_share',
+  'region_unchanged',
+  'glyphs_preserved',
 ]);
 
 export async function runCheck(check, ctx) {
@@ -318,6 +322,12 @@ export async function runCheck(check, ctx) {
       return checkFramesDistinct(check, ctx);
     case 'vignette_present':
       return checkVignettePresent(check, ctx);
+    case 'region_color_share':
+      return checkRegionColorShare(check, ctx);
+    case 'region_unchanged':
+      return checkRegionUnchanged(check, ctx);
+    case 'glyphs_preserved':
+      return checkGlyphsPreserved(check, ctx);
     default:
       return fail(`unknown check ${check.type}`);
   }
@@ -969,6 +979,157 @@ function checkSoundtrack(check, ctx) {
   const tracks = ctx.afterProject?.audioTracks || [];
   const music = tracks.filter(t => t.kind === 'music');
   return { pass: music.length >= (check.min ?? 1), evidence: 'musicTracks=' + music.length };
+}
+
+// ---- Recolouring text already in a photo (recolor_text) --------------------
+// The region comes from check.region or the fixture's measured glyph bbox
+// (ctx.fixture.bbox, wired by the task runner like the titled fixture's).
+
+function regionOf(check, ctx) {
+  return check.region || ctx.fixture?.bbox || null;
+}
+
+function rgbToHsv(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const delta = max - min;
+  let hue = 0;
+  if (delta > 0) {
+    if (max === rn) hue = 60 * (((gn - bn) / delta) % 6);
+    else if (max === gn) hue = 60 * ((bn - rn) / delta + 2);
+    else hue = 60 * ((rn - gn) / delta + 4);
+  }
+  if (hue < 0) hue += 360;
+  return { hue, saturation: max === 0 ? 0 : delta / max, value: max };
+}
+
+function hueDistance(a, b) {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+
+function colorShare(frame, region, target) {
+  const { width, height, rgb } = frame;
+  const targetHsv = rgbToHsv(target.r, target.g, target.b);
+  const x0 = Math.max(0, Math.floor(region.x));
+  const y0 = Math.max(0, Math.floor(region.y));
+  const x1 = Math.min(width, x0 + Math.floor(region.w));
+  const y1 = Math.min(height, y0 + Math.floor(region.h));
+  let hits = 0;
+  let total = 0;
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const i = (y * width + x) * 3;
+      const hsv = rgbToHsv(rgb[i], rgb[i + 1], rgb[i + 2]);
+      total += 1;
+      if (hueDistance(hsv.hue, targetHsv.hue) <= 25 && hsv.saturation > 0.35 && hsv.value > 0.25) hits += 1;
+    }
+  }
+  return total ? hits / total : 0;
+}
+
+/**
+ * Share of pixels inside the region whose colour matches the target colour
+ * (hue within ±25°, saturated, not dark). The artifact must reach `minShare`;
+ * when the source is measurable its share must stay at or below
+ * `maxSourceShare` (default 0.05) — the before/after pair is what proves the
+ * colour actually changed. Params: color (name or hex), region.
+ */
+async function checkRegionColorShare(check, ctx) {
+  const region = regionOf(check, ctx);
+  if (!region) return fail('share=no-region');
+  const target = resolveTargetColor(String(check.color || ''));
+  if (!target) return fail(`share=bad-color:${check.color}`);
+  if (!ctx.artifactPath || !(await exists(ctx.artifactPath))) return fail('share=missing');
+  const artifact = await readFrame(ctx.artifactPath, 0);
+  const share = colorShare(artifact, region, target);
+  let sourceShare = null;
+  if (ctx.sourcePath && (await exists(ctx.sourcePath))) {
+    sourceShare = colorShare(await readFrame(ctx.sourcePath, 0), region, target);
+  }
+  const pass = share >= (check.minShare ?? 0.5)
+    && (sourceShare == null || sourceShare <= (check.maxSourceShare ?? 0.05));
+  return {
+    pass,
+    evidence: `share=${round3(share)} sourceShare=${sourceShare == null ? 'n/a' : round3(sourceShare)}`,
+  };
+}
+
+/**
+ * Pixels OUTSIDE the region must be essentially unchanged vs the source:
+ * mean absolute per-channel difference at most `tolerance` (default 6).
+ * Params: region.
+ */
+async function checkRegionUnchanged(check, ctx) {
+  const region = regionOf(check, ctx);
+  if (!region) return fail('outside=no-region');
+  if (!ctx.artifactPath || !ctx.sourcePath) return fail('outside=missing');
+  const [artifact, source] = await Promise.all([readFrame(ctx.artifactPath, 0), readFrame(ctx.sourcePath, 0)]);
+  if (artifact.width !== source.width || artifact.height !== source.height) {
+    return fail(`outside=size-mismatch ${artifact.width}x${artifact.height} vs ${source.width}x${source.height}`);
+  }
+  const { width, height } = source;
+  const x0 = Math.max(0, Math.floor(region.x));
+  const y0 = Math.max(0, Math.floor(region.y));
+  const x1 = Math.min(width, x0 + Math.floor(region.w));
+  const y1 = Math.min(height, y0 + Math.floor(region.h));
+  let sum = 0;
+  let count = 0;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (x >= x0 && x < x1 && y >= y0 && y < y1) continue;
+      const i = (y * width + x) * 3;
+      sum += (Math.abs(artifact.rgb[i] - source.rgb[i])
+        + Math.abs(artifact.rgb[i + 1] - source.rgb[i + 1])
+        + Math.abs(artifact.rgb[i + 2] - source.rgb[i + 2])) / 3;
+      count += 1;
+    }
+  }
+  const mean = count ? sum / count : 0;
+  return { pass: mean <= (check.tolerance ?? 6), evidence: `outsideMeanAbsDiff=${round3(mean)}` };
+}
+
+/**
+ * The glyphs themselves must survive the recolour (recolour, not paint-over
+ * or retype): Pearson correlation of the luminance maps INSIDE the region,
+ * source vs artifact, at least `minCorrelation` (default 0.9). Params: region.
+ */
+async function checkGlyphsPreserved(check, ctx) {
+  const region = regionOf(check, ctx);
+  if (!region) return fail('glyphs=no-region');
+  if (!ctx.artifactPath || !ctx.sourcePath) return fail('glyphs=missing');
+  const [artifact, source] = await Promise.all([readFrame(ctx.artifactPath, 0), readFrame(ctx.sourcePath, 0)]);
+  const { width, height } = source;
+  const x0 = Math.max(0, Math.floor(region.x));
+  const y0 = Math.max(0, Math.floor(region.y));
+  const x1 = Math.min(width, x0 + Math.floor(region.w));
+  const y1 = Math.min(height, y0 + Math.floor(region.h));
+  const lum = (frame, i) => 0.299 * frame.rgb[i] + 0.587 * frame.rgb[i + 1] + 0.114 * frame.rgb[i + 2];
+  let sx = 0;
+  let sy = 0;
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  let n = 0;
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const i = (y * width + x) * 3;
+      const a = lum(source, i);
+      const b = lum(artifact, i);
+      sx += a;
+      sy += b;
+      sxx += a * a;
+      syy += b * b;
+      sxy += a * b;
+      n += 1;
+    }
+  }
+  const denom = Math.sqrt((n * sxx - sx * sx) * (n * syy - sy * sy));
+  const correlation = denom > 0 ? (n * sxy - sx * sy) / denom : 0;
+  return { pass: correlation >= (check.minCorrelation ?? 0.9), evidence: `lumCorrelation=${round3(correlation)}` };
 }
 
 export async function gradeTask(task, ctx) {

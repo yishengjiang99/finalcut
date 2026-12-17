@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detectSilence, drawtextFilter, ffmpeg, ffprobe, findFont, luminanceMask, readFrame } from '../media.mjs';
 
-export const FIXTURE_VERSION = 3;
+export const FIXTURE_VERSION = 4;
 export const SILENCE = Object.freeze({ start: 8, end: 14.014 });
 export const TITLE = Object.freeze({
   text: 'KEEP TITLE',
@@ -107,6 +107,62 @@ async function writePhoto(file, color) {
   ]);
 }
 
+// The batch-4 text photo: red words baked into a still on a dark blue ground,
+// for the recolor_text task (change the colour of text already in a photo).
+// The glyph bbox is measured from the rendered file by ink-colour distance
+// (the background is dark, so a luminance mask cannot separate glyphs from it).
+export const TEXT_PHOTO = Object.freeze({
+  text: 'HELLO WORLD',
+  x: 90,
+  y: 300,
+  fontsize: 110,
+  color: '0xd43a2a',
+  colorHex: '#d43a2a',
+  colorName: 'red',
+  ink: Object.freeze({ r: 0xd4, g: 0x3a, b: 0x2a }),
+  background: '0x2b4a73',
+  width: 1280,
+  height: 720,
+});
+
+async function writeTextPhoto(file, font) {
+  await ffmpeg([
+    '-y', '-f', 'lavfi', '-i', `color=c=${TEXT_PHOTO.background}:size=${TEXT_PHOTO.width}x${TEXT_PHOTO.height}:duration=0.04:rate=25`,
+    '-vf', drawtextFilter(TEXT_PHOTO, font),
+    '-frames:v', '1',
+    file,
+  ]);
+}
+
+function bboxFromInk(frame, ink, maxDistance = 60) {
+  const { width, height, rgb } = frame;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * 3;
+      const d = Math.hypot(rgb[i] - ink.r, rgb[i + 1] - ink.g, rgb[i + 2] - ink.b);
+      if (d >= maxDistance) continue;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < 0) return null;
+  const pad = 4;
+  const x = Math.max(0, minX - pad);
+  const y = Math.max(0, minY - pad);
+  return {
+    x,
+    y,
+    w: Math.min(width - x, maxX - minX + 1 + pad * 2),
+    h: Math.min(height - y, maxY - minY + 1 + pad * 2),
+  };
+}
+
 // The batch-3 photo set: three stills whose mean colours are far apart, so a
 // collage/slideshow artifact can be graded by counting distinct frame colours.
 export const PHOTOS = Object.freeze([
@@ -144,6 +200,7 @@ export async function ensureFixtures({ dir = CACHE_DIR, font = findFont() } = {}
   const clipB = path.join(dir, 'clipB.mp4');
   const titled = path.join(dir, 'titled-source.mp4');
   const still = path.join(dir, 'still.png');
+  const textphoto = path.join(dir, 'textphoto.png');
   const photoFiles = {};
   for (const photo of PHOTOS) {
     photoFiles[photo.key] = path.join(dir, `${photo.key}.png`);
@@ -151,6 +208,9 @@ export async function ensureFixtures({ dir = CACHE_DIR, font = findFont() } = {}
   }
   await writeClip3(clip3);
   await writeStill(still);
+  await writeTextPhoto(textphoto, font);
+  const textBbox = bboxFromInk(await readFrame(textphoto, 0), TEXT_PHOTO.ink);
+  if (!textBbox) throw new Error('text photo probe produced no glyphs near the ink colour');
   await writeSolid(clipA, 'smptebars=size=640x360:rate=10:duration=2');
   await writeSolid(clipB, 'color=c=0x00aa44:size=640x360:rate=10:duration=2');
   await writeSolid(titled, `color=c=0x1a4cff:size=${TITLE_FRAME.width}x${TITLE_FRAME.height}:rate=10:duration=${TITLE_FRAME.seconds}`);
@@ -171,6 +231,20 @@ export async function ensureFixtures({ dir = CACHE_DIR, font = findFont() } = {}
       tailHz: 880,
     },
     still: { file: still, id: 'clipS', label: 'Still photo', still: true, width: 1280, height: 720 },
+    textphoto: {
+      file: textphoto,
+      id: 'clipX',
+      label: 'Photo with text',
+      still: true,
+      width: TEXT_PHOTO.width,
+      height: TEXT_PHOTO.height,
+      text: {
+        string: TEXT_PHOTO.text,
+        colorHex: TEXT_PHOTO.colorHex,
+        colorName: TEXT_PHOTO.colorName,
+        bbox: textBbox,
+      },
+    },
     ...Object.fromEntries(PHOTOS.map(photo => [photo.key, {
       file: photoFiles[photo.key], id: photo.id, label: photo.label, still: true, width: 1280, height: 720, color: photo.color,
     }])),

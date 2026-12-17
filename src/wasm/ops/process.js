@@ -3,6 +3,7 @@
 // Isomorphic: no DOM, no Node APIs.
 import { buildTrimArgs } from './trim.js';
 import { X264 } from './encode.js';
+import { buildTextRecolorFilter } from '../../textRecolor.js';
 
 export class OpArgsError extends Error {
   constructor(message, code = 'invalid_arguments') {
@@ -21,7 +22,7 @@ export const PHOTO_OUTPUT_FORMATS = ['jpg', 'jpeg', 'png', 'webp'];
 export const PHOTO_SUPPORTED_OPS = [
   'resize_video', 'crop_video', 'rotate_video', 'flip_video_horizontal', 'flip_video_vertical',
   'add_text', 'adjust_brightness', 'adjust_contrast', 'adjust_hue', 'adjust_saturation',
-  'apply_color_filter', 'convert_image_format', 'apply_edits',
+  'apply_color_filter', 'convert_image_format', 'apply_edits', 'recolor_text',
 ];
 export const COLOR_FILTER_PRESETS = [
   'red', 'green', 'blue', 'yellow', 'cyan', 'magenta',
@@ -171,6 +172,12 @@ export function buildVisualFilter(operation, args = {}, { isPhoto = false, fontF
   switch (operation) {
     case 'apply_edits':
       return buildEditsFilter(args.edits, { isPhoto, fontFile });
+    case 'recolor_text':
+      try {
+        return buildTextRecolorFilter(args);
+      } catch (error) {
+        throw new OpArgsError(error.message);
+      }
     case 'resize_video': {
       const width = Math.round(num(args.width, 'width', { min: -2, max: 16384 }));
       const height = Math.round(num(args.height, 'height', { min: -2, max: 16384 }));

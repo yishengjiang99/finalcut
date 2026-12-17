@@ -23,6 +23,7 @@ import { DEFAULT_CLIP_LIMITS } from '../wasm/clipLimits.js';
 import { CLI_OUTPUT_FORMATS } from '../wasm/ops/multi.js';
 import { runProcess, FFMPEG_BIN } from '../../server/ffmpeg/ffmpeg-executor.js';
 import { searchYouTubeVideos } from '../../server/tools/youtube-search-tool.js';
+import { detectTextRegions, TextDetectionError } from '../../server/tools/text-detection-tool.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 export const WASM_CATALOG_PATH = path.join(DIR, '..', '..', 'server', 'ffmpeg', 'wasm-capabilities.json');
@@ -262,6 +263,32 @@ export const youtubeSearchToolDefinition = {
   },
 };
 
+export const RECOLOR_TEXT_TOOL_NAME = 'recolor_text';
+
+export const recolorTextToolDefinition = {
+  type: 'function',
+  function: {
+    name: RECOLOR_TEXT_TOOL_NAME,
+    description: 'Recolour text that is already IN the open photo (printed, written or baked into the image) to a new colour, in place: ' +
+      'the same words, letterforms, size and position stay; only the colour of the existing lettering changes. ' +
+      'Use this when the user asks to change the colour of existing text/font/lettering in a photo — do NOT use add_text for that (add_text draws NEW text on top). ' +
+      'The browser locates the text first (the photo is sent to the server once for that lookup; the recolour itself runs in the browser) ' +
+      'and recolours every text block it finds. If the tool reports that no text could be detected, relay that plainly — never claim the colour changed anyway.',
+    parameters: {
+      type: 'object',
+      properties: {
+        color: { type: 'string', description: 'The target colour for the existing text: a colour name ("yellow", "sky blue") or a hex value ("#ffcc00").' },
+      },
+      required: ['color'],
+    },
+  },
+};
+
+export const WEB_TEXT_RECOLOR_GUIDANCE =
+  `Text that is already in a photo CAN be identified and recoloured: when the user asks to change the colour of existing text in the open photo ("make the text/font yellow", "the sign should be blue"), call ${RECOLOR_TEXT_TOOL_NAME} with the colour — never answer that baked-in text cannot be edited or that the photo is a flat image with no editable text layers. ` +
+  'If the user also asks what the text says, the tool result names the words it found; report them. ' +
+  `Use add_text only for NEW text the user wants added. If ${RECOLOR_TEXT_TOOL_NAME} reports no text was detected, say exactly that and offer add_text as the alternative for adding new text.`;
+
 export const WEB_YOUTUBE_GUIDANCE =
   `Soundtrack from YouTube: when the user pastes a YouTube link, call youtube_soundtrack with it. When they only NAME the music ("Beethoven's Fifth", "that lo-fi track by ..."), call ${YOUTUBE_SEARCH_TOOL_NAME} first, present the best few results (title, channel, duration) and ask which one — unless they told you to just pick. ` +
   'Then call youtube_soundtrack with the chosen result\'s url or videoId. ' +
@@ -463,7 +490,7 @@ export function webToolsFor({ mediaType } = {}) {
   const withAnalysis = mediaType !== 'image' && mediaAnalysisEnabled()
     ? [...withCompound, ...MEDIA_ANALYSIS_TOOLS]
     : withCompound;
-  return mediaType === 'image' ? withAnalysis : [...withAnalysis, searchCapabilitiesToolDefinition, youtubeSearchToolDefinition, runFfmpegToolDefinition];
+  return mediaType === 'image' ? [...withAnalysis, recolorTextToolDefinition] : [...withAnalysis, searchCapabilitiesToolDefinition, youtubeSearchToolDefinition, runFfmpegToolDefinition];
 }
 
 export const WEB_MEDIA_ANALYSIS_GUIDANCE =
@@ -474,7 +501,7 @@ export const WEB_MEDIA_ANALYSIS_GUIDANCE =
 export const WEB_PROFILE = {
   tools: webToolsFor,
   instructions: WEB_EXECUTION_INSTRUCTIONS,
-  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, WEB_YOUTUBE_GUIDANCE, EDIT_PLAN_PROMPT],
+  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, WEB_YOUTUBE_GUIDANCE, WEB_TEXT_RECOLOR_GUIDANCE, EDIT_PLAN_PROMPT],
   serverTools: {
     [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args),
     // Answered on the server like the capabilities lookup: results go back to the model,
@@ -510,6 +537,31 @@ router.get('/api/v2/capabilities/search', apiLimiter, async (req, res) => {
   const { help, q, after, before } = req.query;
   const found = await searchCapabilities({ help, pattern: typeof q === 'string' ? q : '', after, before });
   res.status(found.ok ? 200 : 400).json(found);
+});
+
+// Text location for the recolor_text tool: the browser posts the open photo's
+// bytes; the server runs one vision call (server/tools/text-detection-tool.js)
+// and returns the text blocks it found. An empty regions array is a successful
+// "no text in this photo" answer, not an error.
+router.post('/api/v2/text-regions', videoProcessLimiter, requireAuthenticatedUser, requireInferenceAccess, express.raw({ type: () => true, limit: '12mb' }), async (req, res) => {
+  const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (!contentType.startsWith('image/')) {
+    return res.status(400).json({ ok: false, code: 'invalid_image', error: 'Expected an image upload' });
+  }
+  const bytes = req.body;
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+    return res.status(400).json({ ok: false, code: 'invalid_image', error: 'Expected an image upload' });
+  }
+  try {
+    const regions = await detectTextRegions(bytes, { contentType });
+    return res.json({ ok: true, regions });
+  } catch (error) {
+    if (error instanceof TextDetectionError) {
+      return res.status(error.status).json({ ok: false, code: error.code, error: error.message });
+    }
+    console.error('Error in /api/v2/text-regions:', error);
+    return res.status(502).json({ ok: false, code: 'text_detection_failed', error: 'Text detection failed' });
+  }
 });
 
 // The quota middleware treats a turn's continuations as free only in client-execution mode.

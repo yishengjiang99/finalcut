@@ -24,6 +24,7 @@ import { requestUploadConsent, UploadDeclinedError, getCloudCaptions } from './e
 import { createMediaAnalysisExecutor, formatAnalyzeSummary, formatSearchResults } from './mediaAnalysisClient.js';
 import { dedupeSrtCues, translatedTrackWithoutDuplicates, parseSrtCues } from './server/captionHelpers.js';
 import { listEffects, resolveApplyEffect, resolveClearEffect } from './effects/effectModel.js';
+import { resolveTargetColor, regionsToPixels } from './textRecolor.js';
 
 // Aspect ratio presets for social media platforms
 const ASPECT_RATIO_PRESETS = {
@@ -379,6 +380,27 @@ async function runVisualEdit(operation, args, videoFileData, setVideoFileData, a
     addMessage({ text: `Error applying ${label}: ` + error.message });
     return `Failed to apply ${label}: ` + error.message;
   }
+}
+
+/**
+ * Locate the text baked into the open photo: POST its bytes to the server's
+ * vision lookup (POST /api/v2/text-regions). Returns the sanitised relative
+ * regions; an empty array means the photo has no detectable text.
+ */
+async function detectTextRegionsInPhoto(bytes, mimeType) {
+  const response = await fetch('/api/v2/text-regions', {
+    method: 'POST',
+    headers: { 'Content-Type': mimeType, ...sampleAuthHeaders() },
+    body: bytes,
+  });
+  let payload = null;
+  try { payload = await response.json(); } catch { /* handled below */ }
+  if (!response.ok || !payload?.ok) {
+    const error = new Error(payload?.error || `Text detection failed (${response.status})`);
+    error.code = payload?.code || 'text_detection_failed';
+    throw error;
+  }
+  return Array.isArray(payload.regions) ? payload.regions : [];
 }
 
 // Filter and encoder names of the browser FFmpeg build, used to reject a bad run_ffmpeg command
@@ -863,6 +885,42 @@ export const toolFunctions = {
     }
   },
   
+  recolor_text: async (args, videoFileData, setVideoFileData, addMessage) => {
+    try {
+      const target = resolveTargetColor(typeof args?.color === 'string' ? args.color : '');
+      if (!target) {
+        throw new Error(`"${args?.color ?? ''}" is not a colour I can use — name a colour like yellow, blue or red, or give a hex value like #ffcc00`);
+      }
+      const mimeType = currentFileMimeType || '';
+      if (!mimeType.startsWith('image/')) {
+        throw new Error('recolor_text only works on a photo — the open media is not an image');
+      }
+      toolStatus('Looking for text in the photo…');
+      const relativeRegions = await detectTextRegionsInPhoto(videoFileData, mimeType);
+      if (!relativeRegions.length) {
+        // Honest no-text answer: nothing was changed and nothing is claimed.
+        lastExecution.errorCode = 'no_text_detected';
+        addMessage({ text: 'No text could be detected in this photo, so nothing was changed.' });
+        return 'Failed to recolor text: no text could be detected in this photo.';
+      }
+      const { width, height } = engine.summarizeProbe(await engine.probeMedia(videoFileData, mimeType));
+      if (!width || !height) throw new Error('Could not read the photo dimensions');
+      const regions = regionsToPixels(relativeRegions, width, height);
+      toolStatus('Recolouring the text…');
+      const data = await processMedia('recolor_text', { regions, color: target.hex, width, height }, videoFileData);
+      setVideoFileData(data);
+      const resultType = (lastResultContentType || mimeType).split(';')[0].trim();
+      const url = URL.createObjectURL(new Blob([data], { type: resultType }));
+      const found = relativeRegions.map(r => r.text).filter(Boolean);
+      addMessage({ text: `Processed photo (text recoloured to ${args.color}):`, videoUrl: url, mimeType: resultType });
+      return `Recoloured the text${found.length ? ` ("${found.join('", "')}")` : ''} in the photo to ${target.name || target.hex} successfully.`;
+    } catch (error) {
+      lastExecution.errorCode = lastExecution.errorCode || error?.code || null;
+      addMessage({ text: 'Error recolouring text: ' + error.message });
+      return 'Failed to recolor text: ' + error.message;
+    }
+  },
+
   trim_video: async (args, videoFileData, setVideoFileData, addMessage) => {
     try {
       // Validate inputs - use strict equality to allow 0 as a valid start time

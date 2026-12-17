@@ -79,6 +79,7 @@ describe('task catalog', () => {
       'video-first-20-soundtrack',
       'beethoven-segment-photos',
       'beethoven-vague-photos',
+      'recolor-text-yellow',
     ]);
     expect(selectTasks(tasks, { live: true }).selected.map(task => task.id)).toContain('dead-youtube-live');
     expect(selectTasks(tasks, { only: 'remove-middle' }).selected.map(task => task.id)).toEqual(['remove-middle']);

@@ -277,6 +277,7 @@ const FIXTURE_SPECS = {
   'two-clips': (manifest) => [manifest.clipA, manifest.clipB],
   titled: (manifest) => [manifest.titled],
   still: (manifest) => [manifest.still],
+  textphoto: (manifest) => [manifest.textphoto],
   photos: (manifest) => [manifest.photoA, manifest.photoB, manifest.photoC],
 };
 

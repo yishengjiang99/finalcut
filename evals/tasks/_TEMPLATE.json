@@ -272,6 +272,22 @@
       "id": "vignette_present",
       "type": "vignette_present",
       "maxRatio": 0.8
+    },
+    {
+      "id": "region_color_share",
+      "type": "region_color_share",
+      "color": "yellow",
+      "minShare": 0.5
+    },
+    {
+      "id": "region_unchanged",
+      "type": "region_unchanged",
+      "tolerance": 6
+    },
+    {
+      "id": "glyphs_preserved",
+      "type": "glyphs_preserved",
+      "minCorrelation": 0.9
     }
   ]
 }

@@ -176,7 +176,11 @@ async function runTask(task, manifest) {
   }
   const rounds = countToolRounds(messages) || (trace.some(entry => entry.result) ? 1 : 0);
   const open = openClip(session);
-  const fixture = task.fixture === 'titled' ? { bbox: manifest.titled.bbox } : {};
+  const fixture = task.fixture === 'titled'
+    ? { bbox: manifest.titled.bbox }
+    : task.fixture === 'textphoto'
+      ? { bbox: manifest.textphoto.text.bbox }
+      : {};
   const graded = await gradeTask(task, {
     reply,
     trace,
