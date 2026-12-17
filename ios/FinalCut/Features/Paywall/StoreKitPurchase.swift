@@ -28,7 +28,73 @@ enum StoreKitPurchase {
     }
 
     /// Purchases an already-loaded product.
+    ///
+    /// StoreKit can hand back an *unfinished* older transaction (typically an
+    /// expired sandbox renewal that nothing ever finished) as `.success`
+    /// without showing the payment sheet. The server then rejects that expired
+    /// transaction with 403 "Apple subscription is not active". So: clear
+    /// stale unfinished transactions first, and if the purchase result is
+    /// still expired or revoked, finish it and purchase once more.
     static func purchase(_ product: Product) async -> PurchaseOutcome {
+        await finishStaleUnfinishedTransactions(productID: product.id)
+        let first = await purchaseOnce(product)
+        guard case .stale = first else { return first.outcome }
+        let second = await purchaseOnce(product)
+        guard case .stale = second else { return second.outcome }
+        return .failed("The App Store returned an expired subscription instead of a new purchase. Please try again.")
+    }
+
+    private enum PurchaseAttempt {
+        case done(PurchaseOutcome)
+        /// StoreKit returned a verified transaction that is already expired or revoked.
+        case stale
+
+        var outcome: PurchaseOutcome {
+            if case .done(let o) = self { return o }
+            return .failed("The App Store returned an expired subscription instead of a new purchase. Please try again.")
+        }
+    }
+
+    /// True when a verified transaction can no longer grant access.
+    static func isInactive(expirationDate: Date?, revocationDate: Date?, now: Date = Date()) -> Bool {
+        if revocationDate != nil { return true }
+        if let expirationDate, expirationDate <= now { return true }
+        return false
+    }
+
+    /// Finishes unfinished transactions for this product that are expired,
+    /// revoked, or upgraded away, so the next `purchase()` starts a real purchase.
+    static func finishStaleUnfinishedTransactions(productID: String, now: Date = Date()) async {
+        for await result in Transaction.unfinished {
+            let transaction: Transaction
+            switch result {
+            case .verified(let t): transaction = t
+            case .unverified(let t, _): transaction = t
+            }
+            guard transaction.productID == productID else { continue }
+            if transaction.isUpgraded || isInactive(expirationDate: transaction.expirationDate, revocationDate: transaction.revocationDate, now: now) {
+                await transaction.finish()
+            }
+        }
+    }
+
+    private static var updatesTask: Task<Void, Never>?
+
+    /// Finishes renewal and other out-of-band transactions as they arrive, so
+    /// they never pile up as unfinished. Call once at launch.
+    static func startTransactionUpdatesListener() {
+        guard updatesTask == nil else { return }
+        updatesTask = Task.detached(priority: .background) {
+            for await update in Transaction.updates {
+                switch update {
+                case .verified(let transaction): await transaction.finish()
+                case .unverified(let transaction, _): await transaction.finish()
+                }
+            }
+        }
+    }
+
+    private static func purchaseOnce(_ product: Product) async -> PurchaseAttempt {
         do {
             let result = try await product.purchase(options: [.appAccountToken(DeviceIdentity.installUUID)])
             switch result {
@@ -36,16 +102,19 @@ enum StoreKitPurchase {
                 let jws = verification.jwsRepresentation
                 let transaction = try checkVerified(verification)
                 await transaction.finish()
-                return .success(jws)
+                if isInactive(expirationDate: transaction.expirationDate, revocationDate: transaction.revocationDate) {
+                    return .stale
+                }
+                return .done(.success(jws))
             case .userCancelled:
-                return .cancelled
+                return .done(.cancelled)
             case .pending:
-                return .pending
+                return .done(.pending)
             @unknown default:
-                return .unavailable
+                return .done(.unavailable)
             }
         } catch {
-            return .failed(error.localizedDescription)
+            return .done(.failed(error.localizedDescription))
         }
     }
 

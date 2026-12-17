@@ -1,4 +1,4 @@
-// make_highlight_reel is offered to FinalCap-iOS builds that can run it (70+),
+// make_highlight_reel is offered to FinalCap-iOS builds that can run it (71+),
 // with guidance to call it once and repeat only the moments it returns.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 
@@ -56,25 +56,25 @@ describe('highlight reel tool', () => {
     expect(mediaTypesForTool('make_highlight_reel')).toEqual(['video']);
   });
 
-  it('is gated at build 70 and hidden from older builds, web, and photos', () => {
-    expect(HIGHLIGHT_REEL_MIN_BUILD).toBe(70);
-    expect(IOS_TOOL_ALLOWLIST.make_highlight_reel).toBe(70);
-    expect(isToolAllowedForIosBuild('make_highlight_reel', 69)).toBe(false);
-    expect(isToolAllowedForIosBuild('make_highlight_reel', 70)).toBe(true);
+  it('is gated at build 71 and hidden from older builds, web, and photos', () => {
+    expect(HIGHLIGHT_REEL_MIN_BUILD).toBe(71);
+    expect(IOS_TOOL_ALLOWLIST.make_highlight_reel).toBe(71);
+    expect(isToolAllowedForIosBuild('make_highlight_reel', 70)).toBe(false);
+    expect(isToolAllowedForIosBuild('make_highlight_reel', 71)).toBe(true);
 
-    expect(names(offeredToolsFor({ userAgent: ios(69), mediaType: 'video' }))).not.toContain('make_highlight_reel');
-    const offered = names(offeredToolsFor({ userAgent: ios(70), mediaType: 'video' }));
+    expect(names(offeredToolsFor({ userAgent: ios(70), mediaType: 'video' }))).not.toContain('make_highlight_reel');
+    const offered = names(offeredToolsFor({ userAgent: ios(71), mediaType: 'video' }));
     expect(offered).toContain('make_highlight_reel');
     expect(offered).toContain('run_edit_plan');
 
     expect(names(offeredToolsFor({ userAgent: 'Mozilla/5.0', mediaType: 'video' }))).not.toContain('make_highlight_reel');
     expect(names(offeredToolsFor({ mediaType: 'video' }))).not.toContain('make_highlight_reel');
-    expect(names(offeredToolsFor({ userAgent: ios(70), mediaType: 'image' }))).not.toContain('make_highlight_reel');
+    expect(names(offeredToolsFor({ userAgent: ios(71), mediaType: 'image' }))).not.toContain('make_highlight_reel');
     expect(names(offeredToolsFor({ userAgent: ios(99), mediaType: 'image' }))).not.toContain('make_highlight_reel');
 
-    const schema = buildToolsSchema({ userAgent: ios(70) });
+    const schema = buildToolsSchema({ userAgent: ios(71) });
     expect(schema.mediaTypes.make_highlight_reel).toEqual(['video']);
-    expect(names(buildToolsSchema({ userAgent: ios(69) }).tools)).not.toContain('make_highlight_reel');
+    expect(names(buildToolsSchema({ userAgent: ios(70) }).tools)).not.toContain('make_highlight_reel');
   });
 });
 
@@ -126,13 +126,13 @@ describe('chat tells the model to use the highlight reel', () => {
     return res.json();
   }
 
-  it('build 70 offers the tool and the guidance; build 69 does not', async () => {
-    await post(ios(69));
+  it('build 71 offers the tool and the guidance; build 70 does not', async () => {
+    await post(ios(70));
     const older = xaiCalls.at(-1);
     expect(names(older.tools)).not.toContain('make_highlight_reel');
     expect(older.messages.at(-1).content).not.toContain('HIGHLIGHT REEL');
 
-    await post(ios(70));
+    await post(ios(71));
     const newer = xaiCalls.at(-1);
     expect(names(newer.tools)).toContain('make_highlight_reel');
     expect(newer.messages.at(-1).content).toContain(HIGHLIGHT_REEL_GUIDANCE);

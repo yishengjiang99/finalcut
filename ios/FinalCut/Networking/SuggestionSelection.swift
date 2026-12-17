@@ -290,7 +290,7 @@ enum SuggestionSelection {
         if many { return false }
         return stack.entries.contains { entry in
             switch entry.op {
-            case .captions(let cues): return !cues.isEmpty
+            case .captions(let burn): return !burn.cues.isEmpty
             case .lyricCaptions: return true
             default: return false
             }

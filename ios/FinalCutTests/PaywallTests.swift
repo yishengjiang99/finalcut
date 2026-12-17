@@ -99,4 +99,24 @@ final class PaywallTests: XCTestCase {
 private actor Counter {
     private(set) var value = 0
     func bump() { value += 1 }
+
+    /// An expired or revoked StoreKit transaction must not be sent to the server as a purchase.
+    func testInactiveTransactionDetection() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(StoreKitPurchase.isInactive(expirationDate: now.addingTimeInterval(-60), revocationDate: nil, now: now))
+        XCTAssertTrue(StoreKitPurchase.isInactive(expirationDate: now.addingTimeInterval(3600), revocationDate: now, now: now))
+        XCTAssertFalse(StoreKitPurchase.isInactive(expirationDate: now.addingTimeInterval(3600), revocationDate: nil, now: now))
+        XCTAssertFalse(StoreKitPurchase.isInactive(expirationDate: nil, revocationDate: nil, now: now))
+    }
+
+    /// The paywall shows the server's real verification error, not the generic edit copy.
+    func testPaywallShowsRealVerificationFailure() {
+        let body = #"{"error":"Apple subscription is not active"}"#
+        let error = APIClient.error(forStatus: 403, data: Data(body.utf8))
+        XCTAssertEqual(error.errorDescription, "Something went wrong with that edit.")
+        let text = PaywallView.verificationFailureText(error)
+        XCTAssertEqual(text, "Apple subscription is not active (HTTP 403)")
+        XCTAssertFalse(text.contains("Something went wrong with that edit"))
+        XCTAssertEqual(APIError.decoding.purchaseVerificationFailureText, "The server's response could not be read.")
+    }
 }

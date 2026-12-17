@@ -53,6 +53,8 @@ enum ToolCatalog {
         "extract_audio": [],
         "get_supported_formats": [],
         "generate_captions": [],
+        "style_captions": [],
+        "clear_captions": [],
         // Transcript answers (no burn). Same on-device recognizer as generate_captions.
         "read_speech": [],
         // Cloud jobs (POST /api/jobs/process-video). Not in NativeToolParser, so they
@@ -111,7 +113,7 @@ enum ToolCatalog {
         "set_project_canvas": ["width", "height"],
         "batch_timeline_edits": ["operations"],
         "run_edit_plan": ["steps"],
-        // On-device highlight reel (build 70+). Scored and assembled in HighlightReelExecutor.
+        // On-device highlight reel (build 71+). Scored and assembled in HighlightReelExecutor.
         "make_highlight_reel": [],
         "edit_recipe": ["action"],
         "select_timeline_clip": [],
@@ -259,6 +261,9 @@ enum ToolCatalog {
             let translate = arguments["translate_language"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
             let burnIn = arguments["burn_in"]?.boolValue ?? true
             return .captions(language: language, translateLanguage: translate, burnIn: burnIn)
+        case "style_captions", "clear_captions":
+            // On-device only. NativeToolParser runs these; never upload the video for a restyle.
+            return .reject(error: "unsupported_on_device")
         case "resize_video_preset":
             guard let preset = arguments["preset"]?.stringValue, let size = presetSizes[preset] else {
                 return .reject(error: "invalid_arguments: preset must be one of \(presetSizes.keys.sorted().joined(separator: ", "))")

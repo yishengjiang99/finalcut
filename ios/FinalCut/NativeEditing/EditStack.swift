@@ -268,7 +268,8 @@ struct EditStack: Equatable, Sendable {
     /// Burned-in captions on the final timeline: the latest captions entry, remapped through
     /// any trims/speed changes made after it. Empty when the latest captions are lyric captions.
     var captionCues: [CaptionCue] {
-        guard let index = latestCaptionIndex, case .captions(var cues) = entries[index].op else { return [] }
+        guard let index = latestCaptionIndex, case .captions(let burn) = entries[index].op else { return [] }
+        var cues = burn.cues
         for entry in entries[(index + 1)...] {
             switch entry.op {
             case .trim(let start, let end): cues = CaptionFormatter.trimmed(cues, start: start, end: end)
@@ -277,6 +278,32 @@ struct EditStack: Equatable, Sendable {
             }
         }
         return cues
+    }
+
+    /// Look of the latest same-language captions, including a later `style_captions`.
+    /// Standard when the latest captions are lyric lines or there are none.
+    var plainCaptionStyle: CaptionOverlayStyle {
+        guard let index = latestCaptionIndex, case .captions(let burn) = entries[index].op else { return .standard }
+        return styleOverride(after: index) ?? burn.style
+    }
+
+    /// Set when `style_captions` restyled the current lyric track. Nil keeps the track's own look.
+    var lyricStyleOverride: CaptionOverlayStyle? {
+        guard let index = latestCaptionIndex, case .lyricCaptions = entries[index].op else { return nil }
+        return styleOverride(after: index)
+    }
+
+    /// True when the preview is drawing caption lines right now.
+    var hasVisibleCaptions: Bool {
+        !captionCues.isEmpty || !(lyricTrack?.lines.isEmpty ?? true)
+    }
+
+    private func styleOverride(after index: Int) -> CaptionOverlayStyle? {
+        var found: CaptionOverlayStyle?
+        for entry in entries[(index + 1)...] {
+            if case .captionStyle(let style) = entry.op { found = style }
+        }
+        return found
     }
 
     /// Lyric captions on the final timeline (when they are the latest captions), remapped the same way.

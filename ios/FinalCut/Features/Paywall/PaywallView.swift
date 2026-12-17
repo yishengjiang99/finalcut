@@ -249,6 +249,12 @@ struct PaywallView: View {
 
     // MARK: - Actions
 
+    /// Shows the server's real verification error instead of the generic edit copy.
+    static func verificationFailureText(_ error: Error) -> String {
+        if let apiError = error as? APIError { return apiError.purchaseVerificationFailureText }
+        return error.localizedDescription
+    }
+
     private func buy(_ product: Product) async {
         isBusy = true
         defer { isBusy = false }
@@ -267,7 +273,7 @@ struct PaywallView: View {
                 statusMessage = "Purchase verified."
                 appModel.subscriptionActivated(status)
             } catch {
-                statusMessage = "Purchase completed, but server verification is pending: \(error.localizedDescription)"
+                statusMessage = "Purchase completed, but server verification is pending: \(Self.verificationFailureText(error))"
             }
         case .cancelled:
             ReviewPromptTracker.shared.blockSession()
@@ -296,7 +302,7 @@ struct PaywallView: View {
             statusMessage = "Subscription restored."
             appModel.subscriptionActivated(status)
         } catch {
-            statusMessage = "Subscription found, but server verification failed: \(error.localizedDescription)"
+            statusMessage = "Subscription found, but server verification failed: \(Self.verificationFailureText(error))"
         }
     }
 }

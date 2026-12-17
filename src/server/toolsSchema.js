@@ -8,6 +8,7 @@ import { withEditScope } from './editTarget.js';
 import { IOS_TIMELINE_TOOLS, IOS_TIMELINE_TOOL_MEDIA_TYPES } from './iosTimelineTools.js';
 import { IOS_LEGACY_EFFECT_TOOLS } from './iosLegacyEffectTools.js';
 import { IOS_SPEECH_TOOLS, READ_SPEECH_TOOL_NAME } from './iosSpeechTools.js';
+import { IOS_CAPTION_TOOLS } from './iosCaptionTools.js';
 import { MEDIA_ANALYSIS_TOOLS, MEDIA_ANALYSIS_TOOL_NAMES } from './mediaAnalysisTools.js';
 import { HIGHLIGHT_REEL_TOOL, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
 import { EDIT_RECIPE_TOOL_NAME, EDIT_RECIPE_TOOLS } from './editRecipeTools.js';
@@ -111,7 +112,7 @@ export function offeredToolsFor({ userAgent, mediaType } = {}) {
   // Grouped effect tools gain optional target + range on the copy the model
   // sees. The source definitions stay equal to the build-11 proposal.
   const candidates = isIos
-    ? [...shared, ...IOS_LEGACY_EFFECT_TOOLS, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...MEDIA_ANALYSIS_TOOLS, HIGHLIGHT_REEL_TOOL, ...EDIT_RECIPE_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, REFRAME_VIDEO_TOOL, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
+    ? [...shared, ...IOS_LEGACY_EFFECT_TOOLS, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_CAPTION_TOOLS, ...MEDIA_ANALYSIS_TOOLS, HIGHLIGHT_REEL_TOOL, ...EDIT_RECIPE_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, REFRAME_VIDEO_TOOL, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
     : shared;
   if (supportsStillVideoFromPhotos(userAgent) && mediaType === 'image') {
     const timeline = new Set(IOS_TIMELINE_TOOLS.map(t => t.function.name));

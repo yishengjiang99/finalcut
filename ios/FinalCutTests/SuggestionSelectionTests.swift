@@ -226,7 +226,7 @@ final class SuggestionSelectionTests: XCTestCase {
         var stack = stack(width: 1920, height: 1080, duration: 12, audio: false)
         XCTAssertFalse(SuggestionSelection.context(stack: stack).hasSpeech)
         stack.entries = [
-            EditEntry(tool: "generate_captions", op: .captions([CaptionCue(start: 0, end: 1, text: "hello")])),
+            EditEntry(tool: "generate_captions", op: .captions(CaptionBurn(cues: [CaptionCue(start: 0, end: 1, text: "hello")]))),
             EditEntry(tool: "add_soundtrack", op: .soundtrack(
                 file: URL(fileURLWithPath: "/tmp/music.wav"), startOffset: 0, originalVolume: 0.3)),
         ]

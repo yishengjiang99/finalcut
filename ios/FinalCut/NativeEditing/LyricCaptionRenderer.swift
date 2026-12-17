@@ -84,7 +84,15 @@ enum LyricCaptionRenderer {
             fillCopy.draw(with: rect, options: [.usesLineFragmentOrigin], context: nil)
         }
         guard let cg = rendered.cgImage else { return nil }
-        let bottom = LyricCaptionStyle.bottomOffset(canvasHeight: canvas.height, pct: track.positionFromBottomPct)
-        return LyricCaptionImage(image: CIImage(cgImage: cg), origin: CGPoint(x: margin.rounded(), y: bottom - pad))
+        let originY: CGFloat
+        switch track.placement {
+        case .bottom:
+            originY = CGFloat(LyricCaptionStyle.bottomOffset(canvasHeight: Double(canvas.height), pct: track.positionFromBottomPct) - Double(pad))
+        case .middle:
+            originY = (canvas.height - size.height) / 2
+        case .top:
+            originY = canvas.height - size.height - canvas.height * 0.06
+        }
+        return LyricCaptionImage(image: CIImage(cgImage: cg), origin: CGPoint(x: margin.rounded(), y: originY))
     }
 }
