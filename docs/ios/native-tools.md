@@ -215,13 +215,17 @@ Argument restrictions on device (other values return `invalid_arguments`, so ide
 - `adjust_speed.speed`: 0.25–4.
 - Photos: only the frame tools (`crop_video`, `rotate_video`, `flip_video_*`, `resize_video`, `resize_video_preset`, `apply_effect` for color and visual effects, `clear_effect`, `list_effects`, `add_text`, `convert_image_format`, `get_video_dimensions`, `get_supported_formats`). Timeline/audio tools return `unsupported_for_photo`.
 
-## Media analysis tools (build 67+)
+## Media analysis tools (build 74+)
 
 `analyze_media` and `search_media` (Phase A media index) are allowlisted from
-build 67 (`MEDIA_ANALYSIS_MIN_BUILD`). They are read-only: analyze builds a
+build 74 (`MEDIA_ANALYSIS_MIN_BUILD`). They are read-only: analyze builds a
 versioned media index (scenes, silences, loudness, existing transcript
 segments), search returns evidence (IDs, source-time intervals, confidence).
 The server contract and jobs-API surface are documented in
-docs/api/MEDIA_ANALYSIS.md. The on-device executor is Phase A iOS work: if a
-build ships without it, bump `MEDIA_ANALYSIS_MIN_BUILD` in
-src/server/iosToolAllowlist.js so the build is never offered the tools.
+docs/api/MEDIA_ANALYSIS.md. The on-device executor is
+`MediaAnalysisExecutor.swift` (sampling and rules in `MediaAnalyzer.swift`,
+schema and search in `MediaIndex.swift`). If a build ships without it, bump
+`MEDIA_ANALYSIS_MIN_BUILD` in src/server/iosToolAllowlist.js so the build is
+never offered the tools. `pick_thumbnail` and `segment` `keep:
+"largest_face"` are gated at the same build (`VISION_TRACKING_MIN_BUILD`);
+see docs/ios/ON_DEVICE_TOOLS.md §5.2 and §5.4.

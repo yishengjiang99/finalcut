@@ -71,6 +71,8 @@ struct SegmentOp: Equatable, Codable, Sendable {
     var subject: String
     var backgroundColor: String?
     var intensity: Double
+    /// blur_faces / pixelate_faces: "largest_face" keeps the largest tracked face sharp. nil = hide every face.
+    var keep: String? = nil
 }
 
 struct AudioEffectOp: Equatable, Codable, Sendable {
@@ -334,10 +336,17 @@ enum GroupedToolParser {
                 subject = "person"
             }
             if subject == "any", !canvas.isPhoto { return .failure(.unsupportedOnDevice) }
+            var keep: String?
+            if let raw = a["keep"]?.stringValue, raw != "none" {
+                guard raw == "largest_face", action == "blur_faces" || action == "pixelate_faces" else {
+                    return bad("keep largest_face applies to blur_faces and pixelate_faces")
+                }
+                keep = raw
+            }
             return op(.segment(SegmentOp(
                 action: action, subject: subject,
                 backgroundColor: a["background_color"]?.stringValue,
-                intensity: intensity())))
+                intensity: intensity(), keep: keep)))
 
         case "audio_effect":
             guard canvas.hasAudio else { return bad("no audio track") }

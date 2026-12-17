@@ -62,7 +62,7 @@ import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArgum
 import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
 import { EDIT_RECIPE_GUIDANCE, EDIT_RECIPE_TOOL_NAME } from './editRecipeTools.js';
-import { levelHorizonContextLine } from './iosVisionTools.js';
+import { levelHorizonContextLine, pickThumbnailContextLine } from './iosVisionTools.js';
 import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 import { RUN_FILTER_GRAPH_GUIDANCE, runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
@@ -588,6 +588,8 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   if (offeredTools.some(t => t.function.name === HIGHLIGHT_REEL_TOOL_NAME)) {
     contextLines.push(HIGHLIGHT_REEL_GUIDANCE);
   }
+  const thumbnailLine = pickThumbnailContextLine(offeredTools);
+  if (thumbnailLine) contextLines.push(thumbnailLine);
   if (offeredTools.some(t => t.function.name === REFRAME_TOOL_NAME)) {
     contextLines.push(REFRAME_GUIDANCE);
   }

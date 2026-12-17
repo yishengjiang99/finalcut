@@ -116,6 +116,11 @@ enum ToolCatalog {
         "sync_cuts_to_beats": [],
         // On-device highlight reel (build 71+). Scored and assembled in HighlightReelExecutor.
         "make_highlight_reel": [],
+        // On-device Vision analysis (MediaAnalyzer, Timeline/MediaAnalysisExecutor.swift). Read-only.
+        "analyze_media": [],
+        "search_media": [],
+        // On-device cover-frame picks (src/server/iosVisionTools.js, ThumbnailPicker.swift).
+        "pick_thumbnail": [],
         "edit_recipe": ["action"],
         "select_timeline_clip": [],
         "seek_playhead": ["seconds"],
@@ -314,8 +319,8 @@ enum ToolCatalog {
         case "level_horizon":
             // Measured and applied on device. Never upload the clip for a straighten.
             return .reject(error: "unsupported_on_device")
-        case "make_highlight_reel":
-            // Scored on device and assembled as one run_edit_plan. Never uploaded.
+        case "make_highlight_reel", "analyze_media", "search_media", "pick_thumbnail":
+            // Measured with Vision on device and dispatched before this planner. Never uploaded.
             return .reject(error: "unsupported_on_device")
         default:
             return .serverJob(operation: serverOperation[tool] ?? tool, args: arguments)

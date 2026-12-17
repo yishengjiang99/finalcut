@@ -67,8 +67,8 @@ final class VisionBenchmarkTests: XCTestCase {
             "VNCalculateImageAestheticsScoresRequest",
         ])
         XCTAssertEqual(VisionBenchmark.title(for: "VNGeneratePersonSegmentationRequest"), "VNGeneratePersonSegmentationRequest (.balanced)")
-        XCTAssertTrue(VisionBenchmark.sampleRateLine.contains("not chosen"))
-        XCTAssertTrue(VisionBenchmark.sampleRateLine.contains("2–5 fps"))
+        XCTAssertTrue(VisionBenchmark.sampleRateLine.contains("\(Int(MediaAnalyzer.sampleRate)) fps"))
+        XCTAssertTrue(VisionBenchmark.sampleRateLine.contains("§5.0"))
     }
 
     func testSanitizeDetailDropsPaths() {
@@ -150,6 +150,8 @@ final class VisionBenchmarkTests: XCTestCase {
         throw XCTSkip("Vision is not executed in the simulator (docs/ios/ON_DEVICE_TOOLS.md §5). Run this test on a device.")
         #else
         let report = await VisionBenchmark.run()
+        // Printed so a device run's table can be copied into ON_DEVICE_TOOLS.md §5.0.
+        print("VISION_BENCHMARK_TABLE_BEGIN\n\(report.tableText)\nVISION_BENCHMARK_TABLE_END")
         XCTAssertEqual(report.outcome, .measured, report.tableText)
         XCTAssertEqual(report.sourceWidth, 1920)
         XCTAssertEqual(report.sourceHeight, 1080)

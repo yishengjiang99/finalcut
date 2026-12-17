@@ -715,7 +715,7 @@ enum GroupedEffectRenderer {
     }
 
     static func facePrivacy(_ op: SegmentOp, to image: CIImage, size: CGSize, time: Double, session: SegmentSession) -> CIImage {
-        let boxes = session.faceBoxes(for: image, time: time)
+        let boxes = session.faceBoxes(for: image, time: time, keep: op.keep)
         guard !boxes.isEmpty else { return image }
         let S = shortSide(size)
         let i = max(op.intensity, 0.5) // privacy floor
@@ -723,14 +723,18 @@ enum GroupedEffectRenderer {
         for box in boxes {
             let grown = box.insetBy(dx: -box.width * 0.2, dy: -box.height * 0.2)
             let center = CIVector(x: grown.midX, y: grown.midY)
-            let radius = max(grown.width, grown.height) * 0.6
+            // Soft ellipse fitted to the grown box: a unit radial gradient scaled per axis.
+            let unit: CGFloat = 100
             let mask = CIFilter(name: "CIRadialGradient", parameters: [
-                kCIInputCenterKey: center,
-                "inputRadius0": radius * 0.7,
-                "inputRadius1": radius,
+                kCIInputCenterKey: CIVector(x: 0, y: 0),
+                "inputRadius0": unit * 0.7,
+                "inputRadius1": unit,
                 "inputColor0": CIColor(red: 1, green: 1, blue: 1, alpha: 1),
                 "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 1),
-            ])?.outputImage?.cropped(to: image.extent)
+            ])?.outputImage?
+                .transformed(by: CGAffineTransform(scaleX: max(grown.width * 0.6, 1) / unit, y: max(grown.height * 0.6, 1) / unit))
+                .transformed(by: CGAffineTransform(translationX: grown.midX, y: grown.midY))
+                .cropped(to: image.extent)
             let treated: CIImage
             if op.action == "pixelate_faces" {
                 let block = max(16 * refScale(size), 0.02 * S)
@@ -762,8 +766,6 @@ final class SegmentSession: @unchecked Sendable {
     }()
     private let faceRequest = VNDetectFaceRectanglesRequest()
     private var previousMask: CIImage?
-    private var lastFaceBoxes: [CGRect] = []
-    private var lastFaceTime: Double = -1
 
     func personMask(for image: CIImage, time: Double, subject: String) -> CIImage? {
         lock.lock()
@@ -799,26 +801,53 @@ final class SegmentSession: @unchecked Sendable {
         return mask
     }
 
-    func faceBoxes(for image: CIImage, time: Double) -> [CGRect] {
+    private var faceTracks = FaceTracks()
+    private let sequenceHandler = VNSequenceRequestHandler()
+    private var trackers: [Int: VNTrackObjectRequest] = [:]
+
+    /// Face boxes to hide at `time`, in image pixels (ON_DEVICE_TOOLS.md §5.2): detect every
+    /// 0.1 s, track with `VNTrackObjectRequest` in between, hold a lost face for 0.5 s.
+    /// keep "largest_face" leaves the largest tracked face out of the result.
+    func faceBoxes(for image: CIImage, time: Double, keep: String? = nil) -> [CGRect] {
         lock.lock()
         defer { lock.unlock() }
-        // Detect every ~3 frames at 30 fps; hold the last boxes for 0.5 s.
-        let shouldDetect = lastFaceTime < 0 || time - lastFaceTime >= 0.1 || time + 0.001 < lastFaceTime
-        if shouldDetect, let handler = makeHandler(image) {
-            do { try handler.perform([faceRequest]) } catch { /* keep last */ }
-            if let results = faceRequest.results, !results.isEmpty {
-                let e = image.extent
-                lastFaceBoxes = results.map { obs in
-                    let b = obs.boundingBox
-                    return CGRect(x: b.minX * e.width, y: b.minY * e.height, width: b.width * e.width, height: b.height * e.height)
+        let detect = faceTracks.begin(time: time)
+        if faceTracks.tracks.isEmpty { trackers.removeAll() }
+        if let cg = analysisImage(image) {
+            if detect {
+                let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+                if (try? handler.perform([faceRequest])) != nil {
+                    faceTracks.ingest(detections: (faceRequest.results ?? []).map(\.boundingBox), time: time)
                 }
-                lastFaceTime = time
+                // A failed detection keeps the current boxes (held, never dropped early).
+            } else {
+                for track in faceTracks.tracks {
+                    let request: VNTrackObjectRequest
+                    if let existing = trackers[track.id], !track.needsSeed {
+                        request = existing
+                    } else {
+                        request = VNTrackObjectRequest(detectedObjectObservation: VNDetectedObjectObservation(boundingBox: track.box))
+                        request.trackingLevel = .fast
+                        trackers[track.id] = request
+                    }
+                    var box: CGRect?
+                    var confidence: Float = 0
+                    if (try? sequenceHandler.perform([request], on: cg)) != nil,
+                       let observation = request.results?.first as? VNDetectedObjectObservation {
+                        box = observation.boundingBox
+                        confidence = observation.confidence
+                        request.inputObservation = observation
+                    }
+                    faceTracks.ingest(trackID: track.id, box: box, confidence: confidence, time: time)
+                }
             }
         }
-        if lastFaceTime >= 0, time - lastFaceTime > 0.5, time >= lastFaceTime {
-            lastFaceBoxes = []
+        let live = Set(faceTracks.tracks.map(\.id))
+        trackers = trackers.filter { live.contains($0.key) }
+        let e = image.extent
+        return faceTracks.boxesToHide(time: time, keep: keep).map { b in
+            CGRect(x: b.minX * e.width, y: b.minY * e.height, width: b.width * e.width, height: b.height * e.height)
         }
-        return lastFaceBoxes
     }
 
     private func foregroundMask(_ image: CIImage) -> CIImage? {
@@ -836,14 +865,19 @@ final class SegmentSession: @unchecked Sendable {
     }
 
     private func makeHandler(_ image: CIImage) -> VNImageRequestHandler? {
+        guard let cg = analysisImage(image) else { return nil }
+        return VNImageRequestHandler(cgImage: cg, options: [:])
+    }
+
+    /// 512 px long-side copy for Vision (the Phase 0 benchmark size).
+    private func analysisImage(_ image: CIImage) -> CGImage? {
         let long = max(image.extent.width, image.extent.height)
         let scale = long > 512 ? 512 / long : 1
         var working = image
         if scale < 1 {
             working = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        guard let cg = GroupedEffectRenderer.context.createCGImage(working, from: working.extent) else { return nil }
-        return VNImageRequestHandler(cgImage: cg, options: [:])
+        return GroupedEffectRenderer.context.createCGImage(working, from: working.extent)
     }
 }
 

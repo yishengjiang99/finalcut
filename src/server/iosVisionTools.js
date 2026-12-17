@@ -36,12 +36,7 @@ export const LEVEL_HORIZON_TOOL = Object.freeze({
   }),
 });
 
-export const IOS_VISION_TOOLS = Object.freeze([LEVEL_HORIZON_TOOL]);
 
-/** Video and photo. Audio has no picture to level. */
-export const IOS_VISION_TOOL_MEDIA_TYPES = Object.freeze({
-  [LEVEL_HORIZON_TOOL_NAME]: Object.freeze(['video', 'image']),
-});
 
 export function isIosVisionTool(name) {
   return Object.prototype.hasOwnProperty.call(IOS_VISION_TOOL_MEDIA_TYPES, name);
@@ -52,4 +47,79 @@ export function levelHorizonContextLine(offeredTools) {
   if (!Array.isArray(offeredTools)) return '';
   const offered = offeredTools.some(tool => tool?.function?.name === LEVEL_HORIZON_TOOL_NAME);
   return offered ? LEVEL_HORIZON_GUIDANCE : '';
+}
+
+// ── pick_thumbnail and segment `keep` (VISION_TRACKING_MIN_BUILD in iosToolAllowlist.js) ─────
+// Ranked frames, faces, and tracks stay on the phone. Nothing is uploaded.
+
+export const PICK_THUMBNAIL_TOOL_NAME = 'pick_thumbnail';
+
+export const PICK_THUMBNAIL_TOOL = Object.freeze({
+  type: 'function',
+  function: Object.freeze({
+    name: PICK_THUMBNAIL_TOOL_NAME,
+    description: 'Suggest a thumbnail or cover frame from the edited video, then save the one the user picks to Photos. ' +
+      'Use for "pick a good thumbnail", "find a nice cover frame", "what frame should I use as the thumbnail". ' +
+      'action "suggest" (default) ranks sampled frames on the iPhone and shows the top 3 in chat with their times and scores: ' +
+      'Apple aesthetics scores on iOS 18 and later (utility shots such as screenshots and documents are dropped), ' +
+      'otherwise face capture quality plus sharpness. The result says which signals were measured. ' +
+      'action "save" saves the frame at time (project seconds) to the Photos library as a still image. ' +
+      'Call "save" only after the user chose a suggested frame or named a time; never save without that confirmation. ' +
+      'Neither action edits the video. Videos only — a photo is already its own thumbnail.',
+    parameters: Object.freeze({
+      type: 'object',
+      properties: Object.freeze({
+        action: Object.freeze({
+          type: 'string',
+          enum: Object.freeze(['suggest', 'save']),
+          default: 'suggest',
+          description: 'suggest ranks frames and shows the top 3. save stores the frame at time in Photos, after the user confirmed it.',
+        }),
+        time: Object.freeze({
+          type: 'number',
+          minimum: 0,
+          description: 'For save: project time in seconds of the chosen frame, usually one of the suggested times.',
+        }),
+      }),
+      required: Object.freeze([]),
+    }),
+  }),
+});
+
+export const PICK_THUMBNAIL_GUIDANCE =
+  'THUMBNAIL: for a thumbnail or cover frame call pick_thumbnail (action suggest), show the user the times and scores it returns, ' +
+  'and call it again with action save and that time only after the user picks one. Repeat only times and scores the result contains. ' +
+  'To blur everyone except the main person, call segment with action blur_faces and keep largest_face.';
+
+/** segment `keep`, added for builds that track faces (VISION_TRACKING_MIN_BUILD+). */
+export const SEGMENT_KEEP_PARAM = Object.freeze({
+  type: 'string',
+  enum: Object.freeze(['none', 'largest_face']),
+  default: 'none',
+  description: 'blur_faces / pixelate_faces only. largest_face keeps the largest face sharp and hides every other face ' +
+    '("blur the people behind me", "blur the bystanders", "blur everyone except me"). none hides every face.',
+});
+
+/** segment description for builds with tracked faces and `keep`. */
+export const SEGMENT_VISION_DESCRIPTION = 'Edit the background behind people, or hide faces, using on-device person detection: blur the background (portrait look), ' +
+  'replace it with a colour, remove it, make the background black and white while the person stays in colour, darken the background, blur or pixelate faces. ' +
+  'Use for \'blur the background\', \'remove the background\', \'make the background white\', \'keep me in colour\', \'blur faces\'. ' +
+  'Faces are detected every few frames and tracked in between, and a face stays hidden for half a second after it is lost, so a missed detection does not reveal it. ' +
+  'To hide everyone except the main person ("blur the people behind me", "blur the bystanders") use blur_faces with keep "largest_face". ' +
+  'Works on videos and photos; on video it is slow to preview and background removal becomes a solid colour (videos have no transparency). ' +
+  'subject \'any\' (pets, objects) is photos only. Out-of-range values are clamped. ' +
+  'Strength: intensity 0.25 for \'a bit\'/\'slightly\', 0.5 when no strength is given, 0.8 for \'a lot\'/\'very\'; explicit values override it.';
+
+export const IOS_VISION_TOOLS = Object.freeze([LEVEL_HORIZON_TOOL, PICK_THUMBNAIL_TOOL]);
+
+/** level_horizon: video and photo (audio has no picture to level). pick_thumbnail: video only. */
+export const IOS_VISION_TOOL_MEDIA_TYPES = Object.freeze({
+  [LEVEL_HORIZON_TOOL_NAME]: Object.freeze(['video', 'image']),
+  [PICK_THUMBNAIL_TOOL_NAME]: Object.freeze(['video']),
+});
+
+/** System-prompt line when pick_thumbnail is offered. Empty otherwise. */
+export function pickThumbnailContextLine(offeredTools) {
+  if (!Array.isArray(offeredTools)) return '';
+  return offeredTools.some(tool => tool?.function?.name === PICK_THUMBNAIL_TOOL_NAME) ? PICK_THUMBNAIL_GUIDANCE : '';
 }

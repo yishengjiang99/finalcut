@@ -1,0 +1,151 @@
+{
+  "aesthetics" : [
+
+  ],
+  "analyzer" : {
+    "name" : "finalcap-media-analysis",
+    "version" : "2.0.0"
+  },
+  "animals" : [
+    {
+      "confidence" : 0.88,
+      "end" : 9,
+      "id" : "ev_6d1f5d028585c99f",
+      "provenance" : "vision-animals",
+      "start" : 6.5,
+      "text" : "Dog"
+    }
+  ],
+  "assetId" : "asset_bbbbbbbbbbbbbbbb",
+  "blackSegments" : [
+
+  ],
+  "createdAt" : "2026-12-16T00:00:00.000Z",
+  "durationSeconds" : 12,
+  "faces" : [
+    {
+      "confidence" : 0.92,
+      "count" : 2,
+      "end" : 4,
+      "id" : "ev_3fb18b2760c8afe9",
+      "provenance" : "vision-face-rectangles",
+      "start" : 0
+    }
+  ],
+  "features" : {
+    "aesthetic" : {
+      "detail" : "Needs iOS 18 or newer. Not measured on this iPhone.",
+      "status" : "skipped"
+    },
+    "animals" : {
+      "status" : "complete"
+    },
+    "black" : {
+      "status" : "complete"
+    },
+    "faces" : {
+      "status" : "complete"
+    },
+    "horizon" : {
+      "status" : "complete"
+    },
+    "label" : {
+      "status" : "complete"
+    },
+    "loudness" : {
+      "detail" : "Not measured on device: RMS is not LUFS, so no loudness number is reported.",
+      "status" : "skipped"
+    },
+    "people" : {
+      "status" : "complete"
+    },
+    "scenes" : {
+      "status" : "complete"
+    },
+    "silence" : {
+      "status" : "complete"
+    },
+    "transcript" : {
+      "status" : "complete"
+    }
+  },
+  "fingerprint" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "hasAudio" : true,
+  "horizons" : [
+    {
+      "angleDegrees" : -1.84,
+      "confidence" : 0.7,
+      "end" : 0.5,
+      "id" : "ev_3ef4180908232723",
+      "provenance" : "vision-horizon",
+      "start" : 0
+    }
+  ],
+  "labels" : [
+    {
+      "confidence" : 0.7,
+      "end" : 8,
+      "id" : "ev_d05923c024c90fe1",
+      "provenance" : "vision-classify",
+      "start" : 6.5,
+      "text" : "dog"
+    },
+    {
+      "confidence" : 0.6,
+      "end" : 6,
+      "id" : "ev_3cc9b54b888ee0a5",
+      "provenance" : "vision-classify",
+      "start" : 0,
+      "text" : "outdoor"
+    }
+  ],
+  "loudness" : null,
+  "people" : [
+    {
+      "confidence" : 0.8,
+      "count" : 1,
+      "end" : 5,
+      "id" : "ev_267312c688b4fa34",
+      "provenance" : "vision-human-rectangles",
+      "start" : 0
+    }
+  ],
+  "range" : null,
+  "schemaVersion" : 2,
+  "shots" : [
+    {
+      "confidence" : 1,
+      "end" : 6,
+      "id" : "ev_4ca75e9e222bf114",
+      "provenance" : "vision-featureprint",
+      "start" : 0
+    },
+    {
+      "confidence" : 1,
+      "end" : 12,
+      "id" : "ev_060faa17de6b5070",
+      "provenance" : "vision-featureprint",
+      "start" : 6
+    }
+  ],
+  "silences" : [
+    {
+      "confidence" : 1,
+      "end" : 9.5,
+      "id" : "ev_cedefc1757db8efe",
+      "provenance" : "ios-rms",
+      "start" : 8
+    }
+  ],
+  "status" : "complete",
+  "transcript" : [
+    {
+      "end" : 3,
+      "id" : "ev_19d520ba1777ff69",
+      "provenance" : "supplied-transcript",
+      "start" : 1,
+      "text" : "Look at the dog run"
+    }
+  ],
+  "truncated" : false
+}

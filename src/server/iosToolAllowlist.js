@@ -23,6 +23,7 @@ import { STYLE_CAPTIONS_IOS_DESCRIPTION, withCaptionOverlayHint } from './iosCap
 import { CLOUD_MEDIA_EDITS_MIN_BUILD, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
 import { REFRAME_MIN_BUILD, REFRAME_TOOL_NAME } from './reframeVideo.js';
+import { PICK_THUMBNAIL_TOOL_NAME, SEGMENT_KEEP_PARAM, SEGMENT_VISION_DESCRIPTION } from './iosVisionTools.js';
 
 /**
  * First FinalCap-iOS build that runs the grouped effect tools (channel_mixer, color_adjust, ...).
@@ -110,12 +111,22 @@ export const EDIT_PLAN_MIN_BUILD = 66;
 /**
  * First FinalCap-iOS build whose chat executor can run analyze_media and
  * search_media (Phase A media index; definitions in mediaAnalysisTools.js,
- * contract in docs/api/MEDIA_ANALYSIS.md). Latest successful ios-testflight
- * run on main was 66 (2026-12-13). The server contract ships ahead of the
- * on-device executor: if build 67 ships without the executor, bump this —
- * no shipped build may be offered a tool it cannot run.
+ * contract in docs/api/MEDIA_ANALYSIS.md; on-device executor
+ * ios/FinalCut/NativeEditing/MediaAnalyzer.swift). The server contract shipped
+ * at 67 ahead of the executor, and TestFlight 67–73 shipped without it: those
+ * builds answered every call with invalid_arguments, so they are no longer
+ * offered the tools. Run 73 is building from 8bc50a2 (#196), which does not
+ * contain the executor, so the first build that can is 74. If 74 is built
+ * from a commit without it, bump this.
  */
-export const MEDIA_ANALYSIS_MIN_BUILD = 67;
+export const MEDIA_ANALYSIS_MIN_BUILD = 74;
+
+/**
+ * First FinalCap-iOS build with pick_thumbnail and tracked face blur with
+ * segment `keep` (iosVisionTools.js). Same build as the on-device media
+ * analyzer (74). level_horizon stays on VISION_TOOLS_MIN_BUILD (73).
+ */
+export const VISION_TRACKING_MIN_BUILD = 74;
 
 export { REFRAME_MIN_BUILD };
 
@@ -277,6 +288,8 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   // Snap video cuts and transitions onto the music. See beatSyncTool.js.
   sync_cuts_to_beats: BEAT_SYNC_MIN_BUILD,
   make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
+  // On-device cover-frame picks (iosVisionTools.js). Not offered on web.
+  [PICK_THUMBNAIL_TOOL_NAME]: VISION_TRACKING_MIN_BUILD,
   // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
   [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,
   // Saved looks: last on-device edit or plan, with targets and ranges removed.
@@ -360,7 +373,8 @@ export const LYRIC_CAPTIONS_SPEECH_READ_DESCRIPTION = 'Translated captions on th
 
 /**
  * Definition narrowing for the FinalCap-iOS schema (device limits from native-tools.md).
- * Per tool: `params` patches (merged into a property), `removeParams` (dropped, and removed
+ * Per tool: `params` patches (merged into a property), `addParams` (new optional properties),
+ * `removeParams` (dropped, and removed
  * from `required`), an optional replacement `description`, and an optional `minBuild` (the
  * override only applies from that build on; without it, to every build).
  * Applied to copies; the shared tool definitions (web) are never mutated.
@@ -400,6 +414,13 @@ export const IOS_TOOL_OVERRIDES = Object.freeze({
     // Same split as lyric_captions: shared tool, app-specific wording for the on-device flow.
     description: YOUTUBE_SOUNDTRACK_IOS_DESCRIPTION,
   },
+  segment: {
+    // Tracked face blur and `keep` (largest_face). Older builds must not receive `keep`:
+    // their parser ignores it and would blur every face.
+    minBuild: VISION_TRACKING_MIN_BUILD,
+    addParams: { keep: SEGMENT_KEEP_PARAM },
+    description: SEGMENT_VISION_DESCRIPTION,
+  },
   apply_color_filter: {
     // Points film looks to lut, styles to stylize, amounts to color_adjust (grouped builds only).
     minBuild: GROUPED_EFFECTS_MIN_BUILD,
@@ -418,6 +439,10 @@ function applyIosOverrides(tool, build) {
   for (const [param, patch] of Object.entries(override.params || {})) {
     if (props[param]) props[param] = { ...props[param], ...patch };
   }
+  for (const [param, schema] of Object.entries(override.addParams || {})) {
+    props[param] = JSON.parse(JSON.stringify(schema));
+  }
+  parameters.properties = props;
   for (const param of override.removeParams || []) {
     delete props[param];
     if (Array.isArray(parameters.required)) parameters.required = parameters.required.filter(r => r !== param);

@@ -97,7 +97,7 @@ enum VisionBenchmark {
     static let aestheticsDetail = "requires iOS 18"
     static let cancelledDetail = "cancelled"
     static let missingCell = "—"
-    static let sampleRateLine = "sampleRate: not chosen (target 2–5 fps; docs/ios/ON_DEVICE_TOOLS.md §5.0)"
+    static let sampleRateLine = "sampleRate: 2 fps in analyze_media (MediaAnalyzer.sampleRate; docs/ios/ON_DEVICE_TOOLS.md §5.0)"
 
     static let requestIDs = [
         "VNGeneratePersonSegmentationRequest",
