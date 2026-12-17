@@ -552,6 +552,7 @@ extension EditorViewModel {
         let allIDs = Set(steps.map(\.id))
         var prior: Set<String> = []
         var stepRows: [JSONValue] = []
+        var blurChecks: [JSONValue] = []
         for (index, step) in steps.enumerated() {
             toolProgress = ToolProgress(
                 label: Self.label(for: step.tool),
@@ -638,6 +639,12 @@ extension EditorViewModel {
             case .failure(let code):
                 return planStepFailure(index: index, count: steps.count, step: step, code: code, message: code)
             }
+            var faceCheck: JSONValue?
+            if let blur = FaceBlurScope.resolve(
+                tool: step.tool, args: resolved, project: workspace.working, canvas: projectCanvasForParser(workspace.working)
+            ) {
+                faceCheck = await measureFaceBlur(project: workspace.working, windows: blur.windows, keep: blur.keep)
+            }
             var affected: [UUID] = []
             var created: [UUID] = []
             var last = ProjectCommandResult()
@@ -657,8 +664,13 @@ extension EditorViewModel {
             }
             last.affectedIDs = affected
             if let id = created.last { last.createdID = id }
-            let fields = EditPlan.outputFields(
+            var fields = EditPlan.outputFields(
                 tool: step.tool, arguments: resolved, result: last, project: workspace.working, createdIDs: created)
+            if let faceCheck {
+                fields["faceCheck"] = faceCheck
+                if let note = faceCheck["note"] { fields["note"] = note }
+                blurChecks.append(faceCheck)
+            }
             outputs[step.id] = fields
             prior.insert(step.id)
             stepRows.append(.object([
@@ -677,9 +689,16 @@ extension EditorViewModel {
         let affectedIDs = outputs.values.flatMap { row -> [UUID] in
             row["affectedClipIds"]?.arrayValue?.compactMap { $0.stringValue.flatMap(UUID.init(uuidString:)) } ?? []
         }
-        return contractSuccess(updated, affected: affectedIDs, createdClip: createdIDs.last, extra: [
-            "steps": .array(stepRows),
-        ])
+        var extra: [String: JSONValue] = ["steps": .array(stepRows)]
+        if blurChecks.count == 1 {
+            extra["faceCheck"] = blurChecks[0]
+            if let note = blurChecks[0]["note"] { extra["note"] = note }
+        } else if !blurChecks.isEmpty {
+            extra["faceChecks"] = .array(blurChecks)
+            let notes = blurChecks.compactMap { $0["note"]?.stringValue }
+            if !notes.isEmpty { extra["note"] = .string(notes.joined(separator: " ")) }
+        }
+        return contractSuccess(updated, affected: affectedIDs, createdClip: createdIDs.last, extra: extra)
     }
 
     private func planStepFailure(index: Int, count: Int, step: EditPlanStep, code: String, message: String) -> ClientToolResult {
@@ -1010,11 +1029,20 @@ extension EditorViewModel {
             switch NativeToolParser.plan(tool: call.name, arguments: args, canvas: projectCanvasForParser(project)) {
             case .success(.apply(let op)):
                 guard let effect = ClipEffect(nativeOp: op) else { return nil }
-                if wantsScope {
-                    return await scopedLegacyVideo(args: args, project: project, change: .effect(effect), fallback: selected?.id)
+                let faceCheck: JSONValue?
+                if let blur = FaceBlurScope.resolve(tool: call.name, args: args, project: project, canvas: projectCanvasForParser(project)) {
+                    faceCheck = await measureFaceBlur(project: project, windows: blur.windows, keep: blur.keep)
+                } else {
+                    faceCheck = nil
                 }
-                guard let target = selected else { return nil }
-                return await done(.applyClipEffect(clipID: target.id, effect: effect))
+                let result: ClientToolResult
+                if wantsScope {
+                    result = await scopedLegacyVideo(args: args, project: project, change: .effect(effect), fallback: selected?.id)
+                } else {
+                    guard let target = selected else { return nil }
+                    result = await done(.applyClipEffect(clipID: target.id, effect: effect))
+                }
+                return attachingFaceCheck(faceCheck, to: result)
             default:
                 return nil
             }
@@ -1098,6 +1126,49 @@ extension EditorViewModel {
             }
             return contractSuccess(updated, affected: result.affectedIDs, createdClip: result.createdID)
         }
+    }
+
+    /// Samples the unblurred project on `windows` (project seconds). Compose and Vision run off the main actor.
+    func measureFaceBlur(project: EditorProject, windows: [(start: Double, end: Double)], keep: String?) async -> JSONValue {
+        let composed = await Task.detached(priority: .userInitiated) {
+            try? await NativeComposer.compose(project: project)
+        }.value
+        let check: FacePresence.Check
+        if let composed {
+            check = await FacePresence.check(composed, windows: windows)
+        } else {
+            check = FacePresence.tally([nil])
+        }
+        return FacePresence.output(check, keep: keep)
+    }
+
+    /// Single-clip picture, before the blur is pushed. A fallback compose runs off the main actor.
+    func measureFaceBlur(stack: EditStack, keep: String?) async -> JSONValue {
+        if stack.canvas.isPhoto {
+            return FacePresence.output(await FacePresence.check(imageAt: stack.base), keep: keep)
+        }
+        let composed: ComposedVideo?
+        if let current = composedVideo, editStack == stack {
+            composed = current
+        } else {
+            composed = await Task.detached(priority: .userInitiated) {
+                try? await NativeComposer.compose(stack)
+            }.value
+        }
+        guard let composed else {
+            return FacePresence.output(FacePresence.tally([nil]), keep: keep)
+        }
+        return FacePresence.output(await FacePresence.check(composed), keep: keep)
+    }
+
+    func attachingFaceCheck(_ faceCheck: JSONValue?, to result: ClientToolResult) -> ClientToolResult {
+        guard result.ok, let faceCheck else { return result }
+        var result = result
+        var output = result.output ?? [:]
+        output["faceCheck"] = faceCheck
+        if let note = faceCheck["note"] { output["note"] = note }
+        result.output = output
+        return result
     }
 
     private func projectCanvasForParser(_ project: EditorProject) -> NativeCanvas {

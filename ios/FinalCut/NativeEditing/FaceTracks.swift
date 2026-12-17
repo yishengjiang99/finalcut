@@ -137,28 +137,76 @@ enum FacePresence {
                      framesWithFaces: checked.filter { $0 > 0 }.count, maxFacesInAFrame: checked.max() ?? 0)
     }
 
-    static func check(_ composed: ComposedVideo) async -> Check {
-        let generator = composed.makeImageGenerator(maxSize: CGSize(width: longSide, height: longSide))
-        let tolerance = CMTime(seconds: 0.1, preferredTimescale: 600)
-        generator.requestedTimeToleranceBefore = tolerance
-        generator.requestedTimeToleranceAfter = tolerance
-        var counts: [Int?] = []
-        for i in 0..<sampleCount {
-            let t = composed.duration * (Double(i) + 0.5) / Double(sampleCount)
-            let image = try? await generator.image(at: CMTime(seconds: t, preferredTimescale: 600)).image
-            counts.append(image.flatMap(faceCount))
+    /// Sample times spread across `windows` only, so a blur on one clip or a range
+    /// is judged from the picture that blur will cover.
+    static func sampleTimes(in windows: [(start: Double, end: Double)], count: Int = sampleCount) -> [Double] {
+        let spans = windows.filter { $0.end - $0.start > 0.001 }.sorted { $0.start < $1.start }
+        let total = spans.reduce(0.0) { $0 + ($1.end - $1.start) }
+        guard total > 0, count > 0 else { return [] }
+        return (0..<count).map { i in
+            var offset = total * (Double(i) + 0.5) / Double(count)
+            for (index, span) in spans.enumerated() {
+                let length = span.end - span.start
+                if offset < length || index == spans.count - 1 {
+                    return span.start + min(max(0, offset), max(0, length - 0.0001))
+                }
+                offset -= length
+            }
+            return spans[spans.count - 1].start
         }
-        return tally(counts)
     }
 
-    static func check(imageAt url: URL) -> Check {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: longSide,
-              ] as CFDictionary) else { return tally([nil]) }
-        return tally([faceCount(image)])
+    /// Project-time windows a face blur will cover: each span clipped to `range`.
+    static func projectWindows(spans: [(start: Double, end: Double)], range: EditRange?) -> [(start: Double, end: Double)] {
+        spans.compactMap { span in
+            let start = max(span.start, range?.start ?? span.start)
+            let end = min(span.end, range?.end ?? span.end)
+            guard end - start > 0.001 else { return nil }
+            return (start, end)
+        }
+    }
+
+    static func projectWindows(clipIDs: [UUID], project: EditorProject, range: EditRange?) -> [(start: Double, end: Double)] {
+        let spans: [(start: Double, end: Double)] = clipIDs.compactMap { id in
+            guard let entry = project.layout(for: id) else { return nil }
+            return (entry.start.seconds, entry.end.seconds)
+        }
+        return projectWindows(spans: spans, range: range)
+    }
+
+    /// Faces in the composed picture, sampled only inside `windows` (project seconds).
+    /// Frame reads and Vision run off the main actor.
+    static func check(_ composed: ComposedVideo, windows: [(start: Double, end: Double)]) async -> Check {
+        let times = sampleTimes(in: windows)
+        guard !times.isEmpty else { return tally([nil]) }
+        return await Task.detached(priority: .userInitiated) {
+            let generator = composed.makeImageGenerator(maxSize: CGSize(width: longSide, height: longSide))
+            let tolerance = CMTime(seconds: 0.1, preferredTimescale: 600)
+            generator.requestedTimeToleranceBefore = tolerance
+            generator.requestedTimeToleranceAfter = tolerance
+            var counts: [Int?] = []
+            for time in times {
+                let image = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+                counts.append(image.flatMap(faceCount))
+            }
+            return tally(counts)
+        }.value
+    }
+
+    static func check(_ composed: ComposedVideo) async -> Check {
+        await check(composed, windows: [(0, max(composed.duration, 0))])
+    }
+
+    static func check(imageAt url: URL) async -> Check {
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceThumbnailMaxPixelSize: longSide,
+                  ] as CFDictionary) else { return tally([nil]) }
+            return tally([faceCount(image)])
+        }.value
     }
 
     /// The `faceCheck` object for the tool result, with a note the model must follow.
@@ -179,5 +227,38 @@ enum FacePresence {
             out["note"] = .string("At most one face was seen in a sampled frame, and keep largest_face leaves that face sharp, so this may blur nothing. Tell the user.")
         }
         return .object(out)
+    }
+}
+
+/// Which picture `blur_faces` / `pixelate_faces` will hide, matching the clip and
+/// range the timeline command applies. Nil when the call is not a face blur.
+enum FaceBlurScope {
+    struct Target: Sendable {
+        var keep: String?
+        var windows: [(start: Double, end: Double)]
+    }
+
+    static func resolve(tool: String, args: [String: JSONValue], project: EditorProject, canvas: NativeCanvas) -> Target? {
+        guard tool == "segment",
+              case .success(.apply(let op)) = NativeToolParser.plan(tool: tool, arguments: args, canvas: canvas),
+              case .segment(let segment) = op,
+              segment.action == "blur_faces" || segment.action == "pixelate_faces" else { return nil }
+        var parsed: ParsedEditScope
+        switch EditTargetParsing.parse(args: args, legacyKey: nil) {
+        case .failure:
+            return nil
+        case .success(let value):
+            parsed = value
+        }
+        if parsed.target == nil {
+            guard let fallback = project.selectedClipID ?? project.videoClips.first?.id else { return nil }
+            parsed.legacyID = fallback
+        }
+        guard case .success(let resolved) = EditTargetResolver.resolve(parsed, domain: .video, project: project, omittedMeansAll: false) else {
+            return nil
+        }
+        let windows = FacePresence.projectWindows(clipIDs: resolved.ids, project: project, range: resolved.range)
+        guard !windows.isEmpty else { return nil }
+        return Target(keep: segment.keep, windows: windows)
     }
 }

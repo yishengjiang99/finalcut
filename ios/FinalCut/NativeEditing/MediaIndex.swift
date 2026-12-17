@@ -145,6 +145,56 @@ struct MediaIndex: Equatable, Sendable {
             "horizons": rows(horizons),
         ])
     }
+
+    func items(for feature: String) -> [MediaEvidenceItem] {
+        switch feature {
+        case "scenes": return shots
+        case "silence": return silences
+        case "black": return blackSegments
+        case "transcript": return transcript
+        case "faces": return faces
+        case "people": return people
+        case "animals": return animals
+        case "label": return labels
+        case "aesthetic": return aesthetics
+        case "horizon": return horizons
+        default: return []
+        }
+    }
+
+    mutating func setItems(_ items: [MediaEvidenceItem], for feature: String) {
+        switch feature {
+        case "scenes": shots = items
+        case "silence": silences = items
+        case "black": blackSegments = items
+        case "transcript": transcript = items
+        case "faces": faces = items
+        case "people": people = items
+        case "animals": animals = items
+        case "label": labels = items
+        case "aesthetic": aesthetics = items
+        case "horizon": horizons = items
+        default: break
+        }
+    }
+
+    /// Same file and the same analyzed window. A nil range is the whole file.
+    static func sameAnalyzedWindow(_ a: MediaIndex, _ b: MediaIndex) -> Bool {
+        a.fingerprint == b.fingerprint && a.range?.start == b.range?.start && a.range?.end == b.range?.end
+    }
+
+    /// True when this index's window contains the source-time request. A nil range is the whole file.
+    func covers(sourceStart: Double, sourceEnd: Double) -> Bool {
+        guard sourceEnd - sourceStart > 0.001 else { return false }
+        guard let range else { return true }
+        return range.start <= sourceStart + 0.001 && range.end + 0.001 >= sourceEnd
+    }
+
+    func overlaps(sourceStart: Double, sourceEnd: Double) -> Bool {
+        guard sourceEnd - sourceStart > 0.001 else { return false }
+        guard let range else { return true }
+        return range.end > sourceStart + 0.001 && range.start < sourceEnd - 0.001
+    }
 }
 
 /// Raw measurements one signal produced, before evidence IDs are minted.
@@ -453,8 +503,7 @@ extension MediaIndex {
     /// request keeps the earlier pass's status and evidence. Evidence IDs are deterministic, so
     /// the copied items stay valid.
     func keepingUnrequested(from previous: MediaIndex?) -> MediaIndex {
-        guard let previous, previous.fingerprint == fingerprint,
-              previous.range?.start == range?.start, previous.range?.end == range?.end else { return self }
+        guard let previous, MediaIndex.sameAnalyzedWindow(self, previous) else { return self }
         var merged = self
         for name in MediaIndexSchema.features where name != "loudness" {
             guard let mine = features[name], mine.status == "skipped", mine.detail == Self.notRequestedDetail,
@@ -477,6 +526,132 @@ extension MediaIndex {
         }
         merged.status = MediaIndexBuilder.indexStatus(merged.features)
         return merged
+    }
+}
+
+/// Which stored index answers a search or a thumbnail lookup. A ranged pass and a
+/// full-clip pass on the same asset are both kept. A search reports when the only
+/// measurement is narrower than the request, and does not treat the rest as empty.
+enum MediaIndexCoverage {
+    static let narrowCoverageNote = "Some signals were measured on a narrower window than this search. Hits from those signals describe only the measured range. The rest of the requested window was not checked. Do not say it is empty or that nothing was found there."
+
+    struct Gap: Sendable {
+        var feature: String
+        var measured: [(start: Double, end: Double)]
+        var requestedStart: Double
+        var requestedEnd: Double
+    }
+
+    struct Prepared: Sendable {
+        var index: MediaIndex
+        var gaps: [Gap]
+    }
+
+    static func widest(_ indexes: [MediaIndex]) -> MediaIndex? {
+        indexes.max { span($0) < span($1) }
+    }
+
+    static func narrowest(_ indexes: [MediaIndex]) -> MediaIndex? {
+        indexes.enumerated().min { a, b in
+            let aw = span(a.element)
+            let bw = span(b.element)
+            if abs(aw - bw) > 0.001 { return aw < bw }
+            return a.offset > b.offset
+        }?.element
+    }
+
+    /// An aesthetics index that measured all of `window`, or nil when every stored pass leaves part of it unchecked.
+    static func aestheticsIndex(covering window: (start: Double, end: Double), in indexes: [MediaIndex]) -> MediaIndex? {
+        narrowest(indexes.filter { MediaSearch.isMeasured($0, "aesthetic") && $0.covers(sourceStart: window.start, sourceEnd: window.end) })
+    }
+
+    /// One index whose evidence, per requested feature, comes from a pass that covers `window`.
+    /// A feature measured only on a narrower pass is included and listed in `gaps`.
+    static func prepare(indexes: [MediaIndex], window: (start: Double, end: Double), features: [String]) -> Prepared? {
+        let fingerprint = indexes.last?.fingerprint
+        let pool = indexes.filter { $0.fingerprint == fingerprint }
+        guard var base = pool.first else { return nil }
+        for feature in MediaIndexSchema.features {
+            base.setItems([], for: feature)
+        }
+        let wanted = Set(features)
+        var statuses = base.features
+        var gaps: [Gap] = []
+        for feature in MediaIndexSchema.features where feature != "loudness" {
+            guard wanted.contains(feature) else {
+                statuses[feature] = MediaFeatureStatus(status: "skipped", detail: MediaIndex.notRequestedDetail)
+                continue
+            }
+            let measured = pool.filter {
+                MediaSearch.isMeasured($0, feature) && $0.overlaps(sourceStart: window.start, sourceEnd: window.end)
+            }
+            if let chosen = narrowest(measured.filter({ $0.covers(sourceStart: window.start, sourceEnd: window.end) })) {
+                base.setItems(chosen.items(for: feature), for: feature)
+                statuses[feature] = chosen.features[feature] ?? MediaFeatureStatus(status: "complete")
+                continue
+            }
+            let ranges = measured.compactMap { $0.range.map { (start: $0.start, end: $0.end) } }
+            if !measured.isEmpty, unionCovers(ranges, request: window) {
+                base.setItems(mergedItems(measured, feature: feature), for: feature)
+                let partial = measured.contains { $0.features[feature]?.status == "partial" }
+                let detail = partial ? measured.compactMap { $0.features[feature]?.detail }.first : nil
+                statuses[feature] = MediaFeatureStatus(status: partial ? "partial" : "complete", detail: detail)
+                continue
+            }
+            if !measured.isEmpty {
+                base.setItems(mergedItems(measured, feature: feature), for: feature)
+                statuses[feature] = MediaFeatureStatus(status: "partial", detail: coverageDetail(ranges, requested: window))
+                gaps.append(Gap(feature: feature, measured: ranges, requestedStart: window.start, requestedEnd: window.end))
+                continue
+            }
+            let covering = pool.filter { $0.covers(sourceStart: window.start, sourceEnd: window.end) }
+            let failed = covering.compactMap { $0.features[feature] }.first { $0.status == "failed" }
+            statuses[feature] = failed
+                ?? covering.compactMap { $0.features[feature] }.first
+                ?? pool.compactMap { $0.features[feature] }.first
+                ?? MediaFeatureStatus(status: "skipped")
+        }
+        statuses["loudness"] = pool.compactMap { $0.features["loudness"] }.first
+            ?? MediaFeatureStatus(status: "skipped", detail: MediaAnalyzer.loudnessDetail)
+        base.features = statuses
+        base.status = MediaIndexBuilder.indexStatus(base.features)
+        return Prepared(index: base, gaps: gaps)
+    }
+
+    private static func span(_ index: MediaIndex) -> Double {
+        index.range.map { $0.end - $0.start } ?? .greatestFiniteMagnitude
+    }
+
+    private static func mergedItems(_ indexes: [MediaIndex], feature: String) -> [MediaEvidenceItem] {
+        var seen = Set<String>()
+        var items: [MediaEvidenceItem] = []
+        for index in indexes {
+            for item in index.items(for: feature) where seen.insert(item.id).inserted {
+                items.append(item)
+            }
+        }
+        return items
+    }
+
+    static func unionCovers(_ windows: [(start: Double, end: Double)], request: (start: Double, end: Double)) -> Bool {
+        var merged: [(start: Double, end: Double)] = []
+        for window in windows.sorted(by: { $0.start < $1.start }) {
+            if let last = merged.last, window.start <= last.end + 0.001 {
+                merged[merged.count - 1].end = max(last.end, window.end)
+            } else {
+                merged.append(window)
+            }
+        }
+        return merged.contains { $0.start <= request.start + 0.001 && $0.end + 0.001 >= request.end }
+    }
+
+    static func coverageDetail(_ windows: [(start: Double, end: Double)], requested: (start: Double, end: Double)) -> String {
+        let measured = windows.map {
+            "\(JSNumber.string(JSNumber.round3($0.start)))s–\(JSNumber.string(JSNumber.round3($0.end)))s"
+        }.joined(separator: ", ")
+        let ask = "\(JSNumber.string(JSNumber.round3(requested.start)))s–\(JSNumber.string(JSNumber.round3(requested.end)))s"
+        let whereMeasured = measured.isEmpty ? "a narrower window" : measured
+        return "Measured only on \(whereMeasured), not the whole requested window \(ask). Footage outside the measured range was not checked."
     }
 }
 
@@ -657,7 +832,6 @@ enum MediaSearch {
         return .success(results)
     }
 
-    /// `summarizeMediaIndex` plus the web summary's `featureDetails` for signals that did not complete.
     static func isMeasured(_ index: MediaIndex, _ feature: String) -> Bool {
         ["complete", "partial"].contains(index.features[feature]?.status ?? "skipped")
     }
@@ -670,6 +844,7 @@ enum MediaSearch {
         ("labels", "label", { $0.labels }), ("aesthetics", "aesthetic", { $0.aesthetics }), ("horizons", "horizon", { $0.horizons }),
     ]
 
+    /// `summarizeMediaIndex` plus the web summary's `featureDetails` for signals that did not complete.
     static func summary(_ index: MediaIndex) -> [String: JSONValue] {
         var features: [String: JSONValue] = [:]
         var details: [String: JSONValue] = [:]

@@ -49,22 +49,19 @@ extension EditorViewModel {
         toolProgress = ToolProgress(label: "Picking thumbnails", startedAt: Date())
         defer { toolProgress = nil }
 
-        // Reuse aesthetics from an analyze_media index when one covers the window.
+        // Reuse aesthetics only when the stored index covers the requested window.
         var frames: [ThumbnailPicker.FrameScore] = []
         var usedIndex = false
-        for span in spans {
-            guard let index = MediaIndexStore.index(for: span.assetID) else { continue }
-            for item in index.aesthetics {
-                guard let score = item.overallScore, let shown = span.projectInterval(start: item.start, end: item.end) else { continue }
-                let mid = (shown.start + shown.end) / 2
-                guard mid >= start, mid <= end else { continue }
-                frames.append(ThumbnailPicker.FrameScore(time: mid, aesthetic: score, isUtility: item.isUtility))
-            }
-        }
-        if frames.count >= ThumbnailPicker.suggestionCount {
+        if let cached = ThumbnailIndexReuse.scores(
+            spans: spans,
+            indexes: { MediaIndexStore.indexes(for: $0) },
+            pickStart: start,
+            pickEnd: end,
+            minimum: ThumbnailPicker.suggestionCount
+        ) {
+            frames = cached
             usedIndex = true
         } else {
-            frames = []
             let generator = composed.makeImageGenerator(maxSize: CGSize(width: ThumbnailPicker.analysisLongSide, height: ThumbnailPicker.analysisLongSide))
             let tolerance = CMTime(seconds: 0.1, preferredTimescale: 600)
             generator.requestedTimeToleranceBefore = tolerance
@@ -77,19 +74,26 @@ extension EditorViewModel {
         }
         let ranked = ThumbnailPicker.rank(frames, minSpacing: max(1, (end - start) / 10))
         guard !ranked.picks.isEmpty else {
+            if ranked.outcome == .allUtility {
+                return failure("thumbnail_all_utility", output: [
+                    "message": .string("Aesthetics ran on every sampled frame, and each one was a utility shot (a screen, document, or similar), so none was picked as a cover."),
+                    "reason": .string("all_utility"),
+                ])
+            }
             return failure("thumbnail_no_signal", output: [
                 "message": .string("Couldn't score any frame: aesthetics, face quality, and sharpness were all unavailable."),
             ])
         }
 
         // Inline previews from the edited video, so they match what save writes.
+        // A failed frame keeps its slot so the row stays aligned with picks.
         let preview = composed.makeImageGenerator(maxSize: CGSize(width: ThumbnailPicker.thumbnailLongSide, height: ThumbnailPicker.thumbnailLongSide))
-        var urls: [URL] = []
+        var rendered: [Int: URL] = [:]
         var rows: [JSONValue] = []
         for (n, pick) in ranked.picks.enumerated() {
             if let image = try? await preview.image(at: CMTime(seconds: pick.time, preferredTimescale: 600)).image {
                 let url = ThumbnailPicker.thumbnailDirectory().appendingPathComponent("\(UUID().uuidString).jpg")
-                if ThumbnailPicker.jpeg(image, to: url) { urls.append(url) }
+                if ThumbnailPicker.jpeg(image, to: url) { rendered[n] = url }
             }
             rows.append(.object([
                 "rank": .number(Double(n + 1)),
@@ -98,6 +102,7 @@ extension EditorViewModel {
                 "signals": .object(pick.signals.mapValues { .number(JSNumber.round3($0)) }),
             ]))
         }
+        let urls = ThumbnailPicker.previewURLs(pickCount: ranked.picks.count, rendered: rendered)
         let jumps = ranked.picks.enumerated().map { n, pick in
             TranscriptJump(label: "#\(n + 1) \(Self.clock(pick.time))", seconds: pick.time)
         }

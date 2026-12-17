@@ -389,6 +389,24 @@ final class EditorViewModel: ObservableObject {
     @Published var lyricStatus: String?
     /// Current stage of a long tool run (add_soundtrack); the timer starts at the first stage.
     @Published var toolProgress: ToolProgress?
+    /// Generation for analyze_media progress. A callback from an earlier pass, or one that
+    /// lands after the pass has finished, does not write `toolProgress`.
+    var mediaAnalysisProgressGeneration = 0
+
+    func beginMediaAnalysisProgress() -> Int {
+        mediaAnalysisProgressGeneration += 1
+        return mediaAnalysisProgressGeneration
+    }
+
+    func endMediaAnalysisProgress() {
+        mediaAnalysisProgressGeneration += 1
+        toolProgress = nil
+    }
+
+    func applyMediaAnalysisProgress(generation: Int, label: String, startedAt: Date) {
+        guard generation == mediaAnalysisProgressGeneration else { return }
+        toolProgress = ToolProgress(label: label, startedAt: startedAt)
+    }
     /// Tests answer prompts without UI (return true for the primary button).
     var promptHandler: ((CloudPrompt) async -> Bool)?
     /// "Open Settings" on the Cloud-off notice: shows the app's Cloud processing setting.
@@ -1734,19 +1752,12 @@ final class EditorViewModel: ObservableObject {
         case .success(.apply(let op)):
             // Face blur is drawn later, frame by frame: look at the picture before it so the
             // result says whether there were faces to hide (never "blurred" over no faces).
-            var faceCheck: JSONValue?
+            // The check, and a fallback compose, run off the main actor.
+            let faceCheck: JSONValue?
             if case .segment(let segment) = op, segment.action == "blur_faces" || segment.action == "pixelate_faces" {
-                let check: FacePresence.Check
-                if stack.canvas.isPhoto {
-                    check = FacePresence.check(imageAt: stack.base)
-                } else if let current = composedVideo, editStack == stack {
-                    check = await FacePresence.check(current)
-                } else if let fresh = try? await NativeComposer.compose(stack) {
-                    check = await FacePresence.check(fresh)
-                } else {
-                    check = FacePresence.tally([nil])
-                }
-                faceCheck = FacePresence.output(check, keep: segment.keep)
+                faceCheck = await measureFaceBlur(stack: stack, keep: segment.keep)
+            } else {
+                faceCheck = nil
             }
             stack.push(EditEntry(tool: tool, op: op, toolCallId: call.id))
             commitEdit(stack)
