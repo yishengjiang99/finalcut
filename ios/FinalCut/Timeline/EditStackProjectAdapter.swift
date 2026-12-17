@@ -73,7 +73,7 @@ extension EditStack {
             case .hue(let degrees):
                 clip.effects.append(.hue(degrees: degrees))
             case .colorFilter, .channelMixer, .colorAdjust, .applyFilter,
-                 .stylize, .blurSharpen, .lut, .vignetteGrain, .segment:
+                 .stylize, .blurSharpen, .lut, .vignetteGrain, .segment, .levelHorizon:
                 if let effect = ClipEffect(nativeOp: op) { clip.effects.append(effect) }
             case .text(let text, let x, let y, let fontSize, _):
                 clip.effects.append(.text(text: text, x: x, y: y, fontSize: fontSize, color: "white"))

@@ -23,10 +23,7 @@ import { STYLE_CAPTIONS_IOS_DESCRIPTION, withCaptionOverlayHint } from './iosCap
 import { CLOUD_MEDIA_EDITS_MIN_BUILD, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
 import { REFRAME_MIN_BUILD, REFRAME_TOOL_NAME } from './reframeVideo.js';
-import {
-  VISION_TOOLS_MIN_BUILD, PICK_THUMBNAIL_TOOL_NAME, LEVEL_HORIZON_TOOL_NAME,
-  SEGMENT_KEEP_PARAM, SEGMENT_VISION_DESCRIPTION,
-} from './iosVisionTools.js';
+import { PICK_THUMBNAIL_TOOL_NAME, SEGMENT_KEEP_PARAM, SEGMENT_VISION_DESCRIPTION } from './iosVisionTools.js';
 
 /**
  * First FinalCap-iOS build that runs the grouped effect tools (channel_mixer, color_adjust, ...).
@@ -118,13 +115,30 @@ export const EDIT_PLAN_MIN_BUILD = 66;
  * ios/FinalCut/NativeEditing/MediaAnalyzer.swift). The server contract shipped
  * at 67 ahead of the executor, and TestFlight 67–71 shipped without it: those
  * builds answered every call with invalid_arguments. The executor ships in the
- * same build as the Vision tools, so the gate is that build.
+ * same build as the Vision tools (VISION_TOOLS_MIN_BUILD, 73: TestFlight 72 is
+ * building from main e0ad446 without it). Keep the two equal.
  */
-export const MEDIA_ANALYSIS_MIN_BUILD = VISION_TOOLS_MIN_BUILD;
-
-export { VISION_TOOLS_MIN_BUILD };
+export const MEDIA_ANALYSIS_MIN_BUILD = 73;
 
 export { REFRAME_MIN_BUILD };
+
+/**
+ * First FinalCap-iOS build whose chat executor runs level_horizon
+ * (VNDetectHorizonRequest → one CIStraightenFilter; iosVisionTools.js).
+ * ios-testflight run 72 is in progress from e0ad446
+ * (https://github.com/yishengjiang99/finalcut/actions/runs/49947982805),
+ * which does not contain this executor. The first build that can is 73.
+ * If build 73 ships without it, bump this.
+ */
+export const VISION_TOOLS_MIN_BUILD = 73;
+
+/**
+ * First FinalCap-iOS build whose chat snaps clip cuts and transitions to the
+ * music (`sync_cuts_to_beats`). Detection runs on device with Accelerate.
+ * TestFlight builds 67 through 71 launched without this executor. Run 71 is
+ * queued from main ae58a4c. The executor first ships in build 72.
+ */
+export const BEAT_SYNC_MIN_BUILD = 72;
 
 /**
  * First FinalCap-iOS build whose chat executor runs make_highlight_reel:
@@ -261,10 +275,13 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   // Read-only media index: analyze once, then search evidence. See mediaAnalysisTools.js.
   analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
+  // On-device horizon straighten (iosVisionTools.js). Not offered on web.
+  level_horizon: VISION_TOOLS_MIN_BUILD,
+  // Snap video cuts and transitions onto the music. See beatSyncTool.js.
+  sync_cuts_to_beats: BEAT_SYNC_MIN_BUILD,
   make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
-  // On-device Vision tools (iosVisionTools.js): cover-frame picks and straightening.
+  // On-device cover-frame picks (iosVisionTools.js). Not offered on web.
   [PICK_THUMBNAIL_TOOL_NAME]: VISION_TOOLS_MIN_BUILD,
-  [LEVEL_HORIZON_TOOL_NAME]: VISION_TOOLS_MIN_BUILD,
   // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
   [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,
   // Saved looks: last on-device edit or plan, with targets and ranges removed.

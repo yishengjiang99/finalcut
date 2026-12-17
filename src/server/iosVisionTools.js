@@ -1,30 +1,58 @@
-// On-device Vision tools for FinalCap iOS (docs/ios/ON_DEVICE_TOOLS.md §5,
-// docs/api/IOS_GROUPED_TOOLS.md "Vision tools").
+// iOS-only Vision tools. The Node server is Linux and cannot run Vision; these
+// definitions are offered only through iosToolAllowlist.js (VISION_TOOLS_MIN_BUILD)
+// and are never added to src/tools.js or webToolsFor. Later vision tools
+// (pick_thumbnail, face-blur keep) reuse this module and the same build gate.
 //
-// pick_thumbnail ranks frames for a cover image and, once the user picks one,
-// saves it to Photos. level_horizon straightens a tilted clip or photo with one
-// constant CIStraightenFilter. segment gains `keep` so "blur the people behind
-// me" keeps the largest tracked face sharp.
-//
-// Everything runs on the phone with Apple's Vision framework: frames, faces,
-// tracks and scores never leave the device, and the Linux server cannot run
-// Vision. These definitions are iOS-only (offered through iosToolAllowlist.js
-// from VISION_TOOLS_MIN_BUILD) and never reach the web editor.
+// level_horizon measures a horizon on the device and applies one CIStraightenFilter.
+// It does not accept an angle: a tilt the model guessed would be an estimate, and
+// signals are measured or skipped, never estimated (docs/ios/ON_DEVICE_TOOLS.md §5).
 
-import { EDIT_TARGET_SCHEMA, EDIT_RANGE_SCHEMA } from './editTarget.js';
+export const LEVEL_HORIZON_TOOL_NAME = 'level_horizon';
 
-/**
- * First FinalCap-iOS build with the pick_thumbnail and level_horizon executors,
- * tracked face blur, and segment `keep`. Must equal the first TestFlight build
- * (ios-testflight run_number on main) that contains them. The latest TestFlight
- * run on main was 71 (2026-12-17), so this is the next one. If 72 is built
- * from a commit without these executors, bump this before merging.
- */
-export const VISION_TOOLS_MIN_BUILD = 72;
+export const LEVEL_HORIZON_GUIDANCE =
+  'When the user asks to straighten, level, or fix a tilted or crooked horizon, call level_horizon once. ' +
+  'Do not guess a rotation and do not call rotate_video for this. ' +
+  'The result is a measurement (provenance vision-horizon): status applied, skipped, partial, or failed. ' +
+  'If status is skipped, the clip was left unchanged — say so and quote the detail (no horizon detected, or the measured tilt is under 0.5 degrees). ' +
+  'Never invent a tilt angle.';
+
+export const LEVEL_HORIZON_TOOL = Object.freeze({
+  type: 'function',
+  function: Object.freeze({
+    name: LEVEL_HORIZON_TOOL_NAME,
+    description:
+      'Straighten a tilted horizon on the device. Samples about five frames per clip (one frame for a photo), ' +
+      'takes the median VNDetectHorizonRequest angle, and applies one CIStraightenFilter at the negated angle. ' +
+      'The filter rotates and scales to fill, so the frame size stays the same. ' +
+      'Call this for straighten, level the horizon, fix the tilt, or a crooked shot. ' +
+      'Do not guess an angle and do not call rotate_video for this. ' +
+      'If no horizon is detected, or the measured tilt is under 0.5 degrees, nothing is changed and the result status is skipped — tell the user that, and do not invent an angle. ' +
+      'Works on videos and photos.',
+    parameters: Object.freeze({
+      type: 'object',
+      properties: Object.freeze({}),
+      required: Object.freeze([]),
+    }),
+  }),
+});
+
+
+
+export function isIosVisionTool(name) {
+  return Object.prototype.hasOwnProperty.call(IOS_VISION_TOOL_MEDIA_TYPES, name);
+}
+
+/** System-prompt line when the tool is actually offered. Empty otherwise. */
+export function levelHorizonContextLine(offeredTools) {
+  if (!Array.isArray(offeredTools)) return '';
+  const offered = offeredTools.some(tool => tool?.function?.name === LEVEL_HORIZON_TOOL_NAME);
+  return offered ? LEVEL_HORIZON_GUIDANCE : '';
+}
+
+// ── pick_thumbnail and segment `keep` (same VISION_TOOLS_MIN_BUILD gate) ─────
+// Ranked frames, faces, and tracks stay on the phone. Nothing is uploaded.
 
 export const PICK_THUMBNAIL_TOOL_NAME = 'pick_thumbnail';
-export const LEVEL_HORIZON_TOOL_NAME = 'level_horizon';
-export const VISION_TOOL_NAMES = Object.freeze([PICK_THUMBNAIL_TOOL_NAME, LEVEL_HORIZON_TOOL_NAME]);
 
 export const PICK_THUMBNAIL_TOOL = Object.freeze({
   type: 'function',
@@ -37,7 +65,7 @@ export const PICK_THUMBNAIL_TOOL = Object.freeze({
       'otherwise face capture quality plus sharpness. The result says which signals were measured. ' +
       'action "save" saves the frame at time (project seconds) to the Photos library as a still image. ' +
       'Call "save" only after the user chose a suggested frame or named a time; never save without that confirmation. ' +
-      'Read-only for the video: neither action edits it. Videos only — a photo is already its own thumbnail.',
+      'Neither action edits the video. Videos only — a photo is already its own thumbnail.',
     parameters: Object.freeze({
       type: 'object',
       properties: Object.freeze({
@@ -52,41 +80,16 @@ export const PICK_THUMBNAIL_TOOL = Object.freeze({
           minimum: 0,
           description: 'For save: project time in seconds of the chosen frame, usually one of the suggested times.',
         }),
-        target: EDIT_TARGET_SCHEMA,
-        range: EDIT_RANGE_SCHEMA,
       }),
       required: Object.freeze([]),
     }),
   }),
 });
 
-export const LEVEL_HORIZON_TOOL = Object.freeze({
-  type: 'function',
-  function: Object.freeze({
-    name: LEVEL_HORIZON_TOOL_NAME,
-    description: 'Straighten a tilted horizon: Vision measures the horizon angle on a few frames (or reads it from an existing media index), ' +
-      'takes the median, and rotates the clip by that constant angle while zooming just enough to fill the frame (no black corners). ' +
-      'Use for "straighten this", "level the horizon", "the video is crooked", "fix the tilt". ' +
-      'It is one undoable edit per clip, and preview and export look the same. ' +
-      'Nothing changes, and the result says so, when the tilt is under 0.5° or no horizon is found — then tell the user and do not retry. ' +
-      'For an exact angle the user names ("rotate 3 degrees") use rotate instead. Works on videos and photos.',
-    parameters: Object.freeze({
-      type: 'object',
-      properties: Object.freeze({
-        target: EDIT_TARGET_SCHEMA,
-        range: EDIT_RANGE_SCHEMA,
-      }),
-      required: Object.freeze([]),
-    }),
-  }),
-});
-
-export const IOS_VISION_TOOLS = Object.freeze([PICK_THUMBNAIL_TOOL, LEVEL_HORIZON_TOOL]);
-
-export const IOS_VISION_TOOL_MEDIA_TYPES = Object.freeze({
-  [PICK_THUMBNAIL_TOOL_NAME]: Object.freeze(['video']),
-  [LEVEL_HORIZON_TOOL_NAME]: Object.freeze(['video', 'image']),
-});
+export const PICK_THUMBNAIL_GUIDANCE =
+  'THUMBNAIL: for a thumbnail or cover frame call pick_thumbnail (action suggest), show the user the times and scores it returns, ' +
+  'and call it again with action save and that time only after the user picks one. Repeat only times and scores the result contains. ' +
+  'To blur everyone except the main person, call segment with action blur_faces and keep largest_face.';
 
 /** segment `keep`, added for builds that track faces (VISION_TOOLS_MIN_BUILD+). */
 export const SEGMENT_KEEP_PARAM = Object.freeze({
@@ -107,10 +110,16 @@ export const SEGMENT_VISION_DESCRIPTION = 'Edit the background behind people, or
   'subject \'any\' (pets, objects) is photos only. Out-of-range values are clamped. ' +
   'Strength: intensity 0.25 for \'a bit\'/\'slightly\', 0.5 when no strength is given, 0.8 for \'a lot\'/\'very\'; explicit values override it.';
 
-/** Appended to the system prompt when pick_thumbnail or level_horizon is offered. */
-export const VISION_TOOLS_GUIDANCE =
-  'VISION TOOLS: for a thumbnail or cover frame call pick_thumbnail (action suggest), show the user the times and scores it returns, ' +
-  'and call it again with action save and that time only after the user picks one. ' +
-  'To straighten a crooked video or photo call level_horizon once; if it reports no horizon or a tilt under 0.5°, say so and do not retry. ' +
-  'To blur everyone except the main person call segment with action blur_faces and keep largest_face. ' +
-  'Repeat only times, scores, and angles the tool results contain.';
+export const IOS_VISION_TOOLS = Object.freeze([LEVEL_HORIZON_TOOL, PICK_THUMBNAIL_TOOL]);
+
+/** level_horizon: video and photo (audio has no picture to level). pick_thumbnail: video only. */
+export const IOS_VISION_TOOL_MEDIA_TYPES = Object.freeze({
+  [LEVEL_HORIZON_TOOL_NAME]: Object.freeze(['video', 'image']),
+  [PICK_THUMBNAIL_TOOL_NAME]: Object.freeze(['video']),
+});
+
+/** System-prompt line when pick_thumbnail is offered. Empty otherwise. */
+export function pickThumbnailContextLine(offeredTools) {
+  if (!Array.isArray(offeredTools)) return '';
+  return offeredTools.some(tool => tool?.function?.name === PICK_THUMBNAIL_TOOL_NAME) ? PICK_THUMBNAIL_GUIDANCE : '';
+}

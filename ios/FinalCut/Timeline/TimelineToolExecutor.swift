@@ -24,7 +24,7 @@ enum TimelineTools {
         "set_audio_clip_volume", "set_audio_track_volume", "mute_audio_track",
         "set_audio_clip_fade", "loop_audio_clip", "apply_audio_ducking",
         "set_project_canvas", "batch_timeline_edits", "run_edit_plan", "make_highlight_reel",
-        "select_timeline_clip", "seek_playhead",
+        "select_timeline_clip", "seek_playhead", BeatSync.toolName,
     ]
 
     static let inspectionNames: Set<String> = [
@@ -95,6 +95,8 @@ extension EditorViewModel {
         let result: ClientToolResult
         if tool == "run_edit_plan" {
             result = await executeEditPlan(args: args)
+        } else if tool == BeatSync.toolName {
+            result = await executeBeatSync(args: args)
         } else if tool == HighlightReel.toolName {
             result = await executeHighlightReel(args: args)
         } else if tool == "batch_timeline_edits" {
@@ -423,6 +425,9 @@ extension EditorViewModel {
             return .crop(x: Int(x), y: Int(y), width: Int(w), height: Int(h))
         case "rotate":
             return (effect["degrees"]?.doubleValue).map { .rotate(degrees: $0) }
+        case "level_horizon":
+            guard let radians = effect["radians"]?.doubleValue, radians.isFinite else { return nil }
+            return .levelHorizon(radians: radians)
         case "flip_horizontal": return .flipHorizontal
         case "flip_vertical": return .flipVertical
         default: return nil
@@ -497,6 +502,33 @@ extension EditorViewModel {
         return contractSuccess(updated, affected: r.affectedIDs, createdClip: r.createdID)
     }
 
+    /// Beat sync is one undo: analysis plus every snap commits together, or not at all.
+    private func executeBeatSync(args: [String: JSONValue]) async -> ClientToolResult {
+        guard var stack = editStack else { return failure("no_media") }
+        let transaction: PlanTransaction
+        do {
+            transaction = try stack.openPlanTransaction()
+        } catch {
+            return failure("no_media")
+        }
+        var working = transaction.working
+        switch await BeatSyncSession.apply(arguments: args, project: &working) {
+        case .failure(let code, let message):
+            return failure(code, output: ["message": .string(message), "changed": .bool(false)])
+        case .success(let info):
+            if info["changed"]?.boolValue == true {
+                var committed = transaction
+                committed.working = working
+                stack.commitPlanTransaction(committed)
+                commitEdit(stack)
+                saveTimelineProject()
+                await refreshPreview()
+            }
+            guard let updated = timelineProject else { return failure("no_media") }
+            return contractSuccess(updated, extra: info)
+        }
+    }
+
     /// Ordered plan: resolve `$stepId.field`, apply every step on one working
     /// copy, then commit a single undo. A failure drops the copy.
     func executeEditPlan(args: [String: JSONValue]) async -> ClientToolResult {
@@ -534,6 +566,66 @@ extension EditorViewModel {
                 return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: error.text)
             } catch {
                 return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: "bad step reference")
+            }
+            if step.tool == HorizonLevel.toolName {
+                switch await HorizonLeveling.plan(args: resolved, project: workspace.working) {
+                case .failure(let code):
+                    return planStepFailure(index: index, count: steps.count, step: step, code: code, message: code)
+                case .failed(let output):
+                    let detail = output["detail"]?.stringValue ?? "failed"
+                    return planStepFailure(index: index, count: steps.count, step: step, code: "failed", message: detail)
+                case .skipped(let output):
+                    outputs[step.id] = output
+                    prior.insert(step.id)
+                    stepRows.append(.object([
+                        "id": .string(step.id),
+                        "tool": .string(step.tool),
+                        "ok": .bool(true),
+                        "output": .object(output),
+                    ]))
+                    continue
+                case .commands(let commands, let output):
+                    var affected: [UUID] = []
+                    do {
+                        for command in commands {
+                            let applied = try workspace.apply(command)
+                            affected.append(contentsOf: applied.affectedIDs)
+                        }
+                    } catch let error as ProjectCommandError {
+                        return planStepFailure(index: index, count: steps.count, step: step, code: error.code, message: error.code)
+                    } catch {
+                        return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: "invalid_arguments")
+                    }
+                    var recorded = output
+                    recorded["affectedClipIds"] = .array(affected.map { .string($0.uuidString) })
+                    outputs[step.id] = recorded
+                    prior.insert(step.id)
+                    stepRows.append(.object([
+                        "id": .string(step.id),
+                        "tool": .string(step.tool),
+                        "ok": .bool(true),
+                        "output": .object(recorded),
+                    ]))
+                    continue
+                }
+            }
+            if step.tool == BeatSync.toolName {
+                var working = workspace.working
+                switch await BeatSyncSession.apply(arguments: resolved, project: &working) {
+                case .failure(let code, let message):
+                    return planStepFailure(index: index, count: steps.count, step: step, code: code, message: message)
+                case .success(let info):
+                    workspace.working = working
+                    outputs[step.id] = info
+                    prior.insert(step.id)
+                    stepRows.append(.object([
+                        "id": .string(step.id),
+                        "tool": .string(step.tool),
+                        "ok": .bool(true),
+                        "output": .object(info),
+                    ]))
+                    continue
+                }
             }
             let built = await planCommands(tool: step.tool, args: resolved, project: workspace.working)
             let commands: [ProjectCommand]

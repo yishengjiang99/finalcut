@@ -517,6 +517,14 @@ The screen generates a 1920×1080 H.264 clip, decodes it, scales each frame so t
 
 Detect with `VNDetectFaceRectanglesRequest` on every Nth frame (N = 3 at 30 fps, our choice) and track between detections with `VNTrackObjectRequest`, or just interpolate boxes. Grow each box by 20% so hair and chin are covered, build a soft elliptical mask (`CIRadialGradient`), and blend a `CIPixellate` or `CIGaussianBlur` copy through it. A missed detection shows the face for a frame, so for privacy blur hold the last box for 0.5 s after a face disappears.
 
+### 5.3 `level_horizon` (shipped)
+
+Straighten is the `level_horizon` tool (`src/server/iosVisionTools.js`), offered only to FinalCap-iOS builds at or above `VISION_TOOLS_MIN_BUILD`. The phone samples about five frames per clip (one frame for a photo) at 512 px on the long side, runs `VNDetectHorizonRequest`, and takes the median finite angle. It then stores one `CIStraightenFilter` whose `inputAngle` is that angle negated (clamped to ±π). The filter rotates and scales to fill, so the canvas size does not change. Preview and export both draw it through `FrameRenderer`, the same path as `rotate`.
+
+If no sample returns an angle, or the median tilt is under 0.5°, the tool result is `skipped` (`no_horizon` or `already_level`) and the picture is left unchanged. A clip that cannot be read is `failed` / `unreadable`. Angles are measured, never estimated. The per-frame cost in the table above is still an estimate: Vision is not executed in the simulator, and this change does not replace that cell with a device timing.
+
+Optional `target` and `range` match the other visual edits: a range limits the straighten to that project-time window in one call.
+
 ## 6. AVFoundation audio
 
 Parameter ranges below are the `auAudioUnit.parameterTree` values from the dump (`platform-ios*.json`), identical on 17.5 and 26.5. Preset enum names are from Apple docs (the parameter tree doesn't list them). All of these are `AVAudioUnitEffect` subclasses that run inside `AVAudioEngine`. They don't plug into `AVPlayerItem` directly, which is why audio effects go through an offline render (§6.7).
@@ -567,7 +575,7 @@ Dump: `delayTime` 0.0001…2 s (default 1), `feedback` −99.9…99.9 % (default
 | Capability | On device? | How | Cost / notes |
 |---|---|---|---|
 | Trim, cut, speed (0.25…4×), crop, rotate, flip, resize, pad to aspect | Yes (build 10) | Composition time ops + CI affine chain (`native-tools.md` §2.1) | cheap |
-| Straighten / fix horizon | Yes | `VNDetectHorizonRequest` → `CIStraightenFilter` (dump: rotates and scales to fill) | cheap. Candidate: add an `angle: "auto"` mode to `rotate_video` later, no new tool needed |
+| Straighten / fix horizon | Yes (`level_horizon`) | `VNDetectHorizonRequest` on ~5 frames (512 px long side) → median angle → one `CIStraightenFilter` at the negated angle (scales to fill). Skip when no horizon is found or \|angle\| < 0.5°. See §5.3 | cheap (estimate; Vision was not timed on device for this row) |
 | Keystone / perspective fix | Yes, photo-first | `VNDetectRectanglesRequest` [1] corners → `CIPerspectiveCorrection` (dump: 4 corner points, `inputCrop` Boolean) | cheap. Not in build 11 |
 | Smart crop / auto reframe to 9:16 | Yes | Saliency or human rectangles → crop rect. Static: union of boxes over sampled frames. Dynamic: smoothed box path per frame (medium) | Candidate for a later `resize_video_preset` `reframe: "subject"` flag |
 | Freeze frame | Yes | `scaleTimeRange` a one-frame range to N seconds (the frame holds), audio gap filled with silence via `insertEmptyTimeRange` | cheap. Not in build 11 |

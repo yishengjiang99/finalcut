@@ -105,8 +105,10 @@ jobs:
             # no speech, no screenshots, no UI tests.
             ONLY_TESTING=(
               -only-testing:FinalCutTests/APIModelsTests
+              -only-testing:FinalCutTests/BeatSyncTests
               -only-testing:FinalCutTests/DictationEndpointerTests
               -only-testing:FinalCutTests/EditRecipeTests
+              -only-testing:FinalCutTests/HorizonLevelTests
               -only-testing:FinalCutTests/EditRoutingAndMediaTypeTests
               -only-testing:FinalCutTests/HighlightReelTests
               -only-testing:FinalCutTests/NativeToolParserTests

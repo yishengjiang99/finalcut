@@ -672,7 +672,8 @@ enum ProjectCommandExecutor {
         switch (id, effect) {
         case ("brightness", .colorControls), ("contrast", .colorControls), ("saturation", .colorControls), ("color_controls", .colorControls):
             return true
-        case ("hue", .hue), ("color_filter", .colorFilter), ("crop", .crop), ("rotate", .rotate):
+        case ("hue", .hue), ("color_filter", .colorFilter), ("crop", .crop), ("rotate", .rotate),
+             ("level_horizon", .levelHorizon):
             return true
         case ("flip_horizontal", .flipHorizontal), ("flip_vertical", .flipVertical):
             return true

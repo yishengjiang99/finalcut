@@ -58,10 +58,11 @@ import { filterToolsForUserAgent, CAPTION_OVERLAY_MIN_BUILD, EFFECT_REGISTRY_MIN
 import { IOS_CAPTION_OVERLAY_GUIDANCE } from './iosCaptionTools.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
+import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
 import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
-import { VISION_TOOLS_GUIDANCE, VISION_TOOL_NAMES } from './iosVisionTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
 import { EDIT_RECIPE_GUIDANCE, EDIT_RECIPE_TOOL_NAME } from './editRecipeTools.js';
+import { levelHorizonContextLine, pickThumbnailContextLine } from './iosVisionTools.js';
 import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 import { RUN_FILTER_GRAPH_GUIDANCE, runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
@@ -581,18 +582,22 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   if (offeredTools.some(t => t.function.name === ANALYZE_MEDIA_TOOL_NAME)) {
     contextLines.push(MEDIA_ANALYSIS_GUIDANCE);
   }
+  if (offeredTools.some(t => t.function.name === SYNC_CUTS_TO_BEATS_TOOL_NAME)) {
+    contextLines.push(BEAT_SYNC_GUIDANCE);
+  }
   if (offeredTools.some(t => t.function.name === HIGHLIGHT_REEL_TOOL_NAME)) {
     contextLines.push(HIGHLIGHT_REEL_GUIDANCE);
   }
-  if (offeredTools.some(t => VISION_TOOL_NAMES.includes(t.function.name))) {
-    contextLines.push(VISION_TOOLS_GUIDANCE);
-  }
+  const thumbnailLine = pickThumbnailContextLine(offeredTools);
+  if (thumbnailLine) contextLines.push(thumbnailLine);
   if (offeredTools.some(t => t.function.name === REFRAME_TOOL_NAME)) {
     contextLines.push(REFRAME_GUIDANCE);
   }
   if (offeredTools.some(t => t.function.name === EDIT_RECIPE_TOOL_NAME)) {
     contextLines.push(EDIT_RECIPE_GUIDANCE);
   }
+  const horizonLine = levelHorizonContextLine(offeredTools);
+  if (horizonLine) contextLines.push(horizonLine);
   if (roundCapReached) {
     contextLines.push(toolRoundStopMessage(roundBudget));
   }
@@ -788,12 +793,16 @@ export async function handleClientExecution(req, res, userId, profile = null) {
         error = validatePlanStructure(call.arguments, {
           surface: iosInfo.isFinalCapIos ? 'ios' : 'web',
           knownTools,
-          checkStepArguments: (tool, args) => (
-            IOS_TIMELINE_TOOL_NAMES.includes(tool)
-              ? validateTimelineToolArguments(tool, args, 0, { allowStepRefs: true })
-              : null
-          ),
+          checkStepArguments: (tool, args) => {
+            if (IOS_TIMELINE_TOOL_NAMES.includes(tool)) {
+              return validateTimelineToolArguments(tool, args, 0, { allowStepRefs: true });
+            }
+            if (tool === SYNC_CUTS_TO_BEATS_TOOL_NAME) return validateBeatSyncArguments(args, { allowStepRefs: true });
+            return null;
+          },
         });
+      } else if (call.name === SYNC_CUTS_TO_BEATS_TOOL_NAME) {
+        error = validateBeatSyncArguments(call.arguments);
       } else if (IOS_TIMELINE_TOOL_NAMES.includes(call.name)) {
         error = call.name === 'batch_timeline_edits'
           ? validateBatchOperations(call.arguments)

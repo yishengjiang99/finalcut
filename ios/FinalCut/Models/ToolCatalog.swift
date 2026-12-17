@@ -113,14 +113,14 @@ enum ToolCatalog {
         "set_project_canvas": ["width", "height"],
         "batch_timeline_edits": ["operations"],
         "run_edit_plan": ["steps"],
+        "sync_cuts_to_beats": [],
         // On-device highlight reel (build 71+). Scored and assembled in HighlightReelExecutor.
         "make_highlight_reel": [],
         // On-device Vision analysis (MediaAnalyzer, Timeline/MediaAnalysisExecutor.swift). Read-only.
         "analyze_media": [],
         "search_media": [],
-        // On-device Vision tools (src/server/iosVisionTools.js): cover-frame picks and straightening.
+        // On-device cover-frame picks (src/server/iosVisionTools.js, ThumbnailPicker.swift).
         "pick_thumbnail": [],
-        "level_horizon": [],
         "edit_recipe": ["action"],
         "select_timeline_clip": [],
         "seek_playhead": ["seconds"],
@@ -137,6 +137,8 @@ enum ToolCatalog {
         "vignette_grain": ["effect"],
         "segment": ["action"],
         "audio_effect": ["effect"],
+        // Measured on device. No angle argument — a guessed tilt would be an estimate.
+        "level_horizon": [],
     ]
 
     /// Legacy web `toolFunctions` names → schema names.
@@ -183,6 +185,7 @@ enum ToolCatalog {
         "apply_effect", "clear_effect", "list_effects", "reframe_video",
         "channel_mixer", "color_adjust", "apply_filter", "stylize",
         "blur_sharpen", "lut", "vignette_grain", "segment",
+        "level_horizon",
     ]
 
     static func canonicalName(_ name: String) -> String {
@@ -313,7 +316,10 @@ enum ToolCatalog {
         case "lyric_captions":
             // Runs through `NativeToolParser` → `EditorViewModel.runLyricCaptions` (never the video upload path).
             return .reject(error: "unsupported_on_device")
-        case "make_highlight_reel", "analyze_media", "search_media", "pick_thumbnail", "level_horizon":
+        case "level_horizon":
+            // Measured and applied on device. Never upload the clip for a straighten.
+            return .reject(error: "unsupported_on_device")
+        case "make_highlight_reel", "analyze_media", "search_media", "pick_thumbnail":
             // Measured with Vision on device and dispatched before this planner. Never uploaded.
             return .reject(error: "unsupported_on_device")
         default:

@@ -28,6 +28,9 @@ enum NativeOp: Equatable, Sendable {
     case lut(LutOp)
     case vignetteGrain(VignetteGrainOp)
     case segment(SegmentOp)
+    /// `radians` is the `CIStraightenFilter` inputAngle: the negated measured
+    /// horizon, clamped to ±π. The filter rotates and scales to fill.
+    case levelHorizon(radians: Double)
     // Audio (video only)
     case volume(Double)
     case fade(isIn: Bool, duration: Double, start: Double?)
@@ -56,7 +59,8 @@ enum NativeOp: Equatable, Sendable {
     var isFrame: Bool {
         switch self {
         case .crop, .rotate, .flipHorizontal, .flipVertical, .resize, .pad, .colorControls, .hue, .colorFilter, .text,
-             .channelMixer, .colorAdjust, .applyFilter, .stylize, .blurSharpen, .lut, .vignetteGrain, .segment:
+             .channelMixer, .colorAdjust, .applyFilter, .stylize, .blurSharpen, .lut, .vignetteGrain, .segment,
+             .levelHorizon:
             return true
         default:
             return false
@@ -210,6 +214,7 @@ enum NativeToolParser {
         "apply_effect", "clear_effect", "list_effects",
         "channel_mixer", "color_adjust", "apply_filter", "stylize", "blur_sharpen",
         "lut", "vignette_grain", "segment",
+        "level_horizon",
     ]
 
     static let colorFilters: Set<String> = [
