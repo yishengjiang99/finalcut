@@ -117,8 +117,11 @@
   </div>
 
   <script type="module">
-    import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.0';
+    import { pipeline, env } from '/bert-vs-roberta/vendor/transformers.min.js';
     env.allowLocalModels = false;
+    env.backends.onnx.wasm.wasmPaths = '/bert-vs-roberta/vendor/ort/';
+    env.backends.onnx.wasm.numThreads = 1;
+    env.backends.onnx.wasm.proxy = false;
 
     const input = document.getElementById('input');
     const runBtn = document.getElementById('run');
@@ -173,10 +176,10 @@
       resultsDiv.style.display = 'none';
 
       try {
-        const [bertRes, robertaRes] = await Promise.all([
-          bertPipe(text, { top_k: 5 }),
-          robertaPipe(text, { top_k: 5 })
-        ]);
+        // One wasm instance (numThreads = 1). Concurrent OrtRun calls return a null output.
+        const bertRes = await bertPipe(text, { top_k: 5 });
+        // RoBERTa's mask token is <mask>. The box still asks for [MASK].
+        const robertaRes = await robertaPipe(text.replaceAll('[MASK]', '<mask>'), { top_k: 5 });
 
         renderPredictions(bertOut, bertRes);
         renderPredictions(robertaOut, robertaRes);
