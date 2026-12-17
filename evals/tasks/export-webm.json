@@ -1,0 +1,23 @@
+{
+  "id": "export-webm",
+  "order": 128,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Convert this video to WebM.",
+  "source": {
+    "group": "resize_crop_geometry",
+    "count": 29,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "webm",
+      "type": "container_format",
+      "failureClass": "format_not_converted",
+      "formats": [
+        "webm"
+      ]
+    }
+  ]
+}

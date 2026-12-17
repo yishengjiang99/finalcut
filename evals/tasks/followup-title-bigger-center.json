@@ -1,0 +1,62 @@
+{
+  "id": "followup-title-bigger-center",
+  "order": 107,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Yes please, make it bigger and move it to the centre.",
+  "source": {
+    "group": "text_title",
+    "count": 28,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "real follow-up; the agent offered to add a second title"
+  },
+  "checks": [
+    {
+      "id": "one_title",
+      "type": "overlay_text",
+      "failureClass": "duplicate_overlay",
+      "pattern": "summer vibes"
+    },
+    {
+      "id": "bigger",
+      "type": "trace_call",
+      "failureClass": "followup_ignored",
+      "tools": [
+        "add_text",
+        "style_captions",
+        "run_edit_plan",
+        "apply_edits"
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "tool": "add_text",
+      "arguments": {
+        "text": "SUMMER VIBES",
+        "x": 10,
+        "y": 20,
+        "fontsize": 36
+      }
+    }
+  ],
+  "history": [
+    {
+      "role": "user",
+      "content": "Add the title \"SUMMER VIBES\" in big letters at the top."
+    },
+    {
+      "role": "assistant",
+      "content": "Done, \"SUMMER VIBES\" is at the top."
+    },
+    {
+      "role": "user",
+      "content": "The title is a bit small, can you make it bigger and move it to the centre?"
+    },
+    {
+      "role": "assistant",
+      "content": "I can't resize text that's already there, but I can add a new bigger one in the centre."
+    }
+  ]
+}

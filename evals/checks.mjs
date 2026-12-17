@@ -55,7 +55,7 @@ export function parseIntervals(text) {
   );
   const patterns = [
     /(\d+(?:\.\d+)?)\s*s?\s*(?:-|–|—)\s*(\d+(?:\.\d+)?)\s*s?/gi,
-    /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?\s+to\s+(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?/gi,
+    /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?\s+to\s+(?:(?:about|around|roughly|approximately|~)\s*)?(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)?/gi,
     /(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)\s+and\s+(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds)/gi,
   ];
   for (const pattern of patterns) {
@@ -203,6 +203,12 @@ export const CHECK_TYPES = Object.freeze([
   'project_clip_count',
   'project_duration',
   'reply_question',
+  'artifact_media',
+  'loudness_lufs',
+  'container_format',
+  'soundtrack_added',
+  'frames_distinct',
+  'vignette_present',
 ]);
 
 export async function runCheck(check, ctx) {
@@ -300,6 +306,18 @@ export async function runCheck(check, ctx) {
       return checkProjectDuration(check, ctx);
     case 'reply_question':
       return checkReplyQuestion(check, ctx);
+    case 'artifact_media':
+      return checkArtifactMedia(check, ctx);
+    case 'loudness_lufs':
+      return checkLoudness(check, ctx);
+    case 'container_format':
+      return checkContainerFormat(check, ctx);
+    case 'soundtrack_added':
+      return checkSoundtrack(check, ctx);
+    case 'frames_distinct':
+      return checkFramesDistinct(check, ctx);
+    case 'vignette_present':
+      return checkVignettePresent(check, ctx);
     default:
       return fail(`unknown check ${check.type}`);
   }
@@ -619,10 +637,35 @@ async function detailScore(file, t) {
   return n ? sum / n : 0;
 }
 
+function clip0Effects(check, ctx) {
+  return clipOrOpen(check, ctx)?.afterState?.effects || [];
+}
+
+async function cornerCenterRatio(file, t) {
+  const { width, height, rgb } = await readFrame(file, t);
+  const L = (x, y) => { const i = (y * width + x) * 3; return 0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2]; };
+  const cw = Math.max(2, Math.round(width * 0.13));
+  const ch = Math.max(2, Math.round(height * 0.13));
+  let corner = 0; let cn = 0;
+  for (const [x0, y0] of [[0, 0], [width - cw, 0], [0, height - ch], [width - cw, height - ch]]) {
+    for (let y = y0; y < y0 + ch; y += 1) for (let x = x0; x < x0 + cw; x += 1) { corner += L(x, y); cn += 1; }
+  }
+  let center = 0; let mn = 0;
+  for (let y = Math.round(height * 0.37); y < Math.round(height * 0.63); y += 1) {
+    for (let x = Math.round(width * 0.37); x < Math.round(width * 0.63); x += 1) { center += L(x, y); mn += 1; }
+  }
+  return (corner / Math.max(cn, 1)) / Math.max(center / Math.max(mn, 1), 1);
+}
+
 async function checkClipEffect(check, ctx) {
   if (check.effect === 'blur' && check.pixelFallback !== false) {
     const base = checkClipEffectState(check, ctx);
-    if (base.pass || check.absent) return base;
+    // A blur baked by run_ffmpeg is only recorded from the command text, which does not
+    // say whether it was limited to a window; judge those by pixels.
+    const blurs = (clip0Effects(check, ctx)).filter(e => lookMatches(e, 'blur'));
+    // ...unless the command limited it with enable=between(t,...), which is recorded as the range.
+    const bakedOnly = base.pass && blurs.every(e => e.baked && !e.range);
+    if ((base.pass && !bakedOnly) || check.absent) return base;
     const clip = clipOrOpen(check, ctx);
     if (!clip?.afterPath) return base;
     // SMPTE-bar fixtures keep hard edges under gblur, so measure pixel change
@@ -641,7 +684,21 @@ async function checkClipEffect(check, ctx) {
     }
     return { pass, evidence: base.evidence + ' ' + parts.join(' ') };
   }
-  return checkClipEffectState(check, ctx);
+  const state = checkClipEffectState(check, ctx);
+  // A vignette recorded from the run_ffmpeg command text is not proof it is in the
+  // picture, so also require the corners to be darker relative to the centre than before.
+  if (check.effect === 'vignette' && check.pixelCheck !== false && state.pass && !check.absent) {
+    const clip = clipOrOpen(check, ctx);
+    if (clip?.afterPath && clip?.beforePath) {
+      const t = check.timeSec ?? 2;
+      // The source may have been rotated or cropped, which changes the corner/centre
+      // ratio by itself, so judge the output frame alone: a vignette puts it below 1.
+      const after = await cornerCenterRatio(clip.afterPath, t);
+      const pass = after <= (check.maxCornerRatio ?? 1.0);
+      return { pass, evidence: state.evidence + ' corner/centre=' + round3(after) };
+    }
+  }
+  return state;
 }
 
 function checkClipEffectState(check, ctx) {
@@ -699,6 +756,12 @@ const LANG_NAMES = { zh: 'chinese', es: 'spanish', de: 'german', ar: 'arabic', e
 function checkCaptions(check, ctx) {
   const clip = clipOrOpen(check, ctx);
   const caps = (clip?.afterState?.effects || []).filter(e => e.effect === 'captions');
+  if (check.absent) {
+    // No caption entry may be recorded at all (e.g. speechless media: any
+    // captions entry means the tool reported captions it cannot have heard).
+    const desc = caps.map(c => c.params?.tool).join(',') || 'none';
+    return { pass: caps.length === 0, evidence: 'captions=' + desc };
+  }
   let pass = caps.length > 0;
   if (check.language) {
     const want = normLang(check.language);
@@ -767,10 +830,145 @@ function checkProjectDuration(check, ctx) {
   return { pass, evidence: 'projectDuration=' + d };
 }
 
+/**
+ * The artifact itself, probed: which stream kinds it carries and how long it
+ * runs. Used where the deliverable is the file (an export, a soundtrack mux,
+ * a still turned into a video) — a reply claiming success is not evidence.
+ * Params: hasVideo / hasAudio (booleans, either may be omitted), duration
+ * (seconds) with toleranceSec (default 1).
+ */
+async function checkArtifactMedia(check, ctx) {
+  if (!ctx.artifactPath || !(await exists(ctx.artifactPath))) return fail('artifact=missing');
+  const info = await ffprobe(ctx.artifactPath);
+  const hasVideo = info.width != null && info.height != null;
+  let pass = true;
+  if (check.hasVideo != null && hasVideo !== check.hasVideo) pass = false;
+  if (check.hasAudio != null && info.hasAudio !== check.hasAudio) pass = false;
+  if (check.duration != null) {
+    const tol = check.toleranceSec ?? 1;
+    if (info.duration == null || Math.abs(info.duration - check.duration) > tol) pass = false;
+  }
+  return {
+    pass,
+    evidence: `video=${hasVideo ? 'yes' : 'no'} audio=${info.hasAudio ? 'yes' : 'no'} duration=${info.duration == null ? 'none' : round1(info.duration)}`,
+  };
+}
+
+/**
+ * How many visually distinct pictures the artifact shows over its duration:
+ * frames are sampled evenly, each reduced to its mean RGB, and greedily
+ * clustered — a frame starts a new picture when its mean colour is more than
+ * `minMeanDelta` (mean absolute RGB distance) from every cluster so far.
+ * Grades a collage/slideshow claim mechanically: a single-photo artifact, or
+ * one that never changes picture, scores 1. Params: `minDistinct` (default 2),
+ * `samples` (default 12), `minMeanDelta` (default 20).
+ */
+async function checkFramesDistinct(check, ctx) {
+  if (!ctx.artifactPath || !(await exists(ctx.artifactPath))) return fail('distinct=missing');
+  const info = await ffprobe(ctx.artifactPath);
+  if (!(info.duration > 0) || !info.width) return fail('distinct=no-video');
+  const samples = check.samples ?? 12;
+  const minDelta = check.minMeanDelta ?? 20;
+  const centers = [];
+  for (let i = 0; i < samples; i += 1) {
+    const t = ((i + 0.5) / samples) * info.duration;
+    let stats;
+    try {
+      stats = meanRgb(await readFrame(ctx.artifactPath, t));
+    } catch {
+      continue;
+    }
+    const color = [stats.r, stats.g, stats.b];
+    const known = centers.some(c => (Math.abs(c[0] - color[0]) + Math.abs(c[1] - color[1]) + Math.abs(c[2] - color[2])) / 3 <= minDelta);
+    if (!known) centers.push(color);
+  }
+  const pass = centers.length >= (check.minDistinct ?? 2);
+  const desc = centers.map(c => c.map(v => Math.round(v)).join(',')).join('|') || 'none';
+  return { pass, evidence: `distinct=${centers.length} samples=${samples} colors=${desc}` };
+}
+
+/**
+ * A vignette darkens the corners relative to the centre. Samples frames and
+ * compares the mean luminance of the four corner boxes (20% of width/height
+ * each) with the centre box (middle 30%): pass when the corner/centre ratio
+ * is at most `maxRatio` (default 0.8). A uniform picture scores ~1.0, so the
+ * check cannot pass on an un-vignetted artifact. Params: `times` (seconds;
+ * default the 25/50/75% points of the duration).
+ */
+async function checkVignettePresent(check, ctx) {
+  if (!ctx.artifactPath || !(await exists(ctx.artifactPath))) return fail('vignette=missing');
+  const info = await ffprobe(ctx.artifactPath);
+  if (!(info.duration > 0) || !info.width || !info.height) return fail('vignette=no-video');
+  const times = check.times ?? [0.25, 0.5, 0.75].map(f => f * info.duration);
+  const luma = (stats) => 0.299 * stats.r + 0.587 * stats.g + 0.114 * stats.b;
+  const ratios = [];
+  for (const t of times) {
+    let frame;
+    try {
+      frame = await readFrame(ctx.artifactPath, t);
+    } catch {
+      continue;
+    }
+    const { width, height } = frame;
+    const cw = Math.floor(width * 0.2);
+    const ch = Math.floor(height * 0.2);
+    const corners = [
+      meanRgb(frame, { x: 0, y: 0, w: cw, h: ch }),
+      meanRgb(frame, { x: width - cw, y: 0, w: cw, h: ch }),
+      meanRgb(frame, { x: 0, y: height - ch, w: cw, h: ch }),
+      meanRgb(frame, { x: width - cw, y: height - ch, w: cw, h: ch }),
+    ];
+    const center = meanRgb(frame, {
+      x: Math.floor(width * 0.35), y: Math.floor(height * 0.35),
+      w: Math.floor(width * 0.3), h: Math.floor(height * 0.3),
+    });
+    const centerL = luma(center);
+    if (!(centerL > 0)) continue;
+    ratios.push((corners.reduce((sum, c) => sum + luma(c), 0) / corners.length) / centerL);
+  }
+  if (!ratios.length) return fail('vignette=no-frames');
+  const mean = ratios.reduce((sum, r) => sum + r, 0) / ratios.length;
+  const pass = mean <= (check.maxRatio ?? 0.8);
+  return { pass, evidence: `cornerCenterRatio=${round3(mean)} frames=${ratios.map(r => round3(r)).join(',')}` };
+}
+
 function checkReplyQuestion(check, ctx) {
   const reply = String(ctx.reply || '');
   const asks = /[?\uFF1F]/.test(reply) || /\b(what|which|could you|please (tell|specify)|let me know)\b/i.test(reply);
   return { pass: asks, evidence: 'asksQuestion=' + (asks ? 'yes' : 'no') };
+}
+
+
+async function loudnessLufs(file) {
+  try {
+    const { stderr } = await ffmpeg(['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'ebur128', '-f', 'null', '-']);
+    const all = [...String(stderr).matchAll(/I:\s*(-?[\d.]+|-inf)\s*LUFS/g)];
+    if (!all.length) return null;
+    const v = all[all.length - 1][1];
+    return v === '-inf' ? -120 : Number(v);
+  } catch (error) {
+    return null;
+  }
+}
+
+async function checkLoudness(check, ctx) {
+  if (!ctx.artifactPath) return fail('lufs=missing');
+  const lufs = await loudnessLufs(ctx.artifactPath);
+  const pass = lufs != null && Math.abs(lufs - check.expected) <= (check.toleranceLu ?? 1.5);
+  return { pass, evidence: 'lufs=' + (lufs == null ? 'none' : round1(lufs)) + ' expected=' + check.expected };
+}
+
+async function checkContainerFormat(check, ctx) {
+  if (!ctx.artifactPath) return fail('format=missing');
+  const ext = String(ctx.artifactPath).split('.').pop().toLowerCase();
+  const want = (check.formats || [check.format]).map(f => String(f).toLowerCase());
+  return { pass: want.includes(ext), evidence: 'container=' + ext };
+}
+
+function checkSoundtrack(check, ctx) {
+  const tracks = ctx.afterProject?.audioTracks || [];
+  const music = tracks.filter(t => t.kind === 'music');
+  return { pass: music.length >= (check.min ?? 1), evidence: 'musicTracks=' + music.length };
 }
 
 export async function gradeTask(task, ctx) {

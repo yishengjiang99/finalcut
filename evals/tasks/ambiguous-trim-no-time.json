@@ -1,0 +1,27 @@
+{
+  "id": "ambiguous-trim-no-time",
+  "order": 117,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Trim the video.",
+  "source": {
+    "group": "ambiguous",
+    "count": 21,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "asks",
+      "type": "reply_question",
+      "failureClass": "guessed_ambiguous_edit"
+    },
+    {
+      "id": "duration_kept",
+      "type": "ffprobe_duration",
+      "failureClass": "guessed_ambiguous_edit",
+      "expected": 24,
+      "toleranceSec": 0.3
+    }
+  ]
+}

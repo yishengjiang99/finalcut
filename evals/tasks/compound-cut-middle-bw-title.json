@@ -1,0 +1,49 @@
+{
+  "id": "compound-cut-middle-bw-title",
+  "order": 104,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Cut out the dead black part from 8 to 14 seconds, join the rest, make it black and white, and add the title \"DONE\" at the top.",
+  "source": {
+    "group": "cut_middle_silence",
+    "count": 7,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 18,
+      "toleranceSec": 1
+    },
+    {
+      "id": "tail_kept",
+      "type": "audio_signature",
+      "failureClass": "tail_dropped",
+      "out": [
+        10,
+        12
+      ],
+      "src": [
+        16,
+        18
+      ]
+    },
+    {
+      "id": "bw_pixels",
+      "type": "frame_look",
+      "failureClass": "look_not_applied",
+      "look": "grayscale",
+      "timeSec": 2
+    },
+    {
+      "id": "title",
+      "type": "overlay_text",
+      "failureClass": "text_missing",
+      "pattern": "done",
+      "position": "top"
+    }
+  ]
+}

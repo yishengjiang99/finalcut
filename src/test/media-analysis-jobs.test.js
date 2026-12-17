@@ -35,7 +35,7 @@ describe('mediaSearchForJob', () => {
   });
 
   it('400s on invalid search arguments with the search code', () => {
-    const { status, body } = mediaSearchForJob(analyzedJob(), { kinds: ['faces'] });
+    const { status, body } = mediaSearchForJob(analyzedJob(), { kinds: ['not_a_kind'] });
     expect(status).toBe(400);
     expect(body.code).toBe('invalid_arguments');
   });

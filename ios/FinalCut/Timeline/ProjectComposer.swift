@@ -262,7 +262,9 @@ extension NativeComposer {
             // canvas fit, captions) moves into the handler instead, keyed by
             // the active layout entry at the requested time.
             let captions = project.projectCaptions()
-            let captionRenderer = FrameRenderer(ops: [], sourceSize: renderSize, captions: captions)
+            let captionRenderer = FrameRenderer(
+                ops: [], sourceSize: renderSize, captions: captions,
+                captionStyle: project.captionStyle ?? .standard)
             let fit = project.canvas.fit
             videoComposition = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
                 let t = request.compositionTime
@@ -376,7 +378,8 @@ extension NativeComposer {
             guard !layers.isEmpty else { continue }
             instructions.append(ProjectCompositionInstruction(
                 timeRange: CMTimeRange(start: start, end: end),
-                layers: layers, canvasSize: renderSize, fit: project.canvas.fit, captions: captions))
+                layers: layers, canvasSize: renderSize, fit: project.canvas.fit, captions: captions,
+                captionStyle: project.captionStyle ?? .standard))
         }
         return instructions
     }

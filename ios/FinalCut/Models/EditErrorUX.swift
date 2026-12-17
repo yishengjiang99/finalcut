@@ -55,6 +55,11 @@ enum UXCopy {
     static let captionsOnDevice = "Captions"                                   // captions.done (+ " · On device")
     static let captionsNoSpeech = "No speech found to caption."               // captions.noSpeech
     static let captionsPermission = "Turn on Speech Recognition for FinalCap in Settings to make captions." // captions.permission
+    static let captionsTooLong = "This clip is too long to caption on your iPhone. Try a clip under 10 minutes."
+    static let captionsRestyled = "Caption style updated"
+    static let captionsCleared = "Captions removed"
+    static let captionsNoneToRestyle = "There are no captions to restyle. Add captions first."
+    static let captionsNoneToClear = "There are no captions to remove."
 
     static func exportRendering(percent: Int) -> String { "\(exportRendering) \(percent)%" }
 }
@@ -102,7 +107,8 @@ enum EditFailureKind: String, Codable, Equatable {
              "audio_clip_nonpositive_duration", "project_revision_conflict", "reorder_ids_mismatch",
              "split_outside_clip", "asset_not_video", "asset_has_no_audio", "duplicate_clip_id",
              "duplicate_asset_id", "duplicate_audio_clip_id", "clip_missing_asset",
-             "audio_clip_missing_asset", "selected_clip_missing":
+             "audio_clip_missing_asset", "selected_clip_missing",
+             "no_music_track", "no_clear_beat":
             return .invalidArguments
         case "unsupported_on_device": return .unavailable
         case ServerErrorCode.unsupportedForPhoto: return .photoUnsupported

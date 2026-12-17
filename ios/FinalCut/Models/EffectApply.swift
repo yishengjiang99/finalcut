@@ -173,6 +173,9 @@ enum RegistryEffectPlanner {
                 width: Int(number(values, "width")), height: Int(number(values, "height")))
         case "rotate":
             return .rotate(degrees: number(values, "degrees"))
+        case "level_horizon":
+            guard let radians = values["radians"]?.doubleValue, radians.isFinite else { return nil }
+            return .levelHorizon(radians: radians)
         case "flip_horizontal": return .flipHorizontal
         case "flip_vertical": return .flipVertical
         default: return nil

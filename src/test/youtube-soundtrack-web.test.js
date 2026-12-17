@@ -78,6 +78,17 @@ describe('buildAddAudioTrackArgs soundtrack options', () => {
     expect(() => buildAddAudioTrackArgs({ mode: 'replace', volume: 1, startOffset: -1 }, io)).toThrow(/startOffset/);
     expect(() => buildAddAudioTrackArgs({ mode: 'mix', volume: 1, originalVolume: 1.5 }, io)).toThrow(/originalVolume/);
   });
+
+  it('duration limits the audio input read (-t as an input option, after any -ss)', () => {
+    const plain = buildAddAudioTrackArgs({ mode: 'replace', volume: 1, duration: 20 }, io);
+    const audioInput = plain.indexOf('track.m4a');
+    expect(plain.slice(audioInput - 3, audioInput + 1)).toEqual(['-t', '20', '-i', 'track.m4a']);
+    const ranged = buildAddAudioTrackArgs({ mode: 'replace', volume: 1, startOffset: 30, duration: 20 }, io);
+    const rangedInput = ranged.indexOf('track.m4a');
+    expect(ranged.slice(rangedInput - 5, rangedInput + 1)).toEqual(['-ss', '30', '-t', '20', '-i', 'track.m4a']);
+    expect(() => buildAddAudioTrackArgs({ mode: 'replace', volume: 1, duration: 0 }, io)).toThrow(/duration/);
+    expect(() => buildAddAudioTrackArgs({ mode: 'replace', volume: 1, duration: -5 }, io)).toThrow(/duration/);
+  });
 });
 
 describe('toolFunctions.youtube_soundtrack (web)', () => {
@@ -143,6 +154,30 @@ describe('toolFunctions.youtube_soundtrack (web)', () => {
     );
     expect(result).toContain('Failed');
     expect(result).toContain('past the end');
+    expect(engine.addAudioTrack).not.toHaveBeenCalled();
+  });
+
+  it('passes a duration_seconds range through to the mix and reports the range used', async () => {
+    const result = await toolFunctions.youtube_soundtrack(
+      { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', start_offset: 30, duration_seconds: 20 },
+      videoData, mockSetVideoFileData, mockAddMessage
+    );
+    expect(result).toContain('Soundtrack applied');
+    expect(result).toContain('using 30s–50s of the song');
+    expect(engine.addAudioTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ startOffset: 30, duration: 20 }),
+      videoData, expect.any(String), expect.objectContaining({ extension: 'm4a' })
+    );
+  });
+
+  it('rejects an invalid duration_seconds before fetching', async () => {
+    for (const duration_seconds of [0, -1, 601, '20']) {
+      expect(await toolFunctions.youtube_soundtrack(
+        { url: 'https://youtu.be/dQw4w9WgXcQ', duration_seconds },
+        videoData, mockSetVideoFileData, mockAddMessage
+      )).toContain('Failed');
+    }
+    expect(global.fetch).not.toHaveBeenCalled();
     expect(engine.addAudioTrack).not.toHaveBeenCalled();
   });
 

@@ -4,5 +4,7 @@
 <dict>
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>FinalCap uses speech recognition on your iPhone to create captions for your videos and to let you speak your edits.</string>
 </dict>
 </plist>

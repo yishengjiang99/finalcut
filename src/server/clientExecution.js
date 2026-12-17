@@ -465,6 +465,37 @@ export function toolRoundStopMessage(assessment) {
   return `Tool-call limit (${MAX_TOOL_ROUNDS} rounds) reached for this turn: do not call tools; give the final answer now.`;
 }
 
+/** Result codes the model can fix itself by changing the call. */
+const CORRECTABLE_ERRORS = new Set(['invalid_arguments', 'invalid_arguments_json']);
+
+/**
+ * The last edit in this turn that was rejected for its arguments, when no edit
+ * has succeeded since. Reads (list_effects, get_*) do not count either way.
+ * Returns { name, message } or null.
+ */
+export function unrecoveredArgumentError(messages) {
+  let pending = null;
+  for (const m of currentTurn(messages)) {
+    if (m.role !== 'tool') continue;
+    const name = toolNameForCall(messages, m.tool_call_id);
+    if (!name || INFO_TOOLS.has(name)) continue;
+    const result = parseToolResult(m.content);
+    if (result?.ok === true) {
+      pending = null;
+    } else if (result && (CORRECTABLE_ERRORS.has(result.error) || CORRECTABLE_ERRORS.has(result.code))) {
+      pending = { name, message: String(result.message || result.error || '').slice(0, 400) };
+    }
+  }
+  return pending;
+}
+
+/** What the model is told before it may answer over an edit that never ran. */
+export function argumentRetryMessage(failed) {
+  return `Your ${failed.name} call was rejected for its arguments and no edit has succeeded since: ${failed.message} ` +
+    'Nothing changed yet, so do not tell the user it is done. Call the tool again now with corrected arguments (the error and any list_effects result above name the valid ones). ' +
+    'Only if no tool can do it, tell the user plainly that the edit did not run.';
+}
+
 /** Tool results with `ok: true` in the current user turn (edits the device applied). */
 export function countOkToolResultsInTurn(messages) {
   return currentTurn(messages)
@@ -539,4 +570,131 @@ export function toClientToolCalls(toolCalls = []) {
     if (argumentsError) out.argumentsError = argumentsError;
     return out;
   });
+}
+
+
+const EDIT_INTENTS = [
+  { id: 'trim', re: /\b(trim|keep only|cut (out|off)?|remove the first|take seconds|shorten)\b/i,
+    tools: ['trim_video', 'trim_video_clip', 'remove_range', 'remove_silences', 'split_video_clip'] },
+  { id: 'speed', re: /\b(\d+(\.\d+)?\s*[x×]\s*speed|speed (it )?up|slow (it )?down|half speed|faster|slower|\d+(\.\d+)?x)\b/i,
+    tools: ['adjust_speed', 'set_clip_speed', 'speed'] },
+  { id: 'saturation', re: /\b(saturation|saturat\w*|vivid|more colou?rful)\b/i,
+    tools: ['adjust_saturation', 'apply_effect', 'apply_edits', 'color_adjust', 'run_filter_graph'] , effect: /saturation|color_controls|vivid/ },
+  { id: 'bw', re: /\b(black and white|black & white|grayscale|greyscale|b&w)\b/i,
+    tools: ['apply_color_filter', 'apply_effect', 'apply_edits', 'lut', 'adjust_saturation', 'color_adjust', 'run_filter_graph'] },
+  { id: 'aspect', re: /\b(vertical|9\s*[:x]\s*16|square|1\s*[:x]\s*1|4\s*[:x]\s*5|portrait|aspect)\b/i,
+    tools: ['resize_video', 'resize_video_preset', 'crop_video', 'apply_edits', 'run_filter_graph'] },
+  { id: 'rotate', re: /\brotate\b/i, tools: ['rotate_video', 'apply_edits', 'apply_effect', 'run_filter_graph'] },
+  { id: 'text', re: /\b(title|text|caption that says|overlay text)\b/i, tools: ['add_text', 'run_filter_graph'] },
+  { id: 'mute', re: /\b(mute|volume|louder|quieter|turn (it |the audio )?(up|down))\b/i,
+    tools: ['adjust_audio_volume', 'volume', 'mute_audio_track', 'apply_effect', 'audio_effect', 'set_clip_original_audio', 'run_filter_graph'] },
+  { id: 'captions', re: /\b(captions|subtitles)\b/i, tools: ['generate_captions', 'lyric_captions', 'style_captions'] },
+  { id: 'blur', re: /\bblur\b/i, tools: ['blur_sharpen', 'run_ffmpeg', 'run_filter_graph', 'apply_effect'] },
+  { id: 'vignette', re: /\bvignette\b/i, tools: ['vignette_grain', 'apply_effect', 'run_filter_graph'] },
+];
+
+function userText(messages) {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'user') {
+      const c = messages[i].content;
+      return typeof c === 'string' ? c : Array.isArray(c) ? c.map(p => p?.text || '').join(' ') : '';
+    }
+  }
+  return '';
+}
+
+/** Successful edit calls in the current turn, with plan steps and apply_edits ops flattened. */
+function successfulEdits(messages) {
+  const out = [];
+  const turn = currentTurn(messages);
+  const results = new Map();
+  for (const m of turn) if (m.role === 'tool') results.set(m.tool_call_id, parseToolResult(m.content));
+  for (const m of turn) {
+    if (m.role !== 'assistant' || !Array.isArray(m.tool_calls)) continue;
+    for (const call of m.tool_calls) {
+      const res = results.get(call.id);
+      if (!res || res.ok !== true) continue;
+      const name = call.function?.name;
+      let args = {};
+      try { args = JSON.parse(call.function?.arguments || '{}'); } catch { args = {}; }
+      out.push({ name, args });
+      if (name === 'run_edit_plan' && Array.isArray(args.steps)) {
+        for (const s of args.steps) out.push({ name: s?.tool, args: s?.arguments || {} });
+      }
+      if ((name === 'apply_edits' || args.edits) && Array.isArray(args.edits)) {
+        for (const e of args.edits) out.push({ name: e?.op, args: e || {} });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Compound request completion check. When the user's message asks for three or
+ * more distinct edits and the model gives a final answer, return the requested
+ * edits that no successful tool call covers. Conservative: only fires for 3+
+ * detected edits, so single and two-part requests are never re-prompted.
+ */
+export function missingCompoundEdits(messages) {
+  const text = userText(messages);
+  if (!text) return [];
+  const asked = EDIT_INTENTS.filter(intent => intent.re.test(text));
+  if (asked.length < 3) return [];
+  const done = successfulEdits(messages);
+  if (!done.length) return [];
+  return asked.filter(intent => !done.some(call => intent.tools.includes(call.name))).map(intent => intent.id);
+}
+
+export function completionCheckMessage(missing) {
+  return 'Before you answer: this request asks for several edits, and these parts have no successful tool call in this turn: ' +
+    missing.join(', ') + '. Do the missing edits now with the right tools. ' +
+    'If a part cannot be done, tell the user plainly which part did not happen instead of saying it is done.';
+}
+
+function canonicalArgs(raw) {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
+    return stableStringify(parsed);
+  } catch {
+    return String(raw);
+  }
+}
+
+/**
+ * Calls in `calls` ({ name, arguments }) that repeat, unchanged, a call that already
+ * failed in this turn. Retrying the identical call cannot succeed.
+ */
+export function repeatedFailedCalls(messages, calls) {
+  const failed = new Map();
+  const succeeded = new Map();
+  const turn = currentTurn(messages);
+  const results = new Map();
+  for (const m of turn) if (m.role === 'tool') results.set(m.tool_call_id, parseToolResult(m.content));
+  for (const m of turn) {
+    for (const call of m.tool_calls || []) {
+      const res = results.get(call.id);
+      if (!res) continue;
+      const key = call.function?.name + ' ' + canonicalArgs(call.function?.arguments);
+      if (res.ok === false || /^failed\b/i.test(String(res.message || ''))) {
+        failed.set(key, String(res.message || res.error || ''));
+      } else if (call.function?.name === 'run_ffmpeg' && res.ok === true) {
+        // Repeating an identical run_ffmpeg that already succeeded applies the same
+        // filter again (a vignette stacks and gets darker), so treat it as a repeat.
+        succeeded.set(key, 'it already ran and succeeded');
+      }
+    }
+  }
+  return (calls || [])
+    .map(call => ({ name: call.function?.name ?? call.name, key: (call.function?.name ?? call.name) + ' ' + canonicalArgs(call.function?.arguments ?? call.arguments) }))
+    .filter(c => failed.has(c.key) || succeeded.has(c.key))
+    .map(c => ({ name: c.name, message: (failed.get(c.key) || succeeded.get(c.key)).slice(0, 300), alreadyDone: !failed.has(c.key) }));
+}
+
+export function repeatedCallMessage(repeated) {
+  const first = repeated[0];
+  if (first.alreadyDone) {
+    return `You just sent ${first.name} with exactly the same command that already ran successfully in this turn. It was not run again, because repeating it would apply the same filter twice. Check the earlier result: if it succeeded, tell the user what was done.`;
+  }
+  return `You just sent ${first.name} with exactly the same arguments that already failed in this turn: ${first.message} ` +
+    'Sending it again will fail the same way, so it was not run. Change the arguments as the error says, use a different tool, or tell the user plainly which edit did not happen.';
 }

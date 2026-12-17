@@ -21,7 +21,7 @@ final class NativeToolParserTests: XCTestCase {
 
     func testAllowlistIsTheBuild10Twenty() {
         // 22 from the build-10 allowlist + youtube_soundtrack + add_soundtrack + read_speech + 9 grouped tools.
-        XCTAssertEqual(NativeToolParser.supportedTools.count, 34)
+        XCTAssertEqual(NativeToolParser.supportedTools.count, 36)
         XCTAssertTrue(NativeToolParser.isSupported("color_adjust"))
         XCTAssertTrue(NativeToolParser.isSupported("add_soundtrack"))
         XCTAssertTrue(NativeToolParser.isSupported("youtube_soundtrack"))

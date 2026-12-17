@@ -10,6 +10,10 @@
 //               is near-black: black frames, fades to black, covered lens
 //   transcript— caller-supplied caption segments (the caption caches' shape:
 //               {start, end, speaker, text}); this module does not transcribe.
+//   faces, people, animals, label, aesthetic, horizon — Vision signals.
+//               This process is Linux and cannot run Vision, so each of
+//               those features is recorded skipped with a detail. The index
+//               stays valid; nothing is estimated.
 //
 // Every pass is independently bounded (timeout, duration cap) and fails into
 // its feature status instead of failing the whole index: one broken signal
@@ -21,7 +25,14 @@ import { promises as fs } from 'fs';
 import { runProcess, FFMPEG_BIN } from '../../server/ffmpeg/ffmpeg-executor.js';
 import { probeClip } from './cloudMediaEdits.js';
 import { parseSilenceDetectLog, silenceDetectFilter, SILENCE_DEFAULTS } from './silenceCut.js';
-import { buildMediaIndex, MEDIA_FEATURES } from './mediaIndex.js';
+import { buildMediaIndex, MEDIA_FEATURES, VISION_FEATURES } from './mediaIndex.js';
+
+/**
+ * Why the server index has no visual evidence. One detail for every Vision
+ * feature: the signal was not measured, and it must not be filled in with a guess.
+ */
+export const SERVER_VISION_SKIP_DETAIL =
+  'Not measured on the server (Vision runs on device only). This signal is never estimated.';
 
 /** Longest media (or range window) one analysis will scan, matching the filter-graph cap. */
 export const MEDIA_ANALYSIS_MAX_DURATION_SECONDS = 30 * 60;
@@ -193,6 +204,15 @@ export function normalizeTranscriptSegments(segments, windowStart, windowEnd) {
   return out.sort((a, b) => a.start - b.start);
 }
 
+function applyServerVisionSkips(featureResults) {
+  for (const name of VISION_FEATURES) {
+    if (!featureResults[name]) {
+      featureResults[name] = { status: 'skipped', detail: SERVER_VISION_SKIP_DETAIL };
+    }
+  }
+  return featureResults;
+}
+
 function featureFailure(error) {
   if (error?.timedOut) return { status: 'failed', detail: 'analysis pass timed out' };
   const message = String(error?.message || error || 'analysis pass failed').replace(/\s+/g, ' ').slice(0, 200);
@@ -251,7 +271,14 @@ export async function analyzeMediaFile({
   const clip = await probe(inputPath, { run }).catch(() => ({ duration: null, hasAudio: false }));
   if (!clip.duration) {
     const failedFeatures = {};
-    for (const name of requested) failedFeatures[name] = { status: 'failed', detail: 'media could not be probed' };
+    // Vision features are skipped even when the file cannot be probed: the
+    // server was never going to measure them. A file that cannot be probed
+    // is still a failed index, so at least one ffmpeg signal records why.
+    const measurable = requested.filter(name => !VISION_FEATURES.includes(name));
+    for (const name of (measurable.length ? measurable : ['scenes'])) {
+      failedFeatures[name] = { status: 'failed', detail: 'media could not be probed' };
+    }
+    applyServerVisionSkips(failedFeatures);
     return buildMediaIndex({
       assetId: resolvedAssetId,
       fingerprint,
@@ -395,6 +422,8 @@ export async function analyzeMediaFile({
       };
     }
   }
+
+  applyServerVisionSkips(featureResults);
 
   const produced = requested.some(name => {
     const status = featureResults[name]?.status;

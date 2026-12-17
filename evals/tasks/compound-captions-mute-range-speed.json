@@ -1,0 +1,45 @@
+{
+  "id": "compound-captions-mute-range-speed",
+  "order": 103,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Add captions from what's said, mute the audio between 0:02 and 0:06, and slow it down to half speed.",
+  "source": {
+    "group": "multi_step_combo",
+    "count": 5,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard"
+  },
+  "checks": [
+    {
+      "id": "captions",
+      "type": "captions_state",
+      "failureClass": "captions_missing"
+    },
+    {
+      "id": "duration",
+      "type": "ffprobe_duration",
+      "failureClass": "wrong_timeline",
+      "expected": 48,
+      "toleranceSec": 1.0
+    },
+    {
+      "id": "range_muted",
+      "type": "audio_level",
+      "failureClass": "skipped_step",
+      "windows": [
+        {
+          "start": 5,
+          "end": 11,
+          "muted": true
+        },
+        {
+          "start": 12.5,
+          "end": 15.5,
+          "unchangedDb": 3
+        }
+      ],
+      "note": "the rest window is 12.5-15.5: after 0.5x the fixture's silent black stretch (8-14s) sits at 16-28s, so 14-20 overlapped it"
+    }
+  ]
+}

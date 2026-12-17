@@ -135,7 +135,7 @@ const MUTATIONS = new Set([
 function filtersForEffects(clipId, effects) {
   const filters = [];
   for (const entry of effects || []) {
-    if (entry.effect === 'volume' || entry.effect === 'fade') continue;
+    if (entry.effect === 'volume' || entry.effect === 'fade' || entry.effect === 'normalize' || entry.effect === 'dynamic_normalize' || entry.effect === 'captions') continue;
     if (entry.filter) {
       filters.push(withEnable(entry.filter, entry.range));
       continue;
@@ -160,6 +160,11 @@ const GEOMETRY_EFFECTS = new Set(['geometry']);
 function audioFiltersFor(effects, speed) {
   const filters = [];
   for (const entry of effects || []) {
+    if (entry.effect === 'normalize') {
+      filters.push('loudnorm=I=' + num(entry.params?.target, -16) + ':TP=-1.5:LRA=11');
+      continue;
+    }
+    if (entry.effect === 'dynamic_normalize') { filters.push('dynaudnorm'); continue; }
     if (entry.effect !== 'volume') continue;
     const v = num(entry.params?.volume, 1);
     filters.push(withEnable(`volume=${v}`, entry.range));
@@ -228,8 +233,6 @@ function targetIds(session, args) {
     if (target.project === true) return session.clips.map(clip => clip.id);
   }
   if (typeof args?.clipId === 'string') return [args.clipId];
-  // The web tools have no clip target: they edit the whole project output.
-  if (session.surface === 'web') return session.clips.map(clip => clip.id);
   return [session.selectedClipId];
 }
 
@@ -273,6 +276,8 @@ const FIXTURE_SPECS = {
   clip3: (manifest) => [{ ...manifest.clip3, id: 'clip', label: 'Open clip' }],
   'two-clips': (manifest) => [manifest.clipA, manifest.clipB],
   titled: (manifest) => [manifest.titled],
+  still: (manifest) => [manifest.still],
+  photos: (manifest) => [manifest.photoA, manifest.photoB, manifest.photoC],
 };
 
 export async function createSession({ manifest, fixture, task, dir }) {
@@ -287,6 +292,7 @@ export async function createSession({ manifest, fixture, task, dir }) {
     clips.push({
       id,
       label: spec.label || id,
+      still: Boolean(spec.still),
       assetId: `asset-${id}`,
       sourcePath: spec.file,
       originalPath: spec.file,
@@ -343,6 +349,13 @@ export async function createSession({ manifest, fixture, task, dir }) {
     clip.renderedPath = initial;
   } else {
     for (const clip of clips) {
+      if (clip.still) {
+        // A photo has no rendered baseline: the file itself is before/after
+        // until a tool turns it into something else.
+        clip.baselinePath = clip.sourcePath;
+        clip.beforePath = clip.sourcePath;
+        continue;
+      }
       const baseline = path.join(dir, `${clip.id}-baseline.mp4`);
       await renderState({
         sourcePath: clip.sourcePath, effects: [], overlays: [], outputPath: baseline, fontFile: font, clipId: clip.id,
@@ -517,6 +530,18 @@ function tokenize(command) {
   return tokens;
 }
 
+const FFMPEG_EFFECT_PATTERNS = [
+  [/\b(boxblur|gblur|avgblur|smartblur|bilateral)\b/, 'blur_sharpen', 'blur'],
+  [/\bvignette\b/, 'vignette_grain', 'vignette'],
+  [/\bnoise=/, 'vignette_grain', 'grain'],
+  [/hue=s=0\b|colorchannelmixer=\.3:\.4:\.3/, 'color_filter', 'black_and_white'],
+];
+
+function enableRange(text) {
+  const m = text.match(/between\(\s*t\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)/);
+  return m ? { start: Number(m[1]), end: Number(m[2]) } : null;
+}
+
 async function runFfmpegCommand(session, command) {
   // ';' inside quotes is filtergraph syntax (split/concat chains), not shell.
   if (hasShellSyntaxOutsideQuotes(command)) return fail('invalid_command', 'shell syntax is not available');
@@ -543,8 +568,16 @@ async function runFfmpegCommand(session, command) {
     clip.renderedPath = dest;
     clip.sourcePath = dest;
     clip.duration = (await ffprobe(dest)).duration;
-    session.effects.clips.find(item => item.id === clip.id).effects = [];
-    session.overlays[clip.id] = [];
+    const ledgerEntry = session.effects.clips.find(item => item.id === clip.id);
+    const cmdText = args.join(' ');
+    const copiesVideo = /-c:v\s+copy|-vcodec\s+copy/.test(cmdText);
+    // Captions are metadata on the clip, so an audio-only pass (-c:v copy) or a later
+    // filter pass keeps them. Video effects already applied are baked into the frames.
+    const kept = (ledgerEntry.effects || []).filter(e => e.effect === 'captions' || e.baked || copiesVideo);
+    for (const [re, effect, label] of FFMPEG_EFFECT_PATTERNS) {
+      if (re.test(cmdText)) kept.push({ effect, params: { tool: 'run_ffmpeg', label, effect: label }, range: enableRange(cmdText), filter: 'null', baked: true });
+    }
+    ledgerEntry.effects = kept;
     bump(session);
     return ok(`FFmpeg wrote a new clip. Duration is now ${Math.round(clip.duration * 10) / 10}s.`, await probeMessage(dest));
   } catch (error) {
@@ -556,6 +589,24 @@ async function runFfmpegCommand(session, command) {
 
 function clipLedger(session, id) {
   return session.effects.clips.find(item => item.id === id);
+}
+
+async function applyLookFilter(session, args, name, filter, params) {
+  const ids = targetIds(session, args);
+  const snap = snapshot(session);
+  try {
+    for (const id of ids) {
+      const ledger = clipLedger(session, id);
+      if (!ledger) throw Object.assign(new Error('no clip ' + id), { code: 'clip_not_found' });
+      ledger.effects.push({ effect: name, params, range: args.range ? { ...args.range } : null, filter });
+    }
+    await rerender(session, ids);
+    bump(session);
+    return ok('Applied ' + name + ' to ' + ids.join(', ') + '.', await probeMessage(openClip(session).renderedPath));
+  } catch (error) {
+    restore(session, snap);
+    return fail(error.code || 'edit_failed', error.message);
+  }
 }
 
 async function applyLook(session, name, args) {
@@ -575,8 +626,8 @@ async function applyLook(session, name, args) {
     if (adjusts.includes('less_saturation')) saturation = 1 - intensity;
     if (adjusts.includes('more_saturation') || adjusts.includes('more_vibrance')) saturation = 1 + intensity;
     if (saturation != null) parts.push('eq=saturation=' + saturation.toFixed(3));
-    if (adjusts.includes('warmer')) parts.push('colorbalance=rs=' + (0.3 * intensity).toFixed(3) + ':bs=' + (-0.3 * intensity).toFixed(3));
-    if (adjusts.includes('cooler')) parts.push('colorbalance=rs=' + (-0.3 * intensity).toFixed(3) + ':bs=' + (0.3 * intensity).toFixed(3));
+    if (adjusts.includes('warmer')) parts.push('colorbalance=rm=' + (0.6 * intensity).toFixed(3) + ':bm=' + (-0.6 * intensity).toFixed(3));
+    if (adjusts.includes('cooler')) parts.push('colorbalance=rm=' + (-0.6 * intensity).toFixed(3) + ':bm=' + (0.6 * intensity).toFixed(3));
     filter = parts.join(',') || 'null';
     params = { adjust: adjusts, intensity, ...(saturation != null ? { saturation } : {}) };
   } else {
@@ -614,8 +665,29 @@ async function applySpeed(session, args) {
       if (clip) clip.speed = (clip.speed || 1) * speed;
     }
     await rerender(session, ids);
+    // Bake the speed change, like the web client does (adjust_speed replaces the clip
+    // bytes). Later ranges are then in the timeline the user sees now.
+    for (const id of ids) {
+      const clip = session.clips.find(item => item.id === id);
+      if (!clip || !clip.speed || clip.speed === 1) continue;
+      const baked = path.join(session.dir, id + '-baked-r' + (session.revision + 1) + '.mp4');
+      await renderState({
+        sourcePath: clip.sourcePath, effects: clipEffects(session, id), overlays: [],
+        outputPath: baked, fontFile: session.font, clipId: id, speed: clip.speed,
+      });
+      clip.sourcePath = baked;
+      clip.speed = 1;
+      const ledger = clipLedger(session, id);
+      // Baked entries stay visible to the checks but must not render again. Audio
+      // effects ignore `filter`, so drop them: their sound is already in the file.
+      if (ledger) ledger.effects = ledger.effects
+        .filter(e => !['volume', 'fade', 'normalize', 'dynamic_normalize'].includes(e.effect))
+        .map(e => ({ ...e, range: null, filter: 'null', baked: true }));
+    }
+    await rerender(session, ids);
     bump(session);
-    return ok('Speed set to ' + speed + 'x. Duration is now ' + Math.round(openClip(session).duration * 10) / 10 + 's.', await probeMessage(openClip(session).renderedPath));
+    const f = x => Math.round(x * 10) / 10;
+    return ok('Speed set to ' + speed + 'x. Duration is now ' + f(openClip(session).duration) + 's. Times shift with the speed: a moment at T seconds before is now at ' + f(1 / speed) + ' * T seconds. Ranges on later edits (range.start/range.end) are in the current timeline, so multiply timestamps from the original request by ' + f(1 / speed) + ' (divide by the speed ' + speed + '). A phrase like "the first 2 seconds" or "the last 3 seconds" means that span of the current timeline, so do not scale it.', await probeMessage(openClip(session).renderedPath));
   } catch (error) {
     restore(session, snap);
     return fail('edit_failed', error.message);
@@ -668,7 +740,10 @@ async function applyGeometry(session, name, args) {
   let geometry;
   if (name === 'crop_video') {
     const w = num(args.width, NaN); const h = num(args.height, NaN);
-    if (!(w > 0 && h > 0)) return fail('invalid_arguments', 'crop needs width and height');
+    if (!(w > 0 && h > 0)) {
+      const got = Object.keys(args).filter(k => !['target', 'range', 'clipId'].includes(k));
+      return fail('invalid_arguments', 'crop_video needs width and height in pixels (x and y optional). crop_video takes only: width, height, x, y. Got: ' + (got.join(', ') || 'nothing') + '. Example: { op: "crop_video", width: 720, height: 720, x: 0, y: 280 }. For a square or other aspect ratio, resize_video with preset "1:1" and fit "crop" also works.');
+    }
     geometry = 'crop=' + w + ':' + h + ':' + num(args.x, 0) + ':' + num(args.y, 0);
   } else if (name === 'resize_video') {
     const w = num(args.width, -1); const h = num(args.height, -1);
@@ -678,6 +753,8 @@ async function applyGeometry(session, name, args) {
     if (/9[:x]16|vertical|story|reel|tiktok/.test(preset)) geometry = 'crop=ih*9/16:ih,scale=720:1280';
     else if (/1[:x]1|square/.test(preset)) geometry = 'crop=min(iw\\,ih):min(iw\\,ih)';
     else if (/16[:x]9|landscape/.test(preset)) geometry = 'crop=iw:iw*9/16';
+    else if (/4[:x]5/.test(preset)) geometry = 'crop=ih*4/5:ih';
+    else if (/5[:x]4/.test(preset)) geometry = 'crop=iw:iw*4/5';
     else return fail('invalid_arguments', 'unknown preset ' + preset);
   } else if (name === 'rotate_video') {
     const angle = num(args.angle ?? args.degrees, 0);
@@ -736,6 +813,51 @@ async function removeClip(session, args) {
   return ok('Removed ' + id + '. ' + session.clips.length + ' clips left.');
 }
 
+
+/** Deterministic stand-in for generated music: a quiet 330 Hz bed mixed under the clip audio. */
+async function addSoundtrack(session, args) {
+  const clip = openClip(session);
+  const under = args.original_volume == null ? 1 : num(args.original_volume, 1);
+  const output = path.join(session.dir, clip.id + '-music-r' + (session.revision + 1) + '.mp4');
+  const snap = snapshot(session);
+  try {
+    await ffmpeg([
+      '-y', '-i', clip.renderedPath,
+      '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000',
+      '-filter_complex', '[0:a]volume=' + under + '[a0];[1:a]volume=0.35[a1];[a0][a1]amix=inputs=2:duration=first:normalize=0[a]',
+      '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-shortest', output,
+    ]);
+    clip.renderedPath = output;
+    clip.sourcePath = output;
+    session.audioTracks = [...session.audioTracks, { id: 'music-' + (session.revision + 1), label: 'Generated soundtrack', kind: 'music', clips: [] }];
+    bump(session);
+    return ok('Added a generated soundtrack under the original audio.');
+  } catch (error) {
+    restore(session, snap);
+    return fail('edit_failed', error.message);
+  }
+}
+
+async function convertFormat(session, args) {
+  const format = String(args.format || args.target_format || '').toLowerCase().replace(/^\./, '');
+  if (!['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(format)) return fail('invalid_arguments', 'unsupported format ' + format);
+  const clip = openClip(session);
+  const output = path.join(session.dir, clip.id + '-fmt-r' + (session.revision + 1) + '.' + format);
+  const snap = snapshot(session);
+  try {
+    const codec = format === 'webm' ? ['-c:v', 'libvpx', '-c:a', 'libvorbis'] : ['-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac'];
+    await ffmpeg(['-y', '-i', clip.renderedPath, ...codec, output]);
+    clip.renderedPath = output;
+    clip.sourcePath = output;
+    clip.format = format;
+    bump(session);
+    return ok('Converted to ' + format + '.');
+  } catch (error) {
+    restore(session, snap);
+    return fail('edit_failed', error.message);
+  }
+}
+
 /** Real classifier, stubbed yt-dlp that answers "Video unavailable" for this id. */
 export async function stubUnavailableYouTube(url) {
   const videoId = parseYouTubeVideoId(url) || 'aaaaaaaaaaa';
@@ -766,6 +888,16 @@ function sessionTmp(url) {
 
 async function youtube(session, args) {
   session.youtubeFetches += 1;
+  if (openClip(session).still) {
+    // The web client's youtube_soundtrack refuses photos outright
+    // (toolFunctions.js: "YouTube soundtrack is not supported for photos").
+    return {
+      ok: false,
+      error: 'failed',
+      executedOn: 'browser',
+      message: 'Failed to add YouTube soundtrack: YouTube soundtrack is not supported for photos',
+    };
+  }
   const url = typeof args?.url === 'string' ? args.url : '';
   if (!url) return fail('invalid_youtube_url', 'url is required');
   try {
@@ -796,10 +928,28 @@ export async function executeTool(session, call) {
   if (name === 'run_edit_plan') {
     const steps = Array.isArray(args.steps) ? args.steps : [];
     const snap = snapshot(session);
+    const outputs = {};
+    const substitute = (value) => {
+      if (typeof value === 'string') {
+        const m = value.match(/^\$([A-Za-z_][\w-]*)\.([A-Za-z_]\w*)$/);
+        if (!m) return value;
+        const out = outputs[m[1]];
+        if (!out || out[m[2]] == null) throw new Error('unresolved step reference ' + value);
+        return out[m[2]];
+      }
+      if (Array.isArray(value)) return value.map(substitute);
+      if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substitute(v)]));
+      return value;
+    };
     try {
       for (const step of steps) {
         if (step?.tool === 'run_edit_plan') throw new Error('nested plan');
-        const result = await executeTool(session, { name: step.tool, args: step.arguments || {} });
+        const stepArgs = substitute(step.arguments || {});
+        const result = await executeTool(session, { name: step.tool, args: stepArgs });
+        if (step?.id) {
+          const ids = targetIds(session, stepArgs);
+          outputs[step.id] = { clipId: ids[0] ?? session.selectedClipId, ...(result.output || {}) };
+        }
         if (result.ok === false) throw new Error(result.message);
       }
       return ok(`Ran ${steps.length} steps.`);
@@ -906,6 +1056,18 @@ export async function executeTool(session, call) {
   }
   if (name === 'adjust_saturation') {
     return applyNamedEffect(session, args, 'color_controls', { saturation: args.saturation });
+  }
+  if (name === 'color_adjust' && Array.isArray(args.adjust) && args.adjust.length
+      && typeof args.values?.saturation !== 'number' && args.adjust.some(a => /warm|cool|vibrance|more_saturation/.test(String(a)))) {
+    const adjusts = args.adjust.map(String);
+    const kShift = Math.abs(num(args.values?.temperature_shift_k, 0));
+    const intensity = clamp(args.intensity != null ? num(args.intensity, 0.6) : (kShift ? kShift / 1000 : 0.6), 0.1, 1);
+    const parts = [];
+    if (adjusts.includes('more_saturation') || adjusts.includes('more_vibrance')) parts.push('eq=saturation=' + (1 + intensity).toFixed(3));
+    if (adjusts.includes('less_saturation')) parts.push('eq=saturation=' + (1 - intensity).toFixed(3));
+    if (adjusts.includes('warmer')) parts.push('colorbalance=rm=' + (0.6 * intensity).toFixed(3) + ':bm=' + (-0.6 * intensity).toFixed(3));
+    if (adjusts.includes('cooler')) parts.push('colorbalance=rm=' + (-0.6 * intensity).toFixed(3) + ':bm=' + (0.6 * intensity).toFixed(3));
+    return applyLookFilter(session, args, name, parts.join(','), { adjust: adjusts, intensity });
   }
   if (name === 'color_adjust') {
     const saturation = typeof args.values?.saturation === 'number'
@@ -1033,6 +1195,19 @@ export async function executeTool(session, call) {
       }
     }
     return ok('Applied ' + edits.length + ' edits.', await probeMessage(openClip(session).renderedPath));
+  }
+  if (name === 'normalize_audio') {
+    return executeTool(session, { name: 'apply_effect', args: { ...args, effect: 'normalize', params: { target: num(args.target ?? args.lufs, -16) } } });
+  }
+  if (name === 'add_soundtrack' || name === 'generate_soundtrack') {
+    return addSoundtrack(session, args);
+  }
+  if (name === 'convert_video_format') {
+    return convertFormat(session, args);
+  }
+  if (name === 'set_clip_original_audio') {
+    const gain = args.enabled === false ? 0 : num(args.gain, 1);
+    return applyVolume(session, 'volume', { ...args, volume: gain, target: args.clipId ? { clipId: args.clipId } : args.target });
   }
   if (name === 'run_ffmpeg') return runFfmpegCommand(session, String(args.command || ''));
   if (name === 'youtube_soundtrack') return youtube(session, args);

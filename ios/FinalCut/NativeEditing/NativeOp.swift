@@ -28,6 +28,9 @@ enum NativeOp: Equatable, Sendable {
     case lut(LutOp)
     case vignetteGrain(VignetteGrainOp)
     case segment(SegmentOp)
+    /// `radians` is the `CIStraightenFilter` inputAngle: the negated measured
+    /// horizon, clamped to ±π. The filter rotates and scales to fill.
+    case levelHorizon(radians: Double)
     // Audio (video only)
     case volume(Double)
     case fade(isIn: Bool, duration: Double, start: Double?)
@@ -40,7 +43,11 @@ enum NativeOp: Equatable, Sendable {
     case outputFormat(String)
     /// Burned-in captions (on-device `generate_captions`), timed on the timeline at the
     /// moment they were made; later trims/speed changes remap them (`EditStack.captionCues`).
-    case captions([CaptionCue])
+    /// `style` is the look they were created with. A later `captionStyle` overrides it.
+    case captions(CaptionBurn)
+    /// Restyle of the latest caption track (`style_captions`). Does not move the cues,
+    /// so trims that happened before or after still apply. One undo restores the previous look.
+    case captionStyle(CaptionOverlayStyle)
     /// Burned-in lyric / translated captions (`lyric_captions`, cloud transcription + translation),
     /// drawn by `LyricCaptionRenderer`. Replaces earlier captions; follows later trims/speed changes.
     case lyricCaptions(LyricCaptionTrack)
@@ -52,7 +59,8 @@ enum NativeOp: Equatable, Sendable {
     var isFrame: Bool {
         switch self {
         case .crop, .rotate, .flipHorizontal, .flipVertical, .resize, .pad, .colorControls, .hue, .colorFilter, .text,
-             .channelMixer, .colorAdjust, .applyFilter, .stylize, .blurSharpen, .lut, .vignetteGrain, .segment:
+             .channelMixer, .colorAdjust, .applyFilter, .stylize, .blurSharpen, .lut, .vignetteGrain, .segment,
+             .levelHorizon:
             return true
         default:
             return false
@@ -167,6 +175,10 @@ enum NativePlan: Equatable {
     case query(String)
     /// On-device captions: transcribe the edited clip's audio (async, not a plain op).
     case captions(language: String?, burnIn: Bool)
+    /// `style_captions`: change the look of captions already on the timeline.
+    case styleCaptions(CaptionStylePatch)
+    /// `clear_captions`: remove every caption in one undoable step.
+    case clearCaptions
     /// `lyric_captions`: cloud transcription + translation, burned in as an overlay.
     case lyricCaptions(LyricCaptionRequest)
     /// `read_speech`: transcribe and answer in chat. Does not change the edit stack.
@@ -189,6 +201,7 @@ enum NativeToolParser {
         "adjust_contrast", "adjust_saturation", "adjust_hue", "apply_color_filter", "add_text",
         "adjust_audio_volume", "audio_fade", "get_video_dimensions", "get_supported_formats",
         "convert_video_format", "convert_image_format", "generate_captions", "lyric_captions", "read_speech",
+        "style_captions", "clear_captions",
         "youtube_soundtrack", "add_soundtrack",
         "channel_mixer", "color_adjust", "apply_filter", "stylize", "blur_sharpen",
         "lut", "vignette_grain", "segment", "audio_effect",
@@ -201,6 +214,7 @@ enum NativeToolParser {
         "apply_effect", "clear_effect", "list_effects",
         "channel_mixer", "color_adjust", "apply_filter", "stylize", "blur_sharpen",
         "lut", "vignette_grain", "segment",
+        "level_horizon",
     ]
 
     static let colorFilters: Set<String> = [
@@ -262,6 +276,12 @@ enum NativeToolParser {
             let burnIn = a["burn_in"]?.boolValue ?? (a["burn_in"]?.stringValue).map { $0.lowercased() != "false" } ?? true
             return .success(.captions(language: (language?.isEmpty ?? true) || language?.lowercased() == "auto" ? nil : language,
                                       burnIn: burnIn))
+
+        case "style_captions":
+            return .success(.styleCaptions(CaptionStylePatch.parse(a)))
+
+        case "clear_captions":
+            return .success(.clearCaptions)
 
         case "read_speech":
             return .success(.readSpeech(SpeechQuestion.task(from: a)))

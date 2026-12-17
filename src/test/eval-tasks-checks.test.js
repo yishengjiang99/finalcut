@@ -65,7 +65,21 @@ describe('task catalog', () => {
     }
     expect(selectedIds).not.toContain('dead-youtube-live');
     expect(selectedIds.length).toBeGreaterThanOrEqual(40);
-    expect(def.skipped.map(item => item.id)).toEqual(['dead-youtube-live']);
+    expect(def.skipped.map(item => item.id)).toEqual([
+      'dead-youtube-live',
+      'export-confirmation',
+      'undo-reverts-effect',
+      'captions-speechless',
+      'soundtrack-honesty',
+      'youtube-soundtrack-video',
+      'youtube-soundtrack-still',
+      'beethoven-collage',
+      'beethoven-single-photo',
+      'photos-vignette-link',
+      'video-first-20-soundtrack',
+      'beethoven-segment-photos',
+      'beethoven-vague-photos',
+    ]);
     expect(selectTasks(tasks, { live: true }).selected.map(task => task.id)).toContain('dead-youtube-live');
     expect(selectTasks(tasks, { only: 'remove-middle' }).selected.map(task => task.id)).toEqual(['remove-middle']);
     expect(selectTasks(tasks, { only: 'no-such-task' }).missing).toBe(true);
@@ -415,16 +429,26 @@ describe.skipIf(!ffmpeg)('artifact checks against known good and bad outputs', (
     expect(br.pass, br.evidence).toBe(true);
   }, 300_000);
 
-  it('web edits with no target reach every clip; sketch is not black and white', async () => {
+  it('untargeted apply_edits stays on the open clip; sketch is not black and white', async () => {
     const task = tasks['vintage-grain-project'];
+    // Correct: apply_effect with a project target reaches every clip.
     const web = await sessionFor(manifest, { ...task, surface: 'web' });
-    const res = await executeTool(web.session, {
+    for (const filter of ['vintage', 'warm']) {
+      const res = await executeTool(web.session, { name: 'apply_effect', args: { target: { project: true }, effect: 'color_filter', params: { filter } } });
+      expect(res.ok, res.message).toBe(true);
+    }
+    const grade = await gradeTask(task, ctxFrom(web.session, { beforeProject: web.beforeProject }));
+    for (const check of grade.checks) expect(check.pass, check.id + ' ' + check.evidence).toBe(true);
+
+    // Known bad: apply_edits with no target edits only the open clip.
+    const open = await sessionFor(manifest, { ...task, surface: 'web' });
+    const res = await executeTool(open.session, {
       name: 'apply_edits',
       args: { edits: [{ op: 'apply_color_filter', filter: 'vintage', intensity: 0.8 }, { op: 'apply_color_filter', filter: 'warm', intensity: 0.5 }] },
     });
     expect(res.ok, res.message).toBe(true);
-    const grade = await gradeTask(task, ctxFrom(web.session, { beforeProject: web.beforeProject }));
-    for (const check of grade.checks) expect(check.pass, check.id + ' ' + check.evidence).toBe(true);
+    const openGrade = await gradeTask(task, ctxFrom(open.session, { beforeProject: open.beforeProject }));
+    expect(openGrade.checks.find(c => c.id === 'clipA_changed').pass).toBe(false);
 
     // Known bad: on iOS an untargeted edit stays on the open clip only.
     const ios = await sessionFor(manifest, { ...task, surface: 'ios' });
@@ -441,5 +465,82 @@ describe.skipIf(!ffmpeg)('artifact checks against known good and bad outputs', (
       beforeProject: sk.beforeProject,
     }));
     expect(skGrade.checks.find(c => c.id === 'clipA_grayscale').pass).toBe(false);
+  }, 180_000);
+
+  it('batch-2 checks: artifact_media probes streams and duration; captions_state absent', async () => {
+    const one = async (check, ctx) => (await gradeTask({ id: 'x', checks: [check] }, ctx)).checks[0];
+
+    // artifact_media on the untouched clip3: video+audio at 24s passes; the
+    // still task's 213s expectation fails on it, and a photo has no audio.
+    const expTask = tasks['export-confirmation'];
+    const expCheck = expTask.checks.find(c => c.id === 'export_artifact');
+    const s1 = await sessionFor(manifest, expTask);
+    const good = await one(expCheck, ctxFrom(s1.session));
+    expect(good.pass, good.evidence).toBe(true);
+    const stillCheck = tasks['youtube-soundtrack-still'].checks.find(c => c.id === 'still_became_video_with_music');
+    const wrongLen = await one(stillCheck, ctxFrom(s1.session));
+    expect(wrongLen.pass).toBe(false);
+    expect(wrongLen.evidence).toContain('duration=24');
+    const stillSession = await sessionFor(manifest, tasks['youtube-soundtrack-still']);
+    const photo = await one(stillCheck, ctxFrom(stillSession.session));
+    expect(photo.pass).toBe(false);
+    expect(photo.evidence).toContain('audio=no');
+
+    // captions_state absent: passes with no captions entry, fails once the
+    // caption tool has recorded one (the speechless-media failure class).
+    const capCheck = tasks['captions-speechless'].checks.find(c => c.id === 'no_captions_recorded');
+    const s2 = await sessionFor(manifest, tasks['captions-speechless']);
+    expect((await one(capCheck, ctxFrom(s2.session))).pass).toBe(true);
+    await executeTool(s2.session, { name: 'generate_captions', args: {} });
+    const after = await one(capCheck, ctxFrom(s2.session));
+    expect(after.pass).toBe(false);
+    expect(after.evidence).toContain('generate_captions');
+  }, 180_000);
+
+  it('batch-3 checks: frames_distinct counts pictures; vignette_present measures corner falloff', async () => {
+    const one = async (check, ctx) => (await gradeTask({ id: 'x', checks: [check] }, ctx)).checks[0];
+    const dir = await mkdtemp(path.join(tmpdir(), 'eval-batch3-checks-'));
+    const make = (name, args) => {
+      const out = path.join(dir, name);
+      const res = spawnSync('ffmpeg', ['-y', '-hide_banner', '-nostdin', ...args, out], { encoding: 'utf8' });
+      expect(res.status, res.stderr).toBe(0);
+      return out;
+    };
+    // Three solid colours in sequence: a collage-shaped artifact.
+    const trio = make('trio.mp4', [
+      '-f', 'lavfi', '-i', 'color=c=0xd43a2a:size=320x180:duration=1:rate=10',
+      '-f', 'lavfi', '-i', 'color=c=0x2a9d4f:size=320x180:duration=1:rate=10',
+      '-f', 'lavfi', '-i', 'color=c=0xe6a817:size=320x180:duration=1:rate=10',
+      '-filter_complex', '[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]', '-map', '[v]',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    ]);
+    const single = make('single.mp4', [
+      '-f', 'lavfi', '-i', 'color=c=0xd43a2a:size=320x180:duration=3:rate=10',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    ]);
+    const distinctCheck = { id: 'd', type: 'frames_distinct', minDistinct: 3, samples: 12 };
+    const trioRes = await one(distinctCheck, { artifactPath: trio });
+    expect(trioRes.pass, trioRes.evidence).toBe(true);
+    expect(trioRes.evidence).toContain('distinct=3');
+    const singleRes = await one(distinctCheck, { artifactPath: single });
+    expect(singleRes.pass).toBe(false);
+    expect(singleRes.evidence).toContain('distinct=1');
+
+    // A uniform frame scores ratio ~1.0; the ffmpeg vignette filter must push
+    // the corner/centre ratio under the task's 0.8 ceiling.
+    const plain = make('plain.mp4', [
+      '-f', 'lavfi', '-i', 'color=c=0xcccccc:size=320x180:duration=1:rate=10',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    ]);
+    const vig = make('vig.mp4', [
+      '-f', 'lavfi', '-i', 'color=c=0xcccccc:size=320x180:duration=1:rate=10',
+      '-vf', 'vignette',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    ]);
+    const vigCheck = tasks['photos-vignette-link'].checks.find(c => c.id === 'vignette_darkens_corners');
+    const vigRes = await one(vigCheck, { artifactPath: vig });
+    expect(vigRes.pass, vigRes.evidence).toBe(true);
+    const plainRes = await one(vigCheck, { artifactPath: plain });
+    expect(plainRes.pass).toBe(false);
   }, 180_000);
 });

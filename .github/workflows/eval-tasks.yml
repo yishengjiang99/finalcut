@@ -4,6 +4,15 @@ on:
   push:
     branches:
       - main
+    paths:
+      - 'evals/**'
+      - 'src/server/**'
+      - 'src/effects/**'
+      - 'src/tools.js'
+      - 'src/toolFunctions.js'
+      - 'src/editPlan.js'
+      - 'src/test/eval-tasks-checks.test.js'
+      - '.github/workflows/eval-tasks.yml'
   workflow_dispatch:
     inputs:
       task_id:

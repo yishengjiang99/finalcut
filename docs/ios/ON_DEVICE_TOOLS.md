@@ -452,7 +452,7 @@ Apple's own photo looks (`CIPhotoEffectNoir`, `Chrome`, `Fade`, `Instant`, `Mono
 
 ## 5. Vision
 
-Availability and `supportedRevisions` are from the dump (both runtimes unless noted). **Min iOS is the API's introduction version (Apple docs)**; the app's floor is 17. Vision was not executed in the simulator, so cost is an estimate for an A15-class phone at the stated input size. Run Vision on a downscaled copy of the frame (for example 512 px on the long side) and scale the result back up; the mask outputs are low resolution anyway.
+Availability and `supportedRevisions` are from the dump (both runtimes unless noted). **Min iOS is the API's introduction version (Apple docs)**; the app's floor is 17. Vision was not executed in the simulator, so cost is an estimate for an A15-class phone at the stated input size. Run Vision on a downscaled copy of the frame (for example 512 px on the long side) and scale the result back up; the mask outputs are low resolution anyway. Measured Phase 0 timings live in §5.0 and stay `pending device run` until a device benchmark replaces them.
 
 | Request | Min iOS (Apple docs) | Revisions (dump) | What we use it for | Photo | Video | Cost per frame (estimate) |
 |---|---|---|---|---|---|---|
@@ -474,6 +474,36 @@ Availability and `supportedRevisions` are from the dump (both runtimes unless no
 | `VNDetectLensSmudgeRequest` | 26 (Apple docs, unverified) | absent on 17.5; class present but **[]** revisions on 26.5 simulator | Not useful for editing | | | |
 | `CIPersonSegmentation` (Core Image) | 15 (dump) | – | CI wrapper around person segmentation: `inputQualityLevel` Integer 0…2, default 0 (dump). Output mask "may have a different size and aspect ratio" (Apple text in dump) | ok | prefer Vision so we control reuse and smoothing | heavy |
 
+### 5.0 Phase 0 device benchmark
+
+The cost column above is still an estimate. This table is the device measurement for the requests the on-device analysis pass (`analyze_media`, `MediaAnalyzer.swift`) runs. The numbers below come from one run of `VisionBenchmarkTests.testDeviceRunMeasuresRequests` on a device (Dec 16, 2026), which uses the same benchmark code as the hidden screen. Replace them only with another device run. Do not invent numbers.
+
+The iOS screen that fills this table is hidden: Open Settings (tap the FinalCap title), then long-press the Privacy paragraph for one second. The screen is compiled into Debug and Release, so a TestFlight archive includes it. DEBUG builds and TestFlight installs (the receipt file is named `sandboxReceipt`) can open it. An App Store receipt is named `receipt`, and the same long-press does nothing. Run it on a device, then tap Run benchmark and Copy results. The simulator skips the run and does not produce timings (Vision is not executed there). Paste a new device run over the measured cells only.
+
+The screen generates a 1920×1080 H.264 clip, decodes it, scales each frame so the long side is 512 px, and times `VNImageRequestHandler.perform` only. One request instance is reused across frames (person segmentation uses `qualityLevel = .balanced`). `VNTrackObjectRequest` is seeded with a center box and then tracked. `VNCalculateImageAestheticsScoresRequest` runs on iOS 18 and later and is marked skipped on iOS 17. The copied table reports frame count, median ms/frame, nearest-rank p95 (`index = (95 * n + 99) / 100 - 1`, which is `ceil(0.95 * n) - 1`), peak `ProcessInfo.thermalState`, device model, and iOS version. On a short run the top rank is among the slowest frames, so a cold first call stays visible.
+
+| Field | Value |
+|---|---|
+| Device model | iPhone17,5 (iPhone 16e) |
+| iOS version | 26.3 |
+| Frames | 20 (1920×1080 H.264, scaled to 512×288) |
+| Peak thermal state | nominal |
+| Analysis sample rate | 2 fps |
+
+| Request | Notes | Frames | Median ms/frame | p95 ms/frame | Status |
+|---|---|---|---|---|---|
+| `VNGeneratePersonSegmentationRequest` | `.balanced`, one instance reused across frames | 20 | 10.0 | 15.2 | measured |
+| `VNGenerateForegroundInstanceMaskRequest` | one instance reused | 20 | 19.5 | 30.6 | measured |
+| `VNDetectFaceRectanglesRequest` | one instance reused | 20 | 6.6 | 9.4 | measured |
+| `VNTrackObjectRequest` | seeded center box, then tracked frame to frame | 20 | 2.5 | 3.7 | measured |
+| `VNClassifyImageRequest` | built-in classifier, one instance reused | 20 | 10.4 | 12.1 | measured |
+| `VNGenerateImageFeaturePrintRequest` | one instance reused | 20 | 5.8 | 6.8 | measured |
+| `VNDetectHorizonRequest` | one instance reused | 20 | 5.0 | 6.2 | measured |
+| `VNRecognizeAnimalsRequest` | cat/dog, one instance reused | 20 | 6.3 | 6.9 | measured |
+| `VNCalculateImageAestheticsScoresRequest` | iOS 18+ only; skipped with a reason on iOS 17 | 20 | 6.8 | 9.6 | measured |
+
+**Sample rate: 2 fps.** The band was 2–5 fps, picking the fastest rate whose period is at least the slowest p95. Every request in the table fits that rule even at 5 fps (slowest p95 30.6 ms, against a 200 ms period). The analysis pass does not run one request per frame, though. It runs faces, humans, animals, classify, feature print and horizon (plus aesthetics on iOS 18+) back to back on each sample. The measured p95s of those requests add up to about 51 ms per sample before decode and scaling (human rectangles were not timed). The pass is offline, so the cost that matters is total time: a 30-minute clip is 3,600 samples at 2 fps and 9,000 at 5 fps. 2 fps also matches the 0.5 s minimum length of black and silence runs. So the pass samples at 2 fps (`MediaAnalyzer.sampleRate`). It stops early when `thermalState` reaches `.serious` and marks the features `partial` (or `failed` if no frame was read). These numbers are from one device. Re-run on the oldest supported phone before raising the rate.
+
 ### 5.1 Segmentation on video: making it look right
 
 1. One `VNGeneratePersonSegmentationRequest` instance per export/preview session, `.balanced`, output `kCVPixelFormatType_OneComponent8`.
@@ -483,9 +513,38 @@ Availability and `supportedRevisions` are from the dump (both runtimes unless no
 5. Preview may run below frame rate. Design treats `segment` on video as slow: thin progress bar under the preview while the first frame builds ([`NATIVE_EDIT_UX.md` §8a](NATIVE_EDIT_UX.md)). Export is the ground truth.
 6. Alpha output ("remove background") only exists for photos (PNG/HEIC with alpha). MP4/H.264 has no alpha; on video, "remove" means replace with a solid colour (black by default). HEVC-with-alpha in a `.mov` is possible with `AVAssetWriter` (Apple docs) but is not in build 11.
 
-### 5.2 Faces
+### 5.2 Faces (shipped: `segment` `blur_faces` / `pixelate_faces`)
 
-Detect with `VNDetectFaceRectanglesRequest` on every Nth frame (N = 3 at 30 fps, our choice) and track between detections with `VNTrackObjectRequest`, or just interpolate boxes. Grow each box by 20% so hair and chin are covered, build a soft elliptical mask (`CIRadialGradient`), and blend a `CIPixellate` or `CIGaussianBlur` copy through it. A missed detection shows the face for a frame, so for privacy blur hold the last box for 0.5 s after a face disappears.
+`FaceTracks.swift` holds the face-track state (pure, unit-tested in `FaceTracksTests`), and `SegmentSession.faceBoxes(for:time:keep:)` in `GroupedEffectRenderer.swift` drives it:
+
+- **Detect** with `VNDetectFaceRectanglesRequest` on a 512 px copy of the frame every 0.1 s of composition time (`detectInterval`; about every 3rd frame at 30 fps). A detection with IoU ≥ 0.3 to a track updates that track; otherwise it starts a new one.
+- **Track** in between with one `VNTrackObjectRequest` per face (`trackingLevel = .fast`) on a shared `VNSequenceRequestHandler`, reseeded from each detection. Tracker results below 0.3 confidence are ignored.
+- **Hold** each track's last box for 0.5 s after the face stops being seen, so a missed detection never shows the face for a frame. A failed Vision call keeps the current boxes.
+- **Seek**: a jump of more than 1 s (or backwards) clears every track and detects again.
+- **Mask**: each box grows by 20% of its size on every side (hair and chin). A unit `CIRadialGradient` scaled to an ellipse of 0.6 × the grown box's width and height blends the blurred or pixelated copy in.
+- **`keep: "largest_face"`** (`segment` op field, only for `blur_faces`/`pixelate_faces`, build ≥ `VISION_TRACKING_MIN_BUILD`) leaves the largest track unblurred, for "blur everyone except me". Hysteresis: another face takes over as the kept face only when it is at least 1.3× larger, so the unblurred face does not flicker between two people of similar size. `keep: "none"` or no field blurs every face.
+
+Boxes and tracks exist only in memory for the current render. They are never saved or uploaded.
+
+### 5.3 `level_horizon` (shipped)
+
+Straighten is the `level_horizon` tool (`src/server/iosVisionTools.js`), offered only to FinalCap-iOS builds at or above `VISION_TOOLS_MIN_BUILD`. The phone samples about five frames per clip (one frame for a photo) at 512 px on the long side, runs `VNDetectHorizonRequest`, and takes the median finite angle. It then stores one `CIStraightenFilter` whose `inputAngle` is that angle negated (clamped to ±π). The filter rotates and scales to fill, so the canvas size does not change. Preview and export both draw it through `FrameRenderer`, the same path as `rotate`.
+
+If no sample returns an angle, or the median tilt is under 0.5°, the tool result is `skipped` (`no_horizon` or `already_level`) and the picture is left unchanged. A clip that cannot be read is `failed` / `unreadable`. Angles are measured, never estimated. The per-frame cost in the table above is still an estimate: Vision is not executed in the simulator, and this change does not replace that cell with a device timing.
+
+Optional `target` and `range` match the other visual edits: a range limits the straighten to that project-time window in one call.
+
+### 5.4 `pick_thumbnail` (shipped)
+
+`pick_thumbnail` (`src/server/iosVisionTools.js`, executor `ThumbnailPickerExecutor.swift`, ranking `ThumbnailPicker.swift`) is offered to FinalCap-iOS video projects from `VISION_TRACKING_MIN_BUILD`. Photos get `unsupported_for_photo`.
+
+- **`action: "suggest"`** ranks frames of the edited video (the composed timeline, so effects are included), limited by `target`/`range` when given. If an `analyze_media` index already holds at least 3 aesthetics scores inside the window, those scores are reused (`usedMediaIndex: true`). Otherwise the phone samples 24 evenly spaced frames at 512 px.
+  - iOS 18+: score = `VNCalculateImageAestheticsScoresRequest.overallScore`, and frames flagged `isUtility` (screenshots, documents) are dropped. `mode: "aesthetics"`.
+  - iOS 17: score = the mean of the parts measured on that frame: sharpness (variance of a Laplacian on a 256 px gray copy, as a percentile rank among the samples) and, when a face is found, `VNDetectFaceCaptureQualityRequest` quality. `mode: "faces_and_sharpness"`. No aesthetics value is estimated.
+  - The top 3 are kept at least max(1 s, window/10) apart, so they are different moments. A chat card shows the three frames (480 px) with jump chips. The result lists `time`, `score` and the measured `signals` for each pick.
+- **`action: "save"`** with `time` renders that frame at full size from the composed video and adds it to Photos as a JPEG (add-only permission). Errors: `photos_permission_denied`, `thumbnail_save_failed`.
+
+Frames and scores stay on the phone. Only the times, scores and mode go back to the model.
 
 ## 6. AVFoundation audio
 
@@ -537,7 +596,7 @@ Dump: `delayTime` 0.0001…2 s (default 1), `feedback` −99.9…99.9 % (default
 | Capability | On device? | How | Cost / notes |
 |---|---|---|---|
 | Trim, cut, speed (0.25…4×), crop, rotate, flip, resize, pad to aspect | Yes (build 10) | Composition time ops + CI affine chain (`native-tools.md` §2.1) | cheap |
-| Straighten / fix horizon | Yes | `VNDetectHorizonRequest` → `CIStraightenFilter` (dump: rotates and scales to fill) | cheap. Candidate: add an `angle: "auto"` mode to `rotate_video` later, no new tool needed |
+| Straighten / fix horizon | Yes (`level_horizon`) | `VNDetectHorizonRequest` on ~5 frames (512 px long side) → median angle → one `CIStraightenFilter` at the negated angle (scales to fill). Skip when no horizon is found or \|angle\| < 0.5°. See §5.3 | cheap (estimate; Vision was not timed on device for this row) |
 | Keystone / perspective fix | Yes, photo-first | `VNDetectRectanglesRequest` [1] corners → `CIPerspectiveCorrection` (dump: 4 corner points, `inputCrop` Boolean) | cheap. Not in build 11 |
 | Smart crop / auto reframe to 9:16 | Yes | Saliency or human rectangles → crop rect. Static: union of boxes over sampled frames. Dynamic: smoothed box path per frame (medium) | Candidate for a later `resize_video_preset` `reframe: "subject"` flag |
 | Freeze frame | Yes | `scaleTimeRange` a one-frame range to N seconds (the frame holds), audio gap filled with silence via `insertEmptyTimeRange` | cheap. Not in build 11 |

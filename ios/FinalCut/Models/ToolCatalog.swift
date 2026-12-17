@@ -41,6 +41,9 @@ enum ToolCatalog {
         "audio_silence_remove": [],
         "audio_pan": ["pan"],
         "resize_video_preset": ["preset"],
+        // Subject-tracked crop to 9:16, 1:1, or 4:5. The executor analyzes
+        // with Vision, then renders through the server when Cloud processing is on.
+        "reframe_video": ["preset"],
         "adjust_brightness": ["brightness"],
         "adjust_hue": ["degrees"],
         "adjust_saturation": ["saturation"],
@@ -50,6 +53,8 @@ enum ToolCatalog {
         "extract_audio": [],
         "get_supported_formats": [],
         "generate_captions": [],
+        "style_captions": [],
+        "clear_captions": [],
         // Transcript answers (no burn). Same on-device recognizer as generate_captions.
         "read_speech": [],
         // Cloud jobs (POST /api/jobs/process-video). Not in NativeToolParser, so they
@@ -108,6 +113,15 @@ enum ToolCatalog {
         "set_project_canvas": ["width", "height"],
         "batch_timeline_edits": ["operations"],
         "run_edit_plan": ["steps"],
+        "sync_cuts_to_beats": [],
+        // On-device highlight reel (build 71+). Scored and assembled in HighlightReelExecutor.
+        "make_highlight_reel": [],
+        // On-device Vision analysis (MediaAnalyzer, Timeline/MediaAnalysisExecutor.swift). Read-only.
+        "analyze_media": [],
+        "search_media": [],
+        // On-device cover-frame picks (src/server/iosVisionTools.js, ThumbnailPicker.swift).
+        "pick_thumbnail": [],
+        "edit_recipe": ["action"],
         "select_timeline_clip": [],
         "seek_playhead": ["seconds"],
         "apply_color_filter": ["filter"],
@@ -123,6 +137,8 @@ enum ToolCatalog {
         "vignette_grain": ["effect"],
         "segment": ["action"],
         "audio_effect": ["effect"],
+        // Measured on device. No angle argument — a guessed tilt would be an estimate.
+        "level_horizon": [],
     ]
 
     /// Legacy web `toolFunctions` names → schema names.
@@ -166,9 +182,10 @@ enum ToolCatalog {
         "resize_video", "crop_video", "rotate_video", "flip_video_horizontal", "flip_video_vertical",
         "add_text", "adjust_brightness", "adjust_contrast", "adjust_hue", "adjust_saturation",
         "apply_color_filter", "convert_image_format",
-        "apply_effect", "clear_effect", "list_effects",
+        "apply_effect", "clear_effect", "list_effects", "reframe_video",
         "channel_mixer", "color_adjust", "apply_filter", "stylize",
         "blur_sharpen", "lut", "vignette_grain", "segment",
+        "level_horizon",
     ]
 
     static func canonicalName(_ name: String) -> String {
@@ -253,6 +270,9 @@ enum ToolCatalog {
             let translate = arguments["translate_language"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
             let burnIn = arguments["burn_in"]?.boolValue ?? true
             return .captions(language: language, translateLanguage: translate, burnIn: burnIn)
+        case "style_captions", "clear_captions":
+            // On-device only. NativeToolParser runs these; never upload the video for a restyle.
+            return .reject(error: "unsupported_on_device")
         case "resize_video_preset":
             guard let preset = arguments["preset"]?.stringValue, let size = presetSizes[preset] else {
                 return .reject(error: "invalid_arguments: preset must be one of \(presetSizes.keys.sorted().joined(separator: ", "))")
@@ -261,6 +281,15 @@ enum ToolCatalog {
                 "width": .number(Double(size.width)),
                 "height": .number(Double(size.height)),
             ])
+        case SmartReframe.toolName:
+            // Fallback when the executor did not attach a tracked path: the server
+            // center-crops. The chat path analyzes first and sends keyframes.
+            guard let preset = SmartReframe.canonicalPreset(arguments["preset"]?.stringValue) else {
+                return .reject(error: "invalid_arguments: preset must be 9:16, 1:1, or 4:5")
+            }
+            var args = arguments
+            args["preset"] = .string(preset)
+            return .serverJob(operation: SmartReframe.toolName, args: args)
         case "audio_fade":
             var args = arguments
             if args["start"] == nil {
@@ -286,6 +315,12 @@ enum ToolCatalog {
             return .ffmpegCli(arguments: arguments)
         case "lyric_captions":
             // Runs through `NativeToolParser` → `EditorViewModel.runLyricCaptions` (never the video upload path).
+            return .reject(error: "unsupported_on_device")
+        case "level_horizon":
+            // Measured and applied on device. Never upload the clip for a straighten.
+            return .reject(error: "unsupported_on_device")
+        case "make_highlight_reel", "analyze_media", "search_media", "pick_thumbnail":
+            // Measured with Vision on device and dispatched before this planner. Never uploaded.
             return .reject(error: "unsupported_on_device")
         default:
             return .serverJob(operation: serverOperation[tool] ?? tool, args: arguments)

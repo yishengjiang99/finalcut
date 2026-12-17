@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detectSilence, drawtextFilter, ffmpeg, ffprobe, findFont, luminanceMask, readFrame } from '../media.mjs';
 
-export const FIXTURE_VERSION = 1;
+export const FIXTURE_VERSION = 3;
 export const SILENCE = Object.freeze({ start: 8, end: 14.014 });
 export const TITLE = Object.freeze({
   text: 'KEEP TITLE',
@@ -91,6 +91,30 @@ async function writeSolid(file, lavfi) {
   ]);
 }
 
+async function writeStill(file) {
+  await ffmpeg([
+    '-y', '-f', 'lavfi', '-i', 'color=c=0x3366cc:size=1280x720:duration=0.04:rate=25',
+    '-frames:v', '1',
+    file,
+  ]);
+}
+
+async function writePhoto(file, color) {
+  await ffmpeg([
+    '-y', '-f', 'lavfi', '-i', `color=c=${color}:size=1280x720:duration=0.04:rate=25`,
+    '-frames:v', '1',
+    file,
+  ]);
+}
+
+// The batch-3 photo set: three stills whose mean colours are far apart, so a
+// collage/slideshow artifact can be graded by counting distinct frame colours.
+export const PHOTOS = Object.freeze([
+  { key: 'photoA', id: 'photoA', label: 'Photo A', color: '0xd43a2a' },
+  { key: 'photoB', id: 'photoB', label: 'Photo B', color: '0x2a9d4f' },
+  { key: 'photoC', id: 'photoC', label: 'Photo C', color: '0xe6a817' },
+]);
+
 async function measureTitleBbox(source, font) {
   const painted = source.replace(/\.mp4$/, '.title-probe.mp4');
   await ffmpeg([
@@ -119,7 +143,14 @@ export async function ensureFixtures({ dir = CACHE_DIR, font = findFont() } = {}
   const clipA = path.join(dir, 'clipA.mp4');
   const clipB = path.join(dir, 'clipB.mp4');
   const titled = path.join(dir, 'titled-source.mp4');
+  const still = path.join(dir, 'still.png');
+  const photoFiles = {};
+  for (const photo of PHOTOS) {
+    photoFiles[photo.key] = path.join(dir, `${photo.key}.png`);
+    await writePhoto(photoFiles[photo.key], photo.color);
+  }
   await writeClip3(clip3);
+  await writeStill(still);
   await writeSolid(clipA, 'smptebars=size=640x360:rate=10:duration=2');
   await writeSolid(clipB, 'color=c=0x00aa44:size=640x360:rate=10:duration=2');
   await writeSolid(titled, `color=c=0x1a4cff:size=${TITLE_FRAME.width}x${TITLE_FRAME.height}:rate=10:duration=${TITLE_FRAME.seconds}`);
@@ -139,6 +170,10 @@ export async function ensureFixtures({ dir = CACHE_DIR, font = findFont() } = {}
       headHz: 440,
       tailHz: 880,
     },
+    still: { file: still, id: 'clipS', label: 'Still photo', still: true, width: 1280, height: 720 },
+    ...Object.fromEntries(PHOTOS.map(photo => [photo.key, {
+      file: photoFiles[photo.key], id: photo.id, label: photo.label, still: true, width: 1280, height: 720, color: photo.color,
+    }])),
     clipA: { file: clipA, id: 'clipA', label: 'First clip', width: 640, height: 360 },
     clipB: { file: clipB, id: 'clipB', label: 'Second clip', width: 640, height: 360 },
     titled: {

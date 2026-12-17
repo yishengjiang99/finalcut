@@ -19,8 +19,11 @@
 
 import { parseFinalCapIosUserAgent } from './clientInfo.js';
 import { APPLY_COLOR_FILTER_GROUPED_DESCRIPTION } from './iosGroupedTools.js';
+import { STYLE_CAPTIONS_IOS_DESCRIPTION, withCaptionOverlayHint } from './iosCaptionTools.js';
 import { CLOUD_MEDIA_EDITS_MIN_BUILD, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
+import { REFRAME_MIN_BUILD, REFRAME_TOOL_NAME } from './reframeVideo.js';
+import { PICK_THUMBNAIL_TOOL_NAME, SEGMENT_KEEP_PARAM, SEGMENT_VISION_DESCRIPTION } from './iosVisionTools.js';
 
 /**
  * First FinalCap-iOS build that runs the grouped effect tools (channel_mixer, color_adjust, ...).
@@ -108,12 +111,68 @@ export const EDIT_PLAN_MIN_BUILD = 66;
 /**
  * First FinalCap-iOS build whose chat executor can run analyze_media and
  * search_media (Phase A media index; definitions in mediaAnalysisTools.js,
- * contract in docs/api/MEDIA_ANALYSIS.md). Latest successful ios-testflight
- * run on main was 66 (2026-12-13). The server contract ships ahead of the
- * on-device executor: if build 67 ships without the executor, bump this —
- * no shipped build may be offered a tool it cannot run.
+ * contract in docs/api/MEDIA_ANALYSIS.md; on-device executor
+ * ios/FinalCut/NativeEditing/MediaAnalyzer.swift). The server contract shipped
+ * at 67 ahead of the executor, and TestFlight 67–73 shipped without it: those
+ * builds answered every call with invalid_arguments, so they are no longer
+ * offered the tools. Run 73 is building from 8bc50a2 (#196), which does not
+ * contain the executor, so the first build that can is 74. If 74 is built
+ * from a commit without it, bump this.
  */
-export const MEDIA_ANALYSIS_MIN_BUILD = 67;
+export const MEDIA_ANALYSIS_MIN_BUILD = 74;
+
+/**
+ * First FinalCap-iOS build with pick_thumbnail and tracked face blur with
+ * segment `keep` (iosVisionTools.js). Same build as the on-device media
+ * analyzer (74). level_horizon stays on VISION_TOOLS_MIN_BUILD (73).
+ */
+export const VISION_TRACKING_MIN_BUILD = 74;
+
+export { REFRAME_MIN_BUILD };
+
+/**
+ * First FinalCap-iOS build whose chat executor runs level_horizon
+ * (VNDetectHorizonRequest → one CIStraightenFilter; iosVisionTools.js).
+ * ios-testflight run 72 is in progress from e0ad446
+ * (https://github.com/yishengjiang99/finalcut/actions/runs/49947982805),
+ * which does not contain this executor. The first build that can is 73.
+ * If build 73 ships without it, bump this.
+ */
+export const VISION_TOOLS_MIN_BUILD = 73;
+
+/**
+ * First FinalCap-iOS build whose chat snaps clip cuts and transitions to the
+ * music (`sync_cuts_to_beats`). Detection runs on device with Accelerate.
+ * TestFlight builds 67 through 71 launched without this executor. Run 71 is
+ * queued from main ae58a4c. The executor first ships in build 72.
+ */
+export const BEAT_SYNC_MIN_BUILD = 72;
+
+/**
+ * First FinalCap-iOS build whose chat executor runs make_highlight_reel:
+ * on-device scoring (motion, faces, audio energy, scene changes, plus a
+ * stored media index when analyze_media has one) assembled as one
+ * run_edit_plan undo. TestFlight 67–69 shipped without it, and 70 launched
+ * from e8aff4e without this executor. Builds through 70 are not offered the tool.
+ */
+export const HIGHLIGHT_REEL_MIN_BUILD = 71;
+
+/**
+ * First FinalCap-iOS build that restyles on-device captions (`style_captions`) and
+ * removes them in one step (`clear_captions`). The gate is the first TestFlight
+ * build that contains this executor. Builds 67 and 68 shipped without it, and 69
+ * is building from main a3bcaae, which also does not. Older builds keep burned-in
+ * captions with no restyle tool.
+ */
+export const CAPTION_OVERLAY_MIN_BUILD = 70;
+
+/**
+ * First FinalCap-iOS build whose chat can save and apply edit recipes
+ * (`edit_recipe`). A recipe is the last on-device edit or run_edit_plan with
+ * clip targets and time ranges removed. Applying one runs as one undo.
+ * Same TestFlight build as media analysis (67).
+ */
+export const EDIT_RECIPE_MIN_BUILD = 67;
 
 /** Inclusive range that ends the build before the effect registry ships. */
 const untilEffectRegistry = (minBuild) => Object.freeze({ minBuild, maxBuild: EFFECT_REGISTRY_MIN_BUILD - 1 });
@@ -217,9 +276,24 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   seek_playhead: TIMELINE_TOOLS_MIN_BUILD,
   // Read the spoken words into chat. Does not burn captions. See iosSpeechTools.js.
   read_speech: READ_SPEECH_MIN_BUILD,
+  // Restyle and remove on-device captions. style_captions is the shared web tool;
+  // clear_captions is iOS-only (iosCaptionTools.js).
+  style_captions: CAPTION_OVERLAY_MIN_BUILD,
+  clear_captions: CAPTION_OVERLAY_MIN_BUILD,
   // Read-only media index: analyze once, then search evidence. See mediaAnalysisTools.js.
   analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
+  // On-device horizon straighten (iosVisionTools.js). Not offered on web.
+  level_horizon: VISION_TOOLS_MIN_BUILD,
+  // Snap video cuts and transitions onto the music. See beatSyncTool.js.
+  sync_cuts_to_beats: BEAT_SYNC_MIN_BUILD,
+  make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
+  // On-device cover-frame picks (iosVisionTools.js). Not offered on web.
+  [PICK_THUMBNAIL_TOOL_NAME]: VISION_TRACKING_MIN_BUILD,
+  // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
+  [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,
+  // Saved looks: last on-device edit or plan, with targets and ranges removed.
+  edit_recipe: EDIT_RECIPE_MIN_BUILD,
   // Cloud jobs on the shipped TestFlight binaries (62, and 63 in flight).
   // Build RUN_FILTER_GRAPH_MIN_BUILD runs these as run_filter_graph recipes instead.
   stabilize_video: { minBuild: CLOUD_MEDIA_EDITS_MIN_BUILD, maxBuild: RUN_FILTER_GRAPH_MIN_BUILD - 1 },
@@ -299,7 +373,8 @@ export const LYRIC_CAPTIONS_SPEECH_READ_DESCRIPTION = 'Translated captions on th
 
 /**
  * Definition narrowing for the FinalCap-iOS schema (device limits from native-tools.md).
- * Per tool: `params` patches (merged into a property), `removeParams` (dropped, and removed
+ * Per tool: `params` patches (merged into a property), `addParams` (new optional properties),
+ * `removeParams` (dropped, and removed
  * from `required`), an optional replacement `description`, and an optional `minBuild` (the
  * override only applies from that build on; without it, to every build).
  * Applied to copies; the shared tool definitions (web) are never mutated.
@@ -331,9 +406,20 @@ export const IOS_TOOL_OVERRIDES = Object.freeze({
     // The app runs it (client mode), not the server: the description says what the user will see.
     description: LYRIC_CAPTIONS_IOS_DESCRIPTION,
   },
+  style_captions: {
+    minBuild: CAPTION_OVERLAY_MIN_BUILD,
+    description: STYLE_CAPTIONS_IOS_DESCRIPTION,
+  },
   youtube_soundtrack: {
     // Same split as lyric_captions: shared tool, app-specific wording for the on-device flow.
     description: YOUTUBE_SOUNDTRACK_IOS_DESCRIPTION,
+  },
+  segment: {
+    // Tracked face blur and `keep` (largest_face). Older builds must not receive `keep`:
+    // their parser ignores it and would blur every face.
+    minBuild: VISION_TRACKING_MIN_BUILD,
+    addParams: { keep: SEGMENT_KEEP_PARAM },
+    description: SEGMENT_VISION_DESCRIPTION,
   },
   apply_color_filter: {
     // Points film looks to lut, styles to stylize, amounts to color_adjust (grouped builds only).
@@ -353,6 +439,10 @@ function applyIosOverrides(tool, build) {
   for (const [param, patch] of Object.entries(override.params || {})) {
     if (props[param]) props[param] = { ...props[param], ...patch };
   }
+  for (const [param, schema] of Object.entries(override.addParams || {})) {
+    props[param] = JSON.parse(JSON.stringify(schema));
+  }
+  parameters.properties = props;
   for (const param of override.removeParams || []) {
     delete props[param];
     if (Array.isArray(parameters.required)) parameters.required = parameters.required.filter(r => r !== param);
@@ -426,5 +516,5 @@ export function filterToolsForUserAgent(tools, userAgent, allowlist = IOS_TOOL_A
   if (!Array.isArray(tools)) return [];
   return tools
     .filter(t => isToolAllowedForIosBuild(t?.function?.name, build, allowlist))
-    .map(t => effectRegistryWording(applyIosOverrides(t, build), build));
+    .map(t => withCaptionOverlayHint(effectRegistryWording(applyIosOverrides(t, build), build), build, CAPTION_OVERLAY_MIN_BUILD));
 }

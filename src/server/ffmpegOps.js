@@ -4,9 +4,11 @@ import { promises as fs } from 'fs';
 import { getMimeTypeToFormat } from './utils.js';
 import { IMAGE_FORMATS, MEDIA_TYPE_IMAGE, MEDIA_TYPE_VIDEO } from './mediaType.js';
 import { IOS_GROUPED_TOOL_MEDIA_TYPES, isIosGroupedTool } from './iosGroupedTools.js';
+import { IOS_VISION_TOOL_MEDIA_TYPES, isIosVisionTool } from './iosVisionTools.js';
 import { silenceCutOptions } from './silenceCut.js';
 import { stabilizeOptions } from './stabilize.js';
 import { assertPlanPresent, runFilterGraphToFile } from './filterGraphJob.js';
+import { buildReframeFilter } from './reframeVideo.js';
 import {
   EffectArgError,
   fillFfmpegTemplate,
@@ -75,7 +77,7 @@ export function notAvailableOnServerError(operation, message) {
 
 /** Operations the process-video routes never run: the iOS grouped tools and lyric_captions. */
 export function isServerUnavailableOperation(operation) {
-  return isIosGroupedTool(operation) || operation === 'lyric_captions';
+  return isIosGroupedTool(operation) || isIosVisionTool(operation) || operation === 'lyric_captions';
 }
 
 /** The not_available_on_server error for one of isServerUnavailableOperation's operations. */
@@ -90,7 +92,8 @@ export function serverUnavailableError(operation) {
  */
 export function assertServerCanRun(operation, mediaType) {
   if (!isServerUnavailableOperation(operation)) return;
-  const photoOk = isIosGroupedTool(operation) && IOS_GROUPED_TOOL_MEDIA_TYPES[operation].includes('image');
+  const photoOk = (isIosGroupedTool(operation) && IOS_GROUPED_TOOL_MEDIA_TYPES[operation].includes('image'))
+    || (isIosVisionTool(operation) && IOS_VISION_TOOL_MEDIA_TYPES[operation].includes('image'));
   if (mediaType === MEDIA_TYPE_IMAGE && !photoOk) {
     throw unsupportedForPhotoError(operation);
   }
@@ -365,6 +368,13 @@ export function buildVisualFilter(operation, parsedArgs = {}, mediaType = MEDIA_
       return `eq=saturation=${requireFiniteNumber(parsedArgs.saturation, 'saturation', { min: 0, max: 3 })}`;
     case 'apply_color_filter':
       return buildColorFilter(parsedArgs);
+    case 'reframe_video':
+      try {
+        return buildReframeFilter(parsedArgs);
+      } catch (error) {
+        asOpError(error);
+        throw error;
+      }
     case 'color_controls':
       return `eq=brightness=${requireFiniteNumber(parsedArgs.brightness, 'brightness', { min: -1, max: 1 })}:contrast=${requireFiniteNumber(parsedArgs.contrast, 'contrast', { min: 0, max: 2 })}:saturation=${requireFiniteNumber(parsedArgs.saturation, 'saturation', { min: 0, max: 2 })}`;
     case 'apply_effect':
@@ -424,6 +434,7 @@ export const PHOTO_SUPPORTED_OPS = [
   'resize_video', 'crop_video', 'rotate_video', 'flip_video_horizontal', 'flip_video_vertical',
   'add_text', 'adjust_brightness', 'adjust_contrast', 'adjust_hue', 'adjust_saturation',
   'apply_color_filter', 'convert_image_format', 'apply_edits', 'apply_effect',
+  'reframe_video',
 ];
 
 export const PHOTO_OUTPUT_FORMATS = ['jpg', 'jpeg', 'png', 'webp'];
@@ -650,6 +661,9 @@ export function validateVideoOperation(operation, args = {}) {
       throw new OpValidationError(error.message, 400, { code: error.code || ERROR_CODES.INVALID_ARGUMENTS });
     }
   }
+  if (operation === 'reframe_video') {
+    try { buildReframeFilter(parsedArgs); } catch (error) { asOpError(error); }
+  }
 }
 
 /**
@@ -677,7 +691,7 @@ export function resolveOutputMeta(operation, parsedArgs = {}) {
 export const FILTER_REENCODE_OPS = new Set([
   'resize_video', 'crop_video', 'rotate_video', 'flip_video_horizontal', 'flip_video_vertical', 'add_text',
   'speed_video', 'adjust_brightness', 'adjust_hue', 'adjust_saturation', 'adjust_contrast', 'fade_transition',
-  'apply_color_filter', 'apply_edits',
+  'apply_color_filter', 'apply_edits', 'reframe_video',
 ]);
 export const X264_QUALITY = ['-crf', '18'];
 
@@ -694,6 +708,8 @@ export function applyOperation(command, operation, parsedArgs = {}, { mediaDurat
   switch (operation) {
     case 'resize_video':
       return command.videoFilters(resizeFilter(parsedArgs.width, parsedArgs.height, parsedArgs.fit)).audioCodec('copy');
+    case 'reframe_video':
+      return command.videoFilters(buildReframeFilter(parsedArgs)).audioCodec('copy');
     case 'crop_video':
       return command.videoFilters(buildVisualFilter('crop_video', parsedArgs, MEDIA_TYPE_VIDEO)).audioCodec('copy');
     case 'rotate_video':

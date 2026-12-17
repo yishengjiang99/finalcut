@@ -11,7 +11,7 @@ import {
 import { enqueueChatInteraction } from '../db.js';
 import { PHOTO_SUPPORTED_OPS, PHOTO_OUTPUT_FORMATS, COLOR_FILTER_PRESETS } from './ffmpegOps.js';
 import { buildToolsSchema, mediaTypesForTool, offeredToolsFor, toolsForMediaType } from './toolsSchema.js';
-import { EFFECT_INDEX_PROMPT } from '../effects/effectModel.js';
+import { EFFECT_INDEX_PROMPT, EFFECT_PARAMS_PROMPT } from '../effects/effectModel.js';
 import {
   CLIENT_SCHEMA_VERSION,
   CLIENT_EXECUTION_INSTRUCTIONS,
@@ -28,6 +28,12 @@ import {
   timelineTurnStats,
   toClientToolCalls,
   unsupportedToolsInTurn,
+  unrecoveredArgumentError,
+  argumentRetryMessage,
+  missingCompoundEdits,
+  completionCheckMessage,
+  repeatedFailedCalls,
+  repeatedCallMessage,
   validateMedia,
   validateClips,
   clipsContextText,
@@ -48,9 +54,15 @@ import { EDIT_PLAN_PROMPT, RUN_EDIT_PLAN_TOOL_NAME, validatePlanStructure } from
 import { isIosClient, parseFinalCapIosUserAgent } from './clientInfo.js';
 import { CAPTION_STYLE_GUIDANCE } from '../lyricShared.js';
 import { issueTurnToken, turnIdFor } from './turnToken.js';
-import { filterToolsForUserAgent, EFFECT_REGISTRY_MIN_BUILD, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
+import { filterToolsForUserAgent, CAPTION_OVERLAY_MIN_BUILD, EFFECT_REGISTRY_MIN_BUILD, FFMPEG_CLI_MIN_BUILD, READ_SPEECH_MIN_BUILD, STILL_VIDEO_PHOTOS_MIN_BUILD, supportsStillVideoFromPhotos } from './iosToolAllowlist.js';
+import { IOS_CAPTION_OVERLAY_GUIDANCE } from './iosCaptionTools.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
+import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
+import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
+import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
+import { EDIT_RECIPE_GUIDANCE, EDIT_RECIPE_TOOL_NAME } from './editRecipeTools.js';
+import { levelHorizonContextLine, pickThumbnailContextLine } from './iosVisionTools.js';
 import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
 import { FFMPEG_FALLBACK_GUIDANCE, FFMPEG_FALLBACK_GUIDANCE_IOS, FFMPEG_CLI_STRING_GUIDANCE, ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 import { RUN_FILTER_GRAPH_GUIDANCE, runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
@@ -217,7 +229,7 @@ function mediaGuidance(mediaType, { ffmpegFallback = false, stillVideoFromPhotos
       : ffmpegFallback ? ` These photo limits take priority over the routing rule below: never call ${FFMPEG_CLI_TOOL_NAME} on a photo.` : '');
 }
 
-export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, stillVideoFromPhotos = false, speechAnswers = false, effectIndex = true } = {}) {
+export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, captionOverlay = false, stillVideoFromPhotos = false, speechAnswers = false, effectIndex = true } = {}) {
   // The FFmpeg fallback handles videos and audio only, so it is never described for a photo.
   const fallbackGuidance = mediaType === 'image' || mediaType === 'none' ? ''
     : ffmpegFallback === 'filter_graph' ? RUN_FILTER_GRAPH_GUIDANCE
@@ -232,12 +244,18 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     mediaGuidance(mediaType, { ffmpegFallback: fallbackGuidance ? ffmpegFallback : false, stillVideoFromPhotos, effectIndex }),
     fallbackGuidance,
     effectIndex ? EFFECT_INDEX_PROMPT : '',
+    effectIndex ? EFFECT_PARAMS_PROMPT : '',
+    fallbackGuidance ? 'Looks the effect index does not list, such as vignette, blur, sharpen or reverse, are still available through run_ffmpeg (vignette: ffmpeg -i input -vf vignette -c:a copy output.mp4). Do not tell the user they are unsupported.' : '',
+    'To mute or change the volume of only part of the clip, use apply_effect with effect "volume" (volume 0 to mute) and range { start, end } in seconds of the current timeline. ' +
+    'After a speed change, timestamps from the original request move: a moment at T seconds is at T / speed afterwards, so scale ranges given before the speed change.',
+    'If an edit request leaves out something it needs, such as "shorten the video" or "trim it" without a length or times, do not guess a value: ask the user how much or which part, with a question, and make no edit.',
     'When a request needs several edits, emit one tool call per edit, in the order they should be applied. ' +
     'The calls run sequentially and each one operates on the output of the one before it, so work out the arguments of later calls ' +
     'from the result you expect from earlier ones: after a crop to 800x600 the frame is 800x600 and later coordinates are relative to it; ' +
     'after a trim, later timestamps are relative to the trimmed clip.',
-    // Web only: the iOS app draws its own captions and has no style parameters to fill.
+    // Web only: the iOS app draws its own captions. Build 70+ gets captionOverlay instead.
     captionStyle && mediaType !== 'image' && mediaType !== 'none' ? CAPTION_STYLE_GUIDANCE : '',
+    captionOverlay && mediaType !== 'image' && mediaType !== 'none' ? IOS_CAPTION_OVERLAY_GUIDANCE : '',
     'Write your reply to the user as plain text, once, with no heading or label.',
   ];
 
@@ -564,12 +582,29 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   if (offeredTools.some(t => t.function.name === ANALYZE_MEDIA_TOOL_NAME)) {
     contextLines.push(MEDIA_ANALYSIS_GUIDANCE);
   }
+  if (offeredTools.some(t => t.function.name === SYNC_CUTS_TO_BEATS_TOOL_NAME)) {
+    contextLines.push(BEAT_SYNC_GUIDANCE);
+  }
+  if (offeredTools.some(t => t.function.name === HIGHLIGHT_REEL_TOOL_NAME)) {
+    contextLines.push(HIGHLIGHT_REEL_GUIDANCE);
+  }
+  const thumbnailLine = pickThumbnailContextLine(offeredTools);
+  if (thumbnailLine) contextLines.push(thumbnailLine);
+  if (offeredTools.some(t => t.function.name === REFRAME_TOOL_NAME)) {
+    contextLines.push(REFRAME_GUIDANCE);
+  }
+  if (offeredTools.some(t => t.function.name === EDIT_RECIPE_TOOL_NAME)) {
+    contextLines.push(EDIT_RECIPE_GUIDANCE);
+  }
+  const horizonLine = levelHorizonContextLine(offeredTools);
+  if (horizonLine) contextLines.push(horizonLine);
   if (roundCapReached) {
     contextLines.push(toolRoundStopMessage(roundBudget));
   }
   const speechAnswers = offeredTools.some(t => t.function.name === READ_SPEECH_TOOL_NAME);
   const effectIndex = offeredTools.some(t => t.function.name === 'apply_effect');
-  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos, speechAnswers, effectIndex });
+  const captionOverlay = iosInfo.isFinalCapIos && Number.isSafeInteger(iosInfo.build) && iosInfo.build >= CAPTION_OVERLAY_MIN_BUILD;
+  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, captionOverlay, stillVideoFromPhotos, speechAnswers, effectIndex });
   const systemMessage = { role: 'system', content: `${baseSystem.content}\n\n${stableLines.join('\n')}` };
 
   const modelMessages = [systemMessage];
@@ -605,6 +640,9 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   let modelToolCalls = [];
   const convId = grokConversationId(userId, conversation);
   let usageTotals = null;
+  let argumentRetryAsked = false;
+  let completionCheckAsked = false;
+  let repeatedCallAsked = false;
   for (let lookups = 0; ; lookups += 1) {
     requestBody.messages = modelMessages;
     let response;
@@ -657,6 +695,36 @@ export async function handleClientExecution(req, res, userId, profile = null) {
     modelToolCalls = (Array.isArray(choice.tool_calls) ? choice.tool_calls : [])
       .filter(call => !roundCapReached && allowedNames.has(call?.function?.name));
 
+    // A final answer right after an edit was rejected for its arguments is the
+    // "done" reply over an unchanged video. Ask once more, with the error in front
+    // of the model, before letting that answer through.
+    if (!modelToolCalls.length && !argumentRetryAsked && requestBody.tools) {
+      const failed = unrecoveredArgumentError(conversation);
+      if (failed) {
+        argumentRetryAsked = true;
+        modelMessages.push({ role: 'system', content: argumentRetryMessage(failed) });
+        continue;
+      }
+    }
+    // Compound request: the model answered while a requested edit was never
+    // attempted (a skipped step with a false "done"). Ask once more.
+    if (!modelToolCalls.length && !completionCheckAsked && requestBody.tools) {
+      const missing = missingCompoundEdits(conversation);
+      if (missing.length) {
+        completionCheckAsked = true;
+        modelMessages.push({ role: 'system', content: completionCheckMessage(missing) });
+        continue;
+      }
+    }
+    // An identical call that already failed this turn is not sent to the device again.
+    if (modelToolCalls.length && !repeatedCallAsked) {
+      const repeated = repeatedFailedCalls(conversation, modelToolCalls);
+      if (repeated.length === modelToolCalls.length) {
+        repeatedCallAsked = true;
+        modelMessages.push({ role: 'system', content: repeatedCallMessage(repeated) });
+        continue;
+      }
+    }
     const lookupCalls = modelToolCalls.filter(call => Object.hasOwn(serverTools, call.function.name));
     if (!lookupCalls.length) break;
     if (lookups >= MAX_SERVER_LOOKUPS) {
@@ -725,12 +793,16 @@ export async function handleClientExecution(req, res, userId, profile = null) {
         error = validatePlanStructure(call.arguments, {
           surface: iosInfo.isFinalCapIos ? 'ios' : 'web',
           knownTools,
-          checkStepArguments: (tool, args) => (
-            IOS_TIMELINE_TOOL_NAMES.includes(tool)
-              ? validateTimelineToolArguments(tool, args, 0, { allowStepRefs: true })
-              : null
-          ),
+          checkStepArguments: (tool, args) => {
+            if (IOS_TIMELINE_TOOL_NAMES.includes(tool)) {
+              return validateTimelineToolArguments(tool, args, 0, { allowStepRefs: true });
+            }
+            if (tool === SYNC_CUTS_TO_BEATS_TOOL_NAME) return validateBeatSyncArguments(args, { allowStepRefs: true });
+            return null;
+          },
         });
+      } else if (call.name === SYNC_CUTS_TO_BEATS_TOOL_NAME) {
+        error = validateBeatSyncArguments(call.arguments);
       } else if (IOS_TIMELINE_TOOL_NAMES.includes(call.name)) {
         error = call.name === 'batch_timeline_edits'
           ? validateBatchOperations(call.arguments)
@@ -842,7 +914,8 @@ router.post('/api/chat', apiLimiter, requireAuthenticatedUser, requireInferenceA
     const mediaType = hasTools ? streamingMediaType(clientMedia) : 'none';
     const speechAnswers = iosInfo.isFinalCapIos && iosInfo.build >= READ_SPEECH_MIN_BUILD && mediaType !== 'image' && mediaType !== 'none';
     const effectIndex = !iosInfo.isFinalCapIos || (Number.isSafeInteger(iosInfo.build) && iosInfo.build >= EFFECT_REGISTRY_MIN_BUILD);
-    const systemMessage = buildSystemMessage({ ffmpegFallback: fallbackMode, mediaType, captionStyle: !iosInfo.isFinalCapIos, stillVideoFromPhotos: iosInfo.isFinalCapIos && iosInfo.build >= STILL_VIDEO_PHOTOS_MIN_BUILD, speechAnswers, effectIndex });
+    const captionOverlay = iosInfo.isFinalCapIos && Number.isSafeInteger(iosInfo.build) && iosInfo.build >= CAPTION_OVERLAY_MIN_BUILD;
+    const systemMessage = buildSystemMessage({ ffmpegFallback: fallbackMode, mediaType, captionStyle: !iosInfo.isFinalCapIos, captionOverlay, stillVideoFromPhotos: iosInfo.isFinalCapIos && iosInfo.build >= STILL_VIDEO_PHOTOS_MIN_BUILD, speechAnswers, effectIndex });
 
     debugChat('request', JSON.stringify({
       userId,

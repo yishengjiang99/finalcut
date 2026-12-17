@@ -1,0 +1,47 @@
+{
+  "id": "skipped-speed-saturate-mute-end",
+  "order": 131,
+  "surface": "web",
+  "fixture": "clip3",
+  "prompt": "Make it 2x speed, boost the saturation, and mute the last 3 seconds.",
+  "source": {
+    "group": "multi_step_combo",
+    "count": 5,
+    "origin": "prod chat_interactions",
+    "difficulty": "hard",
+    "note": "targets a skipped step in a compound request"
+  },
+  "checks": [
+    {
+      "id": "duration_12",
+      "type": "ffprobe_duration",
+      "failureClass": "skipped_step",
+      "expected": 12,
+      "toleranceSec": 0.6
+    },
+    {
+      "id": "saturated",
+      "type": "frame_look",
+      "failureClass": "skipped_step",
+      "look": "more_saturated",
+      "timeSec": 2
+    },
+    {
+      "id": "end_muted",
+      "type": "audio_level",
+      "failureClass": "skipped_step",
+      "windows": [
+        {
+          "start": 10,
+          "end": 11.5,
+          "muted": true
+        },
+        {
+          "start": 2,
+          "end": 4,
+          "unchangedDb": 3
+        }
+      ]
+    }
+  ]
+}
