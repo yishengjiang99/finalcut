@@ -122,10 +122,19 @@ export { REFRAME_MIN_BUILD };
 /**
  * First FinalCap-iOS build whose chat snaps clip cuts and transitions to the
  * music (`sync_cuts_to_beats`). Detection runs on device with Accelerate.
- * TestFlight builds 67 through 70 launched without this executor. Build 70 is
- * in progress from main e8aff4e. The executor first ships in build 71.
+ * TestFlight builds 67 through 71 launched without this executor. Run 71 is
+ * queued from main ae58a4c. The executor first ships in build 72.
  */
-export const BEAT_SYNC_MIN_BUILD = 71;
+export const BEAT_SYNC_MIN_BUILD = 72;
+
+/**
+ * First FinalCap-iOS build whose chat executor runs make_highlight_reel:
+ * on-device scoring (motion, faces, audio energy, scene changes, plus a
+ * stored media index when analyze_media has one) assembled as one
+ * run_edit_plan undo. TestFlight 67–69 shipped without it, and 70 launched
+ * from e8aff4e without this executor. Builds through 70 are not offered the tool.
+ */
+export const HIGHLIGHT_REEL_MIN_BUILD = 71;
 
 /**
  * First FinalCap-iOS build that restyles on-device captions (`style_captions`) and
@@ -255,6 +264,7 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
   // Snap video cuts and transitions onto the music. See beatSyncTool.js.
   sync_cuts_to_beats: BEAT_SYNC_MIN_BUILD,
+  make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
   // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
   [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,
   // Saved looks: last on-device edit or plan, with targets and ranges removed.
