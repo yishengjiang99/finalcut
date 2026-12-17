@@ -425,6 +425,9 @@ extension EditorViewModel {
             return .crop(x: Int(x), y: Int(y), width: Int(w), height: Int(h))
         case "rotate":
             return (effect["degrees"]?.doubleValue).map { .rotate(degrees: $0) }
+        case "level_horizon":
+            guard let radians = effect["radians"]?.doubleValue, radians.isFinite else { return nil }
+            return .levelHorizon(radians: radians)
         case "flip_horizontal": return .flipHorizontal
         case "flip_vertical": return .flipVertical
         default: return nil
@@ -563,6 +566,48 @@ extension EditorViewModel {
                 return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: error.text)
             } catch {
                 return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: "bad step reference")
+            }
+            if step.tool == HorizonLevel.toolName {
+                switch await HorizonLeveling.plan(args: resolved, project: workspace.working) {
+                case .failure(let code):
+                    return planStepFailure(index: index, count: steps.count, step: step, code: code, message: code)
+                case .failed(let output):
+                    let detail = output["detail"]?.stringValue ?? "failed"
+                    return planStepFailure(index: index, count: steps.count, step: step, code: "failed", message: detail)
+                case .skipped(let output):
+                    outputs[step.id] = output
+                    prior.insert(step.id)
+                    stepRows.append(.object([
+                        "id": .string(step.id),
+                        "tool": .string(step.tool),
+                        "ok": .bool(true),
+                        "output": .object(output),
+                    ]))
+                    continue
+                case .commands(let commands, let output):
+                    var affected: [UUID] = []
+                    do {
+                        for command in commands {
+                            let applied = try workspace.apply(command)
+                            affected.append(contentsOf: applied.affectedIDs)
+                        }
+                    } catch let error as ProjectCommandError {
+                        return planStepFailure(index: index, count: steps.count, step: step, code: error.code, message: error.code)
+                    } catch {
+                        return planStepFailure(index: index, count: steps.count, step: step, code: "invalid_arguments", message: "invalid_arguments")
+                    }
+                    var recorded = output
+                    recorded["affectedClipIds"] = .array(affected.map { .string($0.uuidString) })
+                    outputs[step.id] = recorded
+                    prior.insert(step.id)
+                    stepRows.append(.object([
+                        "id": .string(step.id),
+                        "tool": .string(step.tool),
+                        "ok": .bool(true),
+                        "output": .object(recorded),
+                    ]))
+                    continue
+                }
             }
             if step.tool == BeatSync.toolName {
                 var working = workspace.working

@@ -430,7 +430,7 @@ final class EditorViewModel: ObservableObject {
     }
 
     /// Per-turn results so failed cards follow the §8 rules.
-    private var turnOutcome = EditTurnOutcome()
+    var turnOutcome = EditTurnOutcome()
     private var turnPrompt = ""
 
     // MARK: Native editing state
@@ -1647,6 +1647,9 @@ final class EditorViewModel: ObservableObject {
                 stack = promoted
             }
         }
+        if tool == HorizonLevel.toolName {
+            return await runLevelHorizon(call: call)
+        }
         if FilterGraphPlanner.handles(tool) {
             return await runFilterGraphTool(call: call)
         }
@@ -2101,6 +2104,7 @@ final class EditorViewModel: ObservableObject {
             "adjust_saturation": "Saturation", "adjust_hue": "Hue", "apply_color_filter": "Color filter",
             "add_text": "Text", "adjust_audio_volume": "Volume", "audio_fade": "Fade",
             "youtube_soundtrack": "Soundtrack", "add_soundtrack": "Soundtrack",
+            "level_horizon": "Straighten",
             "generate_captions": "Captions", "style_captions": "Caption style", "clear_captions": "Remove captions",
             "stabilize_video": "Stabilize", "remove_silences": "Remove silences",
             "sync_cuts_to_beats": "Cut to the beat",

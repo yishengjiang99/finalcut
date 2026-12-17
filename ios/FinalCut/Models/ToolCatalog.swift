@@ -132,6 +132,8 @@ enum ToolCatalog {
         "vignette_grain": ["effect"],
         "segment": ["action"],
         "audio_effect": ["effect"],
+        // Measured on device. No angle argument — a guessed tilt would be an estimate.
+        "level_horizon": [],
     ]
 
     /// Legacy web `toolFunctions` names → schema names.
@@ -178,6 +180,7 @@ enum ToolCatalog {
         "apply_effect", "clear_effect", "list_effects", "reframe_video",
         "channel_mixer", "color_adjust", "apply_filter", "stylize",
         "blur_sharpen", "lut", "vignette_grain", "segment",
+        "level_horizon",
     ]
 
     static func canonicalName(_ name: String) -> String {
@@ -307,6 +310,9 @@ enum ToolCatalog {
             return .ffmpegCli(arguments: arguments)
         case "lyric_captions":
             // Runs through `NativeToolParser` → `EditorViewModel.runLyricCaptions` (never the video upload path).
+            return .reject(error: "unsupported_on_device")
+        case "level_horizon":
+            // Measured and applied on device. Never upload the clip for a straighten.
             return .reject(error: "unsupported_on_device")
         case "make_highlight_reel":
             // Scored on device and assembled as one run_edit_plan. Never uploaded.

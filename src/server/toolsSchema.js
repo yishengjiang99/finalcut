@@ -8,6 +8,7 @@ import { withEditScope } from './editTarget.js';
 import { IOS_TIMELINE_TOOLS, IOS_TIMELINE_TOOL_MEDIA_TYPES } from './iosTimelineTools.js';
 import { IOS_LEGACY_EFFECT_TOOLS } from './iosLegacyEffectTools.js';
 import { IOS_SPEECH_TOOLS, READ_SPEECH_TOOL_NAME } from './iosSpeechTools.js';
+import { IOS_VISION_TOOLS, IOS_VISION_TOOL_MEDIA_TYPES, LEVEL_HORIZON_TOOL_NAME } from './iosVisionTools.js';
 import { IOS_CAPTION_TOOLS } from './iosCaptionTools.js';
 import { MEDIA_ANALYSIS_TOOLS, MEDIA_ANALYSIS_TOOL_NAMES } from './mediaAnalysisTools.js';
 import { BEAT_SYNC_TOOLS, SYNC_CUTS_TO_BEATS_TOOL_NAME } from './beatSyncTool.js';
@@ -52,6 +53,7 @@ export function mediaTypesForTool(name) {
   if (name === HIGHLIGHT_REEL_TOOL_NAME) return ['video'];
   if (Object.prototype.hasOwnProperty.call(IOS_TIMELINE_TOOL_MEDIA_TYPES, name)) return [...IOS_TIMELINE_TOOL_MEDIA_TYPES[name]];
   if (Object.prototype.hasOwnProperty.call(IOS_GROUPED_TOOL_MEDIA_TYPES, name)) return [...IOS_GROUPED_TOOL_MEDIA_TYPES[name]];
+  if (Object.prototype.hasOwnProperty.call(IOS_VISION_TOOL_MEDIA_TYPES, name)) return [...IOS_VISION_TOOL_MEDIA_TYPES[name]];
   if (EFFECT_TOOLS.has(name)) return ['video', 'image', 'audio'];
   if (PHOTO_ONLY_TOOLS.has(name)) return ['image'];
   if (PHOTO_AND_VIDEO_TOOLS.has(name)) return ['video', 'image'];
@@ -88,6 +90,7 @@ function isStillVideoAnnotatable(name) {
   if (MEDIA_ANALYSIS_TOOL_NAMES.includes(name)) return false;
   if (name === SYNC_CUTS_TO_BEATS_TOOL_NAME) return false;
   if (name === HIGHLIGHT_REEL_TOOL_NAME || name === EDIT_RECIPE_TOOL_NAME) return false;
+  if (name === LEVEL_HORIZON_TOOL_NAME) return false;
   if (HEAVY_EDIT_TOOL_NAMES.includes(name)) return false;
   if (Object.prototype.hasOwnProperty.call(IOS_TIMELINE_TOOL_MEDIA_TYPES, name)) return false;
   return true;
@@ -114,7 +117,7 @@ export function offeredToolsFor({ userAgent, mediaType } = {}) {
   // Grouped effect tools gain optional target + range on the copy the model
   // sees. The source definitions stay equal to the build-11 proposal.
   const candidates = isIos
-    ? [...shared, ...IOS_LEGACY_EFFECT_TOOLS, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...BEAT_SYNC_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_CAPTION_TOOLS, ...MEDIA_ANALYSIS_TOOLS, HIGHLIGHT_REEL_TOOL, ...EDIT_RECIPE_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, REFRAME_VIDEO_TOOL, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
+    ? [...shared, ...IOS_LEGACY_EFFECT_TOOLS, ...IOS_GROUPED_TOOLS.map(withEditScope), ...IOS_VISION_TOOLS.map(withEditScope), ...IOS_TIMELINE_TOOLS, ...BEAT_SYNC_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_CAPTION_TOOLS, ...MEDIA_ANALYSIS_TOOLS, HIGHLIGHT_REEL_TOOL, ...EDIT_RECIPE_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, REFRAME_VIDEO_TOOL, ffmpegCliToolDefinition, runFilterGraphToolDefinition]
     : shared;
   if (supportsStillVideoFromPhotos(userAgent) && mediaType === 'image') {
     const timeline = new Set(IOS_TIMELINE_TOOLS.map(t => t.function.name));
