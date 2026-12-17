@@ -113,12 +113,20 @@ export const EDIT_PLAN_MIN_BUILD = 66;
  * search_media (Phase A media index; definitions in mediaAnalysisTools.js,
  * contract in docs/api/MEDIA_ANALYSIS.md; on-device executor
  * ios/FinalCut/NativeEditing/MediaAnalyzer.swift). The server contract shipped
- * at 67 ahead of the executor, and TestFlight 67–71 shipped without it: those
- * builds answered every call with invalid_arguments. The executor ships in the
- * same build as the Vision tools (VISION_TOOLS_MIN_BUILD, 73: TestFlight 72 is
- * building from main e0ad446 without it). Keep the two equal.
+ * at 67 ahead of the executor, and TestFlight 67–73 shipped without it: those
+ * builds answered every call with invalid_arguments, so they are no longer
+ * offered the tools. Run 73 is building from 8bc50a2 (#196), which does not
+ * contain the executor, so the first build that can is 74. If 74 is built
+ * from a commit without it, bump this.
  */
-export const MEDIA_ANALYSIS_MIN_BUILD = 73;
+export const MEDIA_ANALYSIS_MIN_BUILD = 74;
+
+/**
+ * First FinalCap-iOS build with pick_thumbnail and tracked face blur with
+ * segment `keep` (iosVisionTools.js). Same build as the on-device media
+ * analyzer (74). level_horizon stays on VISION_TOOLS_MIN_BUILD (73).
+ */
+export const VISION_TRACKING_MIN_BUILD = 74;
 
 export { REFRAME_MIN_BUILD };
 
@@ -281,7 +289,7 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   sync_cuts_to_beats: BEAT_SYNC_MIN_BUILD,
   make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
   // On-device cover-frame picks (iosVisionTools.js). Not offered on web.
-  [PICK_THUMBNAIL_TOOL_NAME]: VISION_TOOLS_MIN_BUILD,
+  [PICK_THUMBNAIL_TOOL_NAME]: VISION_TRACKING_MIN_BUILD,
   // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
   [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,
   // Saved looks: last on-device edit or plan, with targets and ranges removed.
@@ -407,9 +415,9 @@ export const IOS_TOOL_OVERRIDES = Object.freeze({
     description: YOUTUBE_SOUNDTRACK_IOS_DESCRIPTION,
   },
   segment: {
-    // Tracked face blur and `keep` (largest_face) from the Vision build on. Older builds
-    // must not receive `keep`: their parser rejects unknown values.
-    minBuild: VISION_TOOLS_MIN_BUILD,
+    // Tracked face blur and `keep` (largest_face). Older builds must not receive `keep`:
+    // their parser ignores it and would blur every face.
+    minBuild: VISION_TRACKING_MIN_BUILD,
     addParams: { keep: SEGMENT_KEEP_PARAM },
     description: SEGMENT_VISION_DESCRIPTION,
   },

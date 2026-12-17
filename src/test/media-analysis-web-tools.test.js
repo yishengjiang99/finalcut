@@ -58,11 +58,11 @@ describe('web offering of the media analysis tools', () => {
 
 describe('iOS gating is not weakened by the web offering', () => {
   it('still hides the tools from iOS builds below the gate and offers them at it', () => {
-    expect(MEDIA_ANALYSIS_MIN_BUILD).toBe(67);
-    expect(names(offeredToolsFor({ userAgent: ios(66), mediaType: 'video' }))).not.toContain('analyze_media');
-    expect(names(offeredToolsFor({ userAgent: ios(66), mediaType: 'video' }))).not.toContain('search_media');
-    expect(names(offeredToolsFor({ userAgent: ios(67), mediaType: 'video' }))).toContain('analyze_media');
-    expect(names(offeredToolsFor({ userAgent: ios(67), mediaType: 'video' }))).toContain('search_media');
+    expect(MEDIA_ANALYSIS_MIN_BUILD).toBe(74);
+    expect(names(offeredToolsFor({ userAgent: ios(73), mediaType: 'video' }))).not.toContain('analyze_media');
+    expect(names(offeredToolsFor({ userAgent: ios(73), mediaType: 'video' }))).not.toContain('search_media');
+    expect(names(offeredToolsFor({ userAgent: ios(74), mediaType: 'video' }))).toContain('analyze_media');
+    expect(names(offeredToolsFor({ userAgent: ios(74), mediaType: 'video' }))).toContain('search_media');
   });
 
   it('still never offers them through offeredToolsFor to non-iOS UAs', () => {

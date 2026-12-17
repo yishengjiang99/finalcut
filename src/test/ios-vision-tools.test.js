@@ -26,7 +26,7 @@ const names = (list) => list.map(t => t.function.name);
 
 describe('level_horizon definition', () => {
   it('is a vision tool with no angle argument', () => {
-    expect(IOS_VISION_TOOLS.map(t => t.function.name)).toEqual([LEVEL_HORIZON_TOOL_NAME]);
+    expect(IOS_VISION_TOOLS.map(t => t.function.name)).toEqual([LEVEL_HORIZON_TOOL_NAME, 'pick_thumbnail']);
     expect(isIosVisionTool(LEVEL_HORIZON_TOOL_NAME)).toBe(true);
     expect(isIosVisionTool('rotate_video')).toBe(false);
     const tool = IOS_VISION_TOOLS[0];

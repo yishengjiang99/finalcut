@@ -49,7 +49,7 @@ export function levelHorizonContextLine(offeredTools) {
   return offered ? LEVEL_HORIZON_GUIDANCE : '';
 }
 
-// ── pick_thumbnail and segment `keep` (same VISION_TOOLS_MIN_BUILD gate) ─────
+// ── pick_thumbnail and segment `keep` (VISION_TRACKING_MIN_BUILD in iosToolAllowlist.js) ─────
 // Ranked frames, faces, and tracks stay on the phone. Nothing is uploaded.
 
 export const PICK_THUMBNAIL_TOOL_NAME = 'pick_thumbnail';
@@ -91,7 +91,7 @@ export const PICK_THUMBNAIL_GUIDANCE =
   'and call it again with action save and that time only after the user picks one. Repeat only times and scores the result contains. ' +
   'To blur everyone except the main person, call segment with action blur_faces and keep largest_face.';
 
-/** segment `keep`, added for builds that track faces (VISION_TOOLS_MIN_BUILD+). */
+/** segment `keep`, added for builds that track faces (VISION_TRACKING_MIN_BUILD+). */
 export const SEGMENT_KEEP_PARAM = Object.freeze({
   type: 'string',
   enum: Object.freeze(['none', 'largest_face']),

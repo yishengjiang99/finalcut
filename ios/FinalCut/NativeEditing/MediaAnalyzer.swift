@@ -90,7 +90,7 @@ enum MediaAnalyzer {
             createdAt: isoDate(request.now),
             truncated: truncated)
 
-        let visualNames: Set<String> = ["scenes", "black"].union(MediaIndexSchema.visionFeatures)
+        let visualNames = Set(["scenes", "black"] + MediaIndexSchema.visionFeatures)
         if cappedEnd - windowStart < 0.05 {
             for name in wanted where name != "loudness" && name != "transcript" && name != "silence" {
                 features[name] = MediaFeatureStatus(status: "failed", detail: "The analyzed range has no footage.")

@@ -102,8 +102,32 @@ make the index `partial`.
 On-device measurement fills the same fields. The hand-written fixture
 `src/test/fixtures/media-index-ios-v2.fixture.json` is one valid iOS-shaped
 index (provenances below, loudness skipped because on-device RMS is not
-LUFS). It is a shape contract for a later on-device executor, not a capture
-from a device.
+LUFS). `src/test/fixtures/media-index-ios-built.fixture.json` is written by the
+Swift builder itself (`MediaIndexTests`, re-record with
+`RECORD_MEDIA_INDEX_FIXTURE=1`), and `src/test/media-index-ios-built.test.js`
+validates it and recomputes its evidence IDs in JS, so a Swift/JS drift in
+IDs, rounding or cursors fails a test.
+
+The iOS executor (`MediaAnalyzer.swift`, `MediaAnalysisExecutor.swift`)
+samples at 2 fps with a 512 px long side (rate and device timings:
+docs/ios/ON_DEVICE_TOOLS.md §5.0), up to 30 minutes per clip and 8 clips per
+call. It stops early at `.serious` thermal state and marks the features
+`partial`. Measurement rules:
+
+- **scenes**: a cut where the feature-print distance between neighbouring
+  samples is ≥ 0.62. This threshold is provisional: it has not been
+  calibrated on a labelled device set.
+- **black**: at least 98% of pixels with luma ≤ 25, for ≥ 0.5 s.
+- **silence**: 100 ms RMS windows below −35 dB for ≥ 0.5 s.
+- **labels**: the top 3 `VNClassifyImageRequest` identifiers per sample at
+  confidence ≥ 0.5, each merged into its own runs.
+- **transcript**: the caption cues the app already has for the clip (from
+  `read_speech` or captions), mapped to source time. Without them the
+  feature is `skipped` with how to get one. No audio is uploaded.
+- **loudness**: always `skipped` (on-device RMS is not LUFS).
+
+The index stays in memory on the phone, keyed by asset, and is never written to disk or uploaded. Only the summary and
+search hits go back to the model.
 
 | Feature | Kind | Array | Item fields beyond the shared interval |
 |---|---|---|---|
@@ -201,10 +225,10 @@ dog" is a `search_media` query of `dog`, answered from `animals` / `label`
 evidence when those features are `complete`, and answered by saying the
 signal was not measured when they are `skipped`.
 
-- **iOS**: offered only from build **67** (`MEDIA_ANALYSIS_MIN_BUILD` in
-  iosToolAllowlist.js) — the first build that can ship the on-device
-  executor. Builds ≤ 66 (current TestFlight) never see the tools. If build 67
-  ships without the executor, bump the constant.
+- **iOS**: offered only from build **74** (`MEDIA_ANALYSIS_MIN_BUILD` in
+  iosToolAllowlist.js), the first build that can contain the on-device
+  executor. Builds 67–73 shipped without it, so they never see the tools. If
+  build 74 ships without the executor, bump the constant.
 - **Web**: offered through `webToolsFor` in `src/server/v2.js` (the web
   profile's own tool list, independent of the iOS build gate). The web
   executor is `src/mediaAnalysisClient.js`, wired into `toolFunctions.js`:

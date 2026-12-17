@@ -323,18 +323,18 @@ describe.skipIf(!hasFfmpeg)('web media analysis — full loop', () => {
 });
 
 describe('web media analysis — gating', () => {
-  it('web offers the tools for video, never for stills; iOS keeps the build-67 gate', () => {
+  it('web offers the tools for video, never for stills; iOS keeps the build-74 gate', () => {
     const webVideo = webToolsFor({ mediaType: 'video' }).map((t) => t.function.name);
     expect(webVideo).toContain('analyze_media');
     expect(webVideo).toContain('search_media');
     const webImage = webToolsFor({ mediaType: 'image' }).map((t) => t.function.name);
     expect(webImage).not.toContain('analyze_media');
 
-    const ios66 = offeredToolsFor({ userAgent: 'FinalCap-iOS/66', mediaType: 'video' }).map((t) => t.function.name);
-    expect(ios66).not.toContain('analyze_media');
-    const ios67 = offeredToolsFor({ userAgent: 'FinalCap-iOS/67', mediaType: 'video' }).map((t) => t.function.name);
-    expect(ios67).toContain('analyze_media');
-    expect(ios67).toContain('search_media');
+    const ios73 = offeredToolsFor({ userAgent: 'FinalCap-iOS/73', mediaType: 'video' }).map((t) => t.function.name);
+    expect(ios73).not.toContain('analyze_media');
+    const ios74 = offeredToolsFor({ userAgent: 'FinalCap-iOS/74', mediaType: 'video' }).map((t) => t.function.name);
+    expect(ios74).toContain('analyze_media');
+    expect(ios74).toContain('search_media');
   });
 
   it('MEDIA_ANALYSIS=off removes the web tools', () => {
