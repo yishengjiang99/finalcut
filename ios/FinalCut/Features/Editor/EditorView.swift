@@ -1732,6 +1732,22 @@ final class EditorViewModel: ObservableObject {
         case .success(.generatedSoundtrack(let arguments, let originalVolume)):
             return await runGeneratedSoundtrack(call: call, arguments: arguments, originalVolume: originalVolume)
         case .success(.apply(let op)):
+            // Face blur is drawn later, frame by frame: look at the picture before it so the
+            // result says whether there were faces to hide (never "blurred" over no faces).
+            var faceCheck: JSONValue?
+            if case .segment(let segment) = op, segment.action == "blur_faces" || segment.action == "pixelate_faces" {
+                let check: FacePresence.Check
+                if stack.canvas.isPhoto {
+                    check = FacePresence.check(imageAt: stack.base)
+                } else if let current = composedVideo, editStack == stack {
+                    check = await FacePresence.check(current)
+                } else if let fresh = try? await NativeComposer.compose(stack) {
+                    check = await FacePresence.check(fresh)
+                } else {
+                    check = FacePresence.tally([nil])
+                }
+                faceCheck = FacePresence.output(check, keep: segment.keep)
+            }
             stack.push(EditEntry(tool: tool, op: op, toolCallId: call.id))
             commitEdit(stack)
             await refreshPreview()
@@ -1742,6 +1758,10 @@ final class EditorViewModel: ObservableObject {
                 "height": .number(Double(canvas.height)),
             ]
             if !canvas.isPhoto { output["duration"] = .number((canvas.duration * 1000).rounded() / 1000) }
+            if let faceCheck {
+                output["faceCheck"] = faceCheck
+                if let note = faceCheck["note"] { output["note"] = note }
+            }
             return record(.success(on: .device, output: output), kind: nil)
         case .failure(.unsupportedForPhoto):
             messages.append(.failure(EditFailureCard(kind: .photoUnsupported)))

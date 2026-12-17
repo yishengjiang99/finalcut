@@ -135,6 +135,12 @@ searched features that are not `complete`. For a text query those features
 are transcript, animals and label. An empty result for an unmeasured signal
 must be reported as not measured, never as "not in the video".
 
+In the `analyze_media` summary, `counts`, `silenceIntervals` and
+`blackIntervals` are `null` for features that were not measured (skipped or
+failed), never 0 or empty. The summary line lists only measured counts and
+names the unmeasured features. With "0 animal intervals" for a failed
+feature, the live model answered "No dog found".
+
 The index stays in memory on the phone, keyed by asset, and is never written to disk or uploaded. Only the summary and
 search hits go back to the model.
 

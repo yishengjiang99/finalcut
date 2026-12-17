@@ -1,4 +1,7 @@
+import AVFoundation
 import CoreGraphics
+import ImageIO
+import Vision
 import Foundation
 
 /// Face boxes for `segment` blur_faces / pixelate_faces (ON_DEVICE_TOOLS.md §5.2).
@@ -103,5 +106,78 @@ struct FaceTracks: Equatable, Sendable {
         guard !inter.isNull, !inter.isEmpty else { return 0 }
         let union = area(a) + area(b) - area(inter)
         return union > 0 ? area(inter) / union : 0
+    }
+}
+
+/// Whether `segment` blur_faces / pixelate_faces will have anything to hide. The blur itself is
+/// drawn later, frame by frame, so without this the result could only say "applied" and the
+/// model would tell the user faces were blurred in a video that has none. Samples a few frames
+/// of the picture before the blur; counts are measured, or the check reports it did not run.
+enum FacePresence {
+    static let sampleCount = 8
+    static let longSide: CGFloat = 512
+
+    struct Check: Equatable, Sendable {
+        var framesSampled: Int
+        var framesChecked: Int
+        var framesWithFaces: Int
+        var maxFacesInAFrame: Int
+    }
+
+    /// Faces in one frame, or nil when Vision could not run on it.
+    static func faceCount(_ image: CGImage) -> Int? {
+        let request = VNDetectFaceRectanglesRequest()
+        do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) } catch { return nil }
+        return request.results?.count ?? 0
+    }
+
+    static func tally(_ counts: [Int?]) -> Check {
+        let checked = counts.compactMap { $0 }
+        return Check(framesSampled: counts.count, framesChecked: checked.count,
+                     framesWithFaces: checked.filter { $0 > 0 }.count, maxFacesInAFrame: checked.max() ?? 0)
+    }
+
+    static func check(_ composed: ComposedVideo) async -> Check {
+        let generator = composed.makeImageGenerator(maxSize: CGSize(width: longSide, height: longSide))
+        let tolerance = CMTime(seconds: 0.1, preferredTimescale: 600)
+        generator.requestedTimeToleranceBefore = tolerance
+        generator.requestedTimeToleranceAfter = tolerance
+        var counts: [Int?] = []
+        for i in 0..<sampleCount {
+            let t = composed.duration * (Double(i) + 0.5) / Double(sampleCount)
+            let image = try? await generator.image(at: CMTime(seconds: t, preferredTimescale: 600)).image
+            counts.append(image.flatMap(faceCount))
+        }
+        return tally(counts)
+    }
+
+    static func check(imageAt url: URL) -> Check {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: longSide,
+              ] as CFDictionary) else { return tally([nil]) }
+        return tally([faceCount(image)])
+    }
+
+    /// The `faceCheck` object for the tool result, with a note the model must follow.
+    static func output(_ check: Check, keep: String?) -> JSONValue {
+        var out: [String: JSONValue] = ["framesSampled": .number(Double(check.framesSampled))]
+        guard check.framesChecked > 0 else {
+            out["status"] = .string("not_measured")
+            out["note"] = .string("Faces were not checked: face detection could not run (the Simulator does not run Vision, or the frames could not be read). Tell the user the face blur is set and will hide faces where it finds them, but that you could not confirm the video has faces. Do not say faces were blurred.")
+            return .object(out)
+        }
+        out["status"] = .string(check.framesChecked == check.framesSampled ? "measured" : "partial")
+        out["framesChecked"] = .number(Double(check.framesChecked))
+        out["framesWithFaces"] = .number(Double(check.framesWithFaces))
+        out["maxFacesInAFrame"] = .number(Double(check.maxFacesInAFrame))
+        if check.framesWithFaces == 0 {
+            out["note"] = .string("No faces were found in \(check.framesChecked) sampled frames, so this may change nothing. Tell the user no faces were seen; do not say faces were blurred.")
+        } else if keep == "largest_face", check.maxFacesInAFrame <= 1 {
+            out["note"] = .string("At most one face was seen in a sampled frame, and keep largest_face leaves that face sharp, so this may blur nothing. Tell the user.")
+        }
+        return .object(out)
     }
 }
