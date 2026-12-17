@@ -246,6 +246,7 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     fallbackGuidance ? 'Looks the effect index does not list, such as vignette, blur, sharpen or reverse, are still available through run_ffmpeg (vignette: ffmpeg -i input -vf vignette -c:a copy output.mp4). Do not tell the user they are unsupported.' : '',
     'To mute or change the volume of only part of the clip, use apply_effect with effect "volume" (volume 0 to mute) and range { start, end } in seconds of the current timeline. ' +
     'After a speed change, timestamps from the original request move: a moment at T seconds is at T / speed afterwards, so scale ranges given before the speed change.',
+    'If an edit request leaves out something it needs, such as "shorten the video" or "trim it" without a length or times, do not guess a value: ask the user how much or which part, with a question, and make no edit.',
     'When a request needs several edits, emit one tool call per edit, in the order they should be applied. ' +
     'The calls run sequentially and each one operates on the output of the one before it, so work out the arguments of later calls ' +
     'from the result you expect from earlier ones: after a crop to 800x600 the frame is 800x600 and later coordinates are relative to it; ' +
