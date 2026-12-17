@@ -153,6 +153,26 @@ final class MediaIndexTests: XCTestCase {
         XCTAssertEqual(summary["features"]?["aesthetic"], .string("skipped"))
         XCTAssertNil(summary["featureDetails"])
         XCTAssertEqual(summary["silenceIntervals"], .array([.object(["start": .number(8), "end": .number(9.5)])]))
+        // Skipped (aesthetic) has no count: a 0 would read as "no good frames".
+        XCTAssertEqual(summary["counts"]?["aesthetics"], .null)
+    }
+
+    /// "find the dog" with animals failed: the line must not report "0 animal intervals".
+    @MainActor
+    func testAnalysisLineNeverCountsUnmeasuredFeatures() {
+        var index = Self.sampleIndex()
+        index.features["animals"] = MediaFeatureStatus(status: "failed", detail: "Vision failed.")
+        index.features["label"] = MediaFeatureStatus(status: "skipped", detail: MediaIndex.notRequestedDetail)
+        let line = EditorViewModel.analysisLine(index, clipNumber: nil)
+        XCTAssertFalse(line.contains("animal intervals"), line)
+        XCTAssertFalse(line.contains("label intervals"), line)
+        XCTAssertTrue(line.contains("1 silences"), line)
+        XCTAssertTrue(line.contains("animals (failed)"), line)
+        XCTAssertTrue(line.contains("Do not say none were found"), line)
+        let summary = MediaSearch.summary(index)
+        XCTAssertEqual(summary["counts"]?["animals"], .null)
+        XCTAssertEqual(summary["counts"]?["labels"], .null)
+        XCTAssertEqual(summary["counts"]?["silences"], .number(1))
     }
 
     /// "Where is it silent?" then "find the dog": the animals-only pass keeps the earlier silence.

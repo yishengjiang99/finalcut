@@ -99,4 +99,31 @@ final class FaceTracksTests: XCTestCase {
         let op = try JSONDecoder().decode(SegmentOp.self, from: json)
         XCTAssertNil(op.keep)
     }
+
+    // MARK: - Face check in the segment result
+
+    func testFaceCheckTallyAndNotes() {
+        let none = FacePresence.tally([0, 0, 0, 0])
+        XCTAssertEqual(none, FacePresence.Check(framesSampled: 4, framesChecked: 4, framesWithFaces: 0, maxFacesInAFrame: 0))
+        let noneOut = FacePresence.output(none, keep: nil)
+        XCTAssertEqual(noneOut["status"], .string("measured"))
+        XCTAssertTrue(noneOut["note"]?.stringValue?.contains("No faces were found in 4 sampled frames") == true)
+
+        // keep largest_face with only one face ever seen: nothing would be blurred.
+        let one = FacePresence.tally([1, 0, 1, nil])
+        XCTAssertEqual(one.framesChecked, 3)
+        let oneOut = FacePresence.output(one, keep: "largest_face")
+        XCTAssertEqual(oneOut["status"], .string("partial"))
+        XCTAssertTrue(oneOut["note"]?.stringValue?.contains("keep largest_face leaves that face sharp") == true)
+        XCTAssertNil(FacePresence.output(one, keep: nil)["note"])
+
+        let two = FacePresence.output(FacePresence.tally([2, 1]), keep: "largest_face")
+        XCTAssertEqual(two["maxFacesInAFrame"], .number(2))
+        XCTAssertNil(two["note"])
+
+        // Vision did not run on any frame: say so, never report 0 faces.
+        let failed = FacePresence.output(FacePresence.tally([nil, nil]), keep: nil)
+        XCTAssertEqual(failed["status"], .string("not_measured"))
+        XCTAssertNil(failed["framesWithFaces"])
+    }
 }
