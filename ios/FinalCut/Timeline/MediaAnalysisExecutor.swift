@@ -37,23 +37,40 @@ struct MediaClipSpan: Equatable, Sendable {
     }
 }
 
-/// Indexes built on this device, keyed by asset. Also mirrored into
-/// `MediaIndexCache` (JSON) so the highlight reel reads the same measurements.
+/// Indexes built on this device, keyed by asset. Each analyzed window is its own
+/// entry, so a ranged pass and a full-clip pass do not erase each other. The widest
+/// window is mirrored into `MediaIndexCache` for the highlight reel.
 enum MediaIndexStore {
     private static let lock = NSLock()
-    private static var entries: [UUID: MediaIndex] = [:]
+    private static var entries: [UUID: [MediaIndex]] = [:]
 
+    /// Replaces the index for the same file and analyzed window. A different window stays.
     static func store(_ index: MediaIndex, assetID: UUID) {
         lock.lock()
-        entries[assetID] = index
+        var list = (entries[assetID] ?? []).filter { $0.fingerprint == index.fingerprint }
+        if let i = list.firstIndex(where: { MediaIndex.sameAnalyzedWindow($0, index) }) {
+            list[i] = index
+        } else {
+            list.append(index)
+        }
+        entries[assetID] = list
+        let cached = MediaIndexCoverage.widest(list)
         lock.unlock()
-        MediaIndexCache.store(assetID: assetID, index: index.json)
+        if let cached {
+            MediaIndexCache.store(assetID: assetID, index: cached.json)
+        }
     }
 
-    static func index(for assetID: UUID) -> MediaIndex? {
+    static func indexes(for assetID: UUID) -> [MediaIndex] {
         lock.lock()
         defer { lock.unlock() }
-        return entries[assetID]
+        return entries[assetID] ?? []
+    }
+
+    /// The widest stored window. Search and thumbnail reuse use `indexes(for:)` so a
+    /// narrower pass is not mistaken for full coverage.
+    static func index(for assetID: UUID) -> MediaIndex? {
+        MediaIndexCoverage.widest(indexes(for: assetID))
     }
 
     static func removeAll() {
@@ -130,6 +147,7 @@ extension EditorViewModel {
         var summaries: [JSONValue] = []
         var lines: [String] = []
         let started = Date()
+        defer { endMediaAnalysisProgress() }
         for (position, span) in spans.enumerated() {
             guard let window = span.sourceWindow(for: range) else { continue }
             guard FileManager.default.fileExists(atPath: span.url.path) else {
@@ -138,6 +156,7 @@ extension EditorViewModel {
                 continue
             }
             let label = spans.count > 1 ? "Analyzing clip \(position + 1) of \(spans.count)" : "Analyzing media"
+            let generation = beginMediaAnalysisProgress()
             toolProgress = ToolProgress(label: label, startedAt: started)
             // Caption cues are in project time; keep the ones inside this clip, in source seconds.
             let transcript: [MediaEvidenceDraft] = cues.compactMap { cue in
@@ -152,8 +171,9 @@ extension EditorViewModel {
             let progressLabel = label
             let fresh = await Task.detached(priority: .background) {
                 await MediaAnalyzer.analyze(request) { fraction in
+                    let text = "\(progressLabel) \(Int((fraction * 100).rounded()))%"
                     Task { @MainActor [weak self] in
-                        self?.toolProgress = ToolProgress(label: "\(progressLabel) \(Int((fraction * 100).rounded()))%", startedAt: started)
+                        self?.applyMediaAnalysisProgress(generation: generation, label: text, startedAt: started)
                     }
                 }
             }.value
@@ -162,7 +182,8 @@ extension EditorViewModel {
                                           "message": .string("Couldn't read this clip's file.")]))
                 continue
             }
-            let index = fresh.keepingUnrequested(from: MediaIndexStore.index(for: span.assetID))
+            let previous = MediaIndexStore.indexes(for: span.assetID).first { MediaIndex.sameAnalyzedWindow($0, fresh) }
+            let index = fresh.keepingUnrequested(from: previous)
             MediaIndexStore.store(index, assetID: span.assetID)
             var summary = MediaSearch.summary(index)
             summary["clipId"] = .string(span.clipID.uuidString)
@@ -171,7 +192,6 @@ extension EditorViewModel {
             summaries.append(.object(summary))
             lines.append(Self.analysisLine(index, clipNumber: spans.count > 1 ? position + 1 : nil))
         }
-        toolProgress = nil
         guard !summaries.isEmpty else {
             return failure("invalid_arguments", output: ["message": .string("That range does not cover any footage.")])
         }
@@ -213,13 +233,30 @@ extension EditorViewModel {
         var hits: [(project: Double, row: [String: JSONValue], jump: TranscriptJump?)] = []
         var missing: [String] = []
         var notMeasured: [JSONValue] = []
+        var narrow: [JSONValue] = []
         let searched = MediaSearch.searchedFeatures(query: query, kinds: kinds)
         for span in spans {
-            guard let index = MediaIndexStore.index(for: span.assetID) else {
+            let stored = MediaIndexStore.indexes(for: span.assetID)
+            guard !stored.isEmpty else {
                 missing.append(span.clipID.uuidString)
                 continue
             }
             guard let window = span.sourceWindow(for: range) else { continue }
+            guard let prepared = MediaIndexCoverage.prepare(indexes: stored, window: window, features: searched) else { continue }
+            let index = prepared.index
+            for gap in prepared.gaps {
+                narrow.append(.object([
+                    "clipId": .string(span.clipID.uuidString),
+                    "feature": .string(gap.feature),
+                    "measuredRanges": .array(gap.measured.map {
+                        .object(["start": .number(JSNumber.round3($0.start)), "end": .number(JSNumber.round3($0.end))])
+                    }),
+                    "requestedRange": .object([
+                        "start": .number(JSNumber.round3(gap.requestedStart)),
+                        "end": .number(JSNumber.round3(gap.requestedEnd)),
+                    ]),
+                ]))
+            }
             for gap in MediaSearch.notMeasured(index, features: searched) {
                 var row: [String: JSONValue] = ["clipId": .string(span.clipID.uuidString), "feature": .string(gap.feature), "status": .string(gap.status)]
                 if let detail = gap.detail { row["detail"] = .string(detail) }
@@ -270,6 +307,10 @@ extension EditorViewModel {
         if !notMeasured.isEmpty {
             output["notMeasured"] = .array(notMeasured)
             output["notMeasuredNote"] = .string("These signals were not fully measured, so missing results for them do not mean the thing is absent. Say it was not measured (or run analyze_media for those features); never say it is not in the video.")
+        }
+        if !narrow.isEmpty {
+            output["narrowCoverage"] = .array(narrow)
+            output["narrowCoverageNote"] = .string(MediaIndexCoverage.narrowCoverageNote)
         }
         return .success(on: .device, output: output)
     }

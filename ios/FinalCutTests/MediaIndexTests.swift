@@ -205,6 +205,146 @@ final class MediaIndexTests: XCTestCase {
         XCTAssertEqual(later.keepingUnrequested(from: nil).silences, [])
     }
 
+    func testRangedAndFullIndexesStaySeparate() {
+        MediaIndexStore.removeAll()
+        defer { MediaIndexStore.removeAll() }
+        let asset = UUID()
+        let full = Self.pass(range: (0, 12), silenceAt: (8, 9.5), animal: nil)
+        let ranged = Self.pass(range: (2, 6), silenceAt: nil, animal: "Dog")
+        MediaIndexStore.store(full, assetID: asset)
+        MediaIndexStore.store(ranged, assetID: asset)
+        XCTAssertEqual(MediaIndexStore.indexes(for: asset).count, 2)
+        XCTAssertEqual(MediaIndexStore.index(for: asset)?.range?.end, 12, "the cache keeps the wider window")
+
+        let replaced = Self.pass(range: (0, 12), silenceAt: (1, 2), animal: nil)
+        MediaIndexStore.store(replaced, assetID: asset)
+        XCTAssertEqual(MediaIndexStore.indexes(for: asset).count, 2)
+        XCTAssertEqual(MediaIndexStore.indexes(for: asset).first { $0.range?.end == 12 }?.silences.first?.start, 1)
+        XCTAssertEqual(MediaIndexStore.indexes(for: asset).first { $0.range?.end == 6 }?.animals.first?.text, "Dog")
+    }
+
+    func testSearchUsesACoveringPassAndReportsANarrowerOne() throws {
+        let full = Self.pass(range: (0, 12), silenceAt: (8, 9.5), animal: nil)
+        let ranged = Self.pass(range: (2, 6), silenceAt: nil, animal: "Dog")
+        let whole = try XCTUnwrap(MediaIndexCoverage.prepare(indexes: [full, ranged], window: (0, 12), features: ["silence", "animals", "transcript", "label"]))
+        XCTAssertEqual(whole.gaps.map(\.feature), ["animals"])
+        XCTAssertEqual(whole.gaps.first?.measured.map(\.start), [2])
+        XCTAssertEqual(whole.gaps.first?.measured.map(\.end), [6])
+        let silence = try MediaSearch.matches(whole.index, kinds: ["silence"]).get()
+        XCTAssertEqual(silence.map(\.start), [8])
+        let dog = try MediaSearch.matches(whole.index, query: "dog").get()
+        XCTAssertEqual(dog.map(\.kind), ["animals"])
+        XCTAssertTrue(whole.index.features["animals"]?.detail?.contains("not the whole requested window") == true)
+
+        let inside = try XCTUnwrap(MediaIndexCoverage.prepare(indexes: [full, ranged], window: (2, 6), features: ["animals", "silence"]))
+        XCTAssertTrue(inside.gaps.isEmpty)
+        XCTAssertEqual(try MediaSearch.matches(inside.index, query: "dog").get().map(\.text), ["Dog"])
+        XCTAssertEqual(try MediaSearch.matches(inside.index, kinds: ["silence"]).get().map(\.start), [8])
+    }
+
+    /// A full-clip pass that did not request silence must not drop an earlier ranged silence pass.
+    func testFullPassDoesNotDropEarlierRangedFeatures() throws {
+        let ranged = Self.pass(range: (2, 6), silenceAt: (3, 4), animal: nil)
+        var full = Self.pass(range: (0, 12), silenceAt: nil, animal: "Dog")
+        full.features["silence"] = MediaFeatureStatus(status: "skipped", detail: MediaIndex.notRequestedDetail)
+        full.silences = []
+        let whole = try XCTUnwrap(MediaIndexCoverage.prepare(indexes: [ranged, full], window: (0, 12), features: ["silence", "animals"]))
+        XCTAssertEqual(whole.gaps.map(\.feature), ["silence"])
+        XCTAssertEqual(try MediaSearch.matches(whole.index, kinds: ["silence"]).get().map(\.start), [3])
+        XCTAssertEqual(try MediaSearch.matches(whole.index, query: "dog").get().map(\.kind), ["animals"])
+        XCTAssertTrue(whole.gaps.isEmpty == false)
+
+        let window = try XCTUnwrap(MediaIndexCoverage.prepare(indexes: [ranged, full], window: (2, 6), features: ["silence"]))
+        XCTAssertTrue(window.gaps.isEmpty)
+        XCTAssertEqual(try MediaSearch.matches(window.index, kinds: ["silence"]).get().map(\.start), [3])
+    }
+
+    func testTwoRangedPassesThatTileTheClipCoverIt() throws {
+        let early = Self.pass(range: (0, 6), silenceAt: (1, 2), animal: nil)
+        let late = Self.pass(range: (6, 12), silenceAt: (8, 9), animal: nil)
+        let whole = try XCTUnwrap(MediaIndexCoverage.prepare(indexes: [early, late], window: (0, 12), features: ["silence"]))
+        XCTAssertTrue(whole.gaps.isEmpty)
+        XCTAssertEqual(try MediaSearch.matches(whole.index, kinds: ["silence"]).get().map(\.start), [1, 8])
+    }
+
+    @MainActor
+    func testSearchMediaReportsNarrowCoverageOnTheToolResult() async throws {
+        MediaIndexStore.removeAll()
+        defer { MediaIndexStore.removeAll() }
+        let url = URL(fileURLWithPath: "/tmp/coverage-\(UUID().uuidString).mov")
+        let model = EditorViewModel()
+        model.localVideoURL = url
+        var stack = EditStack(base: url, baseCanvas: NativeCanvas(width: 320, height: 180, duration: 12, isPhoto: false, hasAudio: true))
+        stack.project = stack.makeProject()
+        stack.projectMirror = nil
+        model.editStack = stack
+        let assetID = try XCTUnwrap(model.timelineProject?.videoClips.first?.assetID)
+        MediaIndexStore.store(Self.pass(range: (0, 12), silenceAt: (8, 9.5), animal: nil), assetID: assetID)
+        MediaIndexStore.store(Self.pass(range: (2, 6), silenceAt: nil, animal: "Dog"), assetID: assetID)
+
+        let dog = await model.executeToolCall(ClientToolCall(id: "dog", name: "search_media", arguments: ["query": .string("dog")]))
+        XCTAssertTrue(dog.ok, dog.error ?? "")
+        XCTAssertEqual(dog.output?["narrowCoverage"]?.arrayValue?.compactMap { $0["feature"]?.stringValue }, ["animals"])
+        XCTAssertEqual(dog.output?["narrowCoverageNote"]?.stringValue, MediaIndexCoverage.narrowCoverageNote)
+        XCTAssertTrue(dog.output?["results"]?.arrayValue?.contains { $0["kind"]?.stringValue == "animals" } == true)
+
+        let inside = await model.executeToolCall(ClientToolCall(id: "inside", name: "search_media", arguments: [
+            "query": .string("dog"),
+            "range": .object(["start": .number(2), "end": .number(6)]),
+        ]))
+        XCTAssertTrue(inside.ok, inside.error ?? "")
+        XCTAssertNil(inside.output?["narrowCoverage"], "a search inside the ranged pass is fully covered")
+        XCTAssertTrue(inside.output?["results"]?.arrayValue?.contains { $0["kind"]?.stringValue == "animals" } == true)
+    }
+
+    @MainActor
+    func testStaleAnalysisProgressCannotRestoreTheLabel() {
+        let model = EditorViewModel()
+        let started = Date()
+        let stale = model.beginMediaAnalysisProgress()
+        model.applyMediaAnalysisProgress(generation: stale, label: "Analyzing media 40%", startedAt: started)
+        XCTAssertEqual(model.toolProgress?.label, "Analyzing media 40%")
+        model.endMediaAnalysisProgress()
+        XCTAssertNil(model.toolProgress)
+        model.applyMediaAnalysisProgress(generation: stale, label: "Analyzing media 90%", startedAt: started)
+        XCTAssertNil(model.toolProgress)
+        let live = model.beginMediaAnalysisProgress()
+        model.applyMediaAnalysisProgress(generation: live, label: "Analyzing media 10%", startedAt: started)
+        XCTAssertEqual(model.toolProgress?.label, "Analyzing media 10%")
+        model.applyMediaAnalysisProgress(generation: stale, label: "Analyzing media 99%", startedAt: started)
+        XCTAssertEqual(model.toolProgress?.label, "Analyzing media 10%")
+    }
+
+    private static func pass(range: (Double, Double), silenceAt: (Double, Double)?, animal: String?) -> MediaIndex {
+        let fp = String(repeating: "b", count: 64)
+        var features: [String: MediaFeatureStatus] = [:]
+        for name in MediaIndexSchema.features {
+            features[name] = MediaFeatureStatus(status: "skipped", detail: MediaIndex.notRequestedDetail)
+        }
+        features["loudness"] = MediaFeatureStatus(status: "skipped", detail: MediaAnalyzer.loudnessDetail)
+        var index = MediaIndex(
+            assetId: MediaIndexBuilder.assetID(fingerprint: fp), fingerprint: fp, durationSeconds: 12,
+            hasAudio: true, range: range, status: "partial", features: features,
+            createdAt: "2026-12-17T00:00:00.000Z", truncated: false)
+        if let silenceAt {
+            features["silence"] = MediaFeatureStatus(status: "complete")
+            index.silences = [MediaEvidenceItem(
+                id: "ev_sil\(Int(silenceAt.0))\(Int(silenceAt.1))", start: silenceAt.0, end: silenceAt.1,
+                confidence: 1, provenance: "ios-rms", text: nil, speaker: nil, count: nil,
+                overallScore: nil, isUtility: nil, angleDegrees: nil)]
+        }
+        if let animal {
+            features["animals"] = MediaFeatureStatus(status: "complete")
+            index.animals = [MediaEvidenceItem(
+                id: "ev_animal\(animal)", start: range.0 + 1, end: range.0 + 3,
+                confidence: 0.9, provenance: "vision-animals", text: animal, speaker: nil, count: nil,
+                overallScore: nil, isUtility: nil, angleDegrees: nil)]
+        }
+        index.features = features
+        index.status = MediaIndexBuilder.indexStatus(features)
+        return index
+    }
+
     /// An empty "dog" search must say animals were not measured, not that there is no dog.
     func testSearchReportsSignalsThatWereNotMeasured() {
         var index = Self.sampleIndex()
