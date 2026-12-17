@@ -23,7 +23,7 @@ enum TimelineTools {
         "add_audio_clip", "move_audio_clip", "trim_audio_clip", "remove_audio_clip",
         "set_audio_clip_volume", "set_audio_track_volume", "mute_audio_track",
         "set_audio_clip_fade", "loop_audio_clip", "apply_audio_ducking",
-        "set_project_canvas", "batch_timeline_edits", "run_edit_plan",
+        "set_project_canvas", "batch_timeline_edits", "run_edit_plan", "make_highlight_reel",
         "select_timeline_clip", "seek_playhead",
     ]
 
@@ -42,14 +42,14 @@ extension EditorViewModel {
     private func argNum(_ args: [String: JSONValue], _ key: String) -> Double? { args[key]?.doubleValue }
     private func argInt(_ args: [String: JSONValue], _ key: String) -> Int? { args[key]?.doubleValue.map(Int.init) }
 
-    private func failure(_ code: String, output: [String: JSONValue] = [:]) -> ClientToolResult {
+    func failure(_ code: String, output: [String: JSONValue] = [:]) -> ClientToolResult {
         var result = ClientToolResult.failure(code, on: .device)
         if !output.isEmpty { result.output = output }
         return result
     }
 
     /// Contract-shaped success: revision, created/modified ids, durations, summary.
-    private func contractSuccess(_ project: EditorProject, affected: [UUID] = [], createdClip: UUID? = nil,
+    func contractSuccess(_ project: EditorProject, affected: [UUID] = [], createdClip: UUID? = nil,
                                  createdTrack: UUID? = nil, extra: [String: JSONValue] = [:]) -> ClientToolResult {
         .success(on: .device, output: TimelineMutationState.successOutput(
             project: project, affected: affected, createdClip: createdClip, createdTrack: createdTrack, extra: extra))
@@ -60,6 +60,9 @@ extension EditorViewModel {
     func executeTimelineTool(_ call: ClientToolCall) async -> ClientToolResult {
         let tool = call.name
         let args = call.arguments
+        if tool == HighlightReel.toolName, editStack?.isPhoto == true {
+            return failure("unsupported_for_photo")
+        }
         guard await ensureTimelineProject() != nil, let project = timelineProject else {
             return failure("no_media")
         }
@@ -92,6 +95,8 @@ extension EditorViewModel {
         let result: ClientToolResult
         if tool == "run_edit_plan" {
             result = await executeEditPlan(args: args)
+        } else if tool == HighlightReel.toolName {
+            result = await executeHighlightReel(args: args)
         } else if tool == "batch_timeline_edits" {
             result = await executeBatch(args: args, project: project)
         } else if tool == "apply_audio_ducking" {

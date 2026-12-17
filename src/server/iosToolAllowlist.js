@@ -120,6 +120,15 @@ export const MEDIA_ANALYSIS_MIN_BUILD = 67;
 export { REFRAME_MIN_BUILD };
 
 /**
+ * First FinalCap-iOS build whose chat executor runs make_highlight_reel:
+ * on-device scoring (motion, faces, audio energy, scene changes, plus a
+ * stored media index when analyze_media has one) assembled as one
+ * run_edit_plan undo. TestFlight 67–69 shipped without it, and 70 launched
+ * from e8aff4e without this executor. Builds through 70 are not offered the tool.
+ */
+export const HIGHLIGHT_REEL_MIN_BUILD = 71;
+
+/**
  * First FinalCap-iOS build that restyles on-device captions (`style_captions`) and
  * removes them in one step (`clear_captions`). The gate is the first TestFlight
  * build that contains this executor. Builds 67 and 68 shipped without it, and 69
@@ -245,6 +254,7 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   // Read-only media index: analyze once, then search evidence. See mediaAnalysisTools.js.
   analyze_media: MEDIA_ANALYSIS_MIN_BUILD,
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
+  make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
   // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
   [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,
   // Saved looks: last on-device edit or plan, with targets and ranges removed.
