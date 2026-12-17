@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BERT vs RoBERTa Fill-Mask</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #38bdf8;
+      --accent2: #a78bfa;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 2rem;
+      line-height: 1.6;
+    }
+    .container { max-width: 960px; margin: 0 auto; }
+    h1 { color: var(--accent); margin-top: 0; }
+    p.lead { color: var(--muted); }
+    textarea {
+      width: 100%;
+      min-height: 90px;
+      padding: 1rem;
+      border-radius: 12px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: var(--text);
+      font-size: 1.05rem;
+      box-sizing: border-box;
+    }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      padding: 0.7rem 1.4rem;
+      border-radius: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      margin: 0.5rem 0.5rem 0 0;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .examples { margin: 1rem 0; }
+    .examples button {
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      padding: 0.35rem 0.7rem;
+      font-size: 0.85rem;
+    }
+    #status { margin: 1rem 0; color: var(--muted); min-height: 1.4em; }
+    .results {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+      margin-top: 1.5rem;
+    }
+    @media (max-width: 700px) { .results { grid-template-columns: 1fr; } }
+    .result-card {
+      background: var(--card);
+      border-radius: 14px;
+      padding: 1.2rem;
+      border: 1px solid #334155;
+    }
+    .result-card h3 { margin-top: 0; }
+    .bert h3 { color: var(--accent); }
+    .roberta h3 { color: var(--accent2); }
+    .prediction {
+      display: flex;
+      justify-content: space-between;
+      padding: 0.5rem 0;
+      border-bottom: 1px solid #334155;
+    }
+    .prediction:last-child { border-bottom: none; }
+    .token { font-weight: 600; }
+    .score { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .seq { font-size: 0.85rem; color: var(--muted); margin-bottom: 0.6rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>BERT vs RoBERTa — Fill-Mask Comparison</h1>
+    <p class="lead">
+      Same architecture, different training recipe. Enter a sentence with <code>[MASK]</code> and compare predictions from BERT-base and RoBERTa-base.
+      Models download on first use and are cached.
+    </p>
+
+    <textarea id="input">The capital of France is [MASK].</textarea>
+
+    <div class="examples">
+      <button type="button" data-ex="The capital of France is [MASK].">Capital of France</button>
+      <button type="button" data-ex="I love eating [MASK] for breakfast.">Breakfast</button>
+      <button type="button" data-ex="RoBERTa improves on [MASK] by better training.">About RoBERTa</button>
+      <button type="button" data-ex="The quick brown [MASK] jumps over the lazy dog.">Pangram</button>
+      <button type="button" data-ex="Machine learning models benefit from more [MASK] and longer training.">Data & training</button>
+    </div>
+
+    <button id="run" disabled>Loading models…</button>
+    <div id="status">Initializing…</div>
+
+    <div class="results" id="results" style="display:none;">
+      <div class="result-card bert">
+        <h3>BERT-base</h3>
+        <div id="bert-out"></div>
+      </div>
+      <div class="result-card roberta">
+        <h3>RoBERTa-base</h3>
+        <div id="roberta-out"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.0';
+    env.allowLocalModels = false;
+
+    const input = document.getElementById('input');
+    const runBtn = document.getElementById('run');
+    const statusEl = document.getElementById('status');
+    const resultsDiv = document.getElementById('results');
+    const bertOut = document.getElementById('bert-out');
+    const robertaOut = document.getElementById('roberta-out');
+
+    let bertPipe, robertaPipe;
+
+    async function init() {
+      statusEl.textContent = 'Downloading models (first time only — this may take a minute)…';
+      try {
+        [bertPipe, robertaPipe] = await Promise.all([
+          pipeline('fill-mask', 'Xenova/bert-base-uncased'),
+          pipeline('fill-mask', 'Xenova/roberta-base')
+        ]);
+        statusEl.textContent = 'Ready. Enter a sentence with [MASK] and click Compare.';
+        runBtn.disabled = false;
+        runBtn.textContent = 'Compare Predictions';
+      } catch (err) {
+        statusEl.textContent = 'Error loading model: ' + err.message;
+        console.error(err);
+      }
+    }
+
+    function renderPredictions(container, results) {
+      const list = Array.isArray(results[0]) ? results[0] : results;
+      let html = '';
+      for (const r of list.slice(0, 5)) {
+        const pct = (r.score * 100).toFixed(1);
+        html += `
+          <div class="prediction">
+            <span class="token">${r.token_str.trim()}</span>
+            <span class="score">${pct}%</span>
+          </div>
+          <div class="seq">${r.sequence}</div>
+        `;
+      }
+      container.innerHTML = html;
+    }
+
+    async function compare() {
+      const text = input.value.trim();
+      if (!text.includes('[MASK]')) {
+        statusEl.textContent = 'Please include at least one [MASK].';
+        return;
+      }
+
+      runBtn.disabled = true;
+      statusEl.textContent = 'Running both models…';
+      resultsDiv.style.display = 'none';
+
+      try {
+        const [bertRes, robertaRes] = await Promise.all([
+          bertPipe(text, { top_k: 5 }),
+          robertaPipe(text, { top_k: 5 })
+        ]);
+
+        renderPredictions(bertOut, bertRes);
+        renderPredictions(robertaOut, robertaRes);
+        resultsDiv.style.display = 'grid';
+        statusEl.textContent = 'Done. Notice differences in ranking and confidence.';
+      } catch (err) {
+        statusEl.textContent = 'Prediction error: ' + err.message;
+        console.error(err);
+      } finally {
+        runBtn.disabled = false;
+      }
+    }
+
+    runBtn.addEventListener('click', compare);
+
+    document.querySelectorAll('.examples button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        input.value = btn.dataset.ex;
+        if (!runBtn.disabled) compare();
+      });
+    });
+
+    init();
+  </script>
+</body>
+</html>
