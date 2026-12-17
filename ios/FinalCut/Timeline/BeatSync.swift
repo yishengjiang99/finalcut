@@ -480,6 +480,12 @@ enum BeatSync {
             }
         }
         guard best > 0 else { return nil }
+        // Hop quantization makes a 2× or 3× period line up more cleanly than the
+        // pulse, so the longer lag wins by a hair (a 120 BPM click reads as 60).
+        // Keep the shorter lag when it is nearly as strong. A real slow pulse
+        // has almost no energy at half its period, so it stays put.
+        bestLag = preferredPulseLag(corr, bestLag: bestLag, minLag: minLag, maxLag: maxLag)
+        best = corr[bestLag]
         let mean = total / Float(maxLag - minLag + 1)
         let confidence = Double((best - mean) / best)
         var refined = Double(bestLag)
@@ -499,12 +505,50 @@ enum BeatSync {
         return (bpm, confidence, period)
     }
 
-    /// Prefer the onset spacing when it agrees with the autocorrelation period.
+    /// A harmonic lag only replaces the winning period when the faster pulse is
+    /// nearly as strong. `0.8` is high enough that a weak off-beat does not
+    /// halve a slow song, and low enough for a hop-smeared click train.
+    private static func preferredPulseLag(_ corr: [Float], bestLag: Int, minLag: Int, maxLag: Int) -> Int {
+        let best = corr[bestLag]
+        guard best > 0 else { return bestLag }
+        for divisor in [2, 3] {
+            let center = Int((Double(bestLag) / Double(divisor)).rounded())
+            let low = max(minLag, center - 1)
+            let high = min(maxLag, center + 1)
+            guard low <= high, high < bestLag else { continue }
+            var peakLag = low
+            var peak = corr[low]
+            if high > low {
+                for lag in (low + 1)...high where corr[lag] > peak {
+                    peak = corr[lag]
+                    peakLag = lag
+                }
+            }
+            if peak >= best * 0.8 { return peakLag }
+        }
+        return bestLag
+    }
+
+    /// Prefer the onset spacing when it agrees with the autocorrelation period,
+    /// including when onsets sit on half that period.
     private static func refinedPeriod(_ period: Double, onsets: [Double]) -> Double {
-        let gaps = zip(onsets, onsets.dropFirst()).map { $1 - $0 }.filter { abs($0 - period) / period < 0.2 }
-        guard gaps.count >= 3 else { return period }
-        let sorted = gaps.sorted()
-        return sorted[sorted.count / 2]
+        let gaps = zip(onsets, onsets.dropFirst()).map { $1 - $0 }.filter { $0 > 0.05 }
+        if let matched = medianGap(gaps, near: period) { return matched }
+        let half = period / 2
+        let halfInRange = half >= 60 / 180 && half <= 60 / 55
+        let halfCount = gaps.filter { abs($0 - half) / half < 0.2 }.count
+        if halfInRange, gaps.count >= 3, Double(halfCount) / Double(gaps.count) >= 0.6,
+           let matched = medianGap(gaps, near: half) {
+            return matched
+        }
+        return period
+    }
+
+    private static func medianGap(_ gaps: [Double], near period: Double) -> Double? {
+        guard period > 0 else { return nil }
+        let close = gaps.filter { abs($0 - period) / period < 0.2 }
+        guard close.count >= 3 else { return nil }
+        return close.sorted()[close.count / 2]
     }
 
     private static func regularOnsets(_ onsets: [Double]) -> Bool {
