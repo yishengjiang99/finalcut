@@ -733,11 +733,14 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   };
 
   // Paste a copied file (a screenshot, a photo from another app) straight into
-  // the project, through the same import pipeline as the file picker. Text
-  // pastes are never intercepted: when the paste target is a text field, or
-  // the clipboard carries no files, the browser's default paste proceeds
-  // exactly as before. The listener is registered once and calls the latest
-  // handleUpload through a ref, the same pattern as messagesRef below.
+  // the project, through the same import pipeline as the file picker. The
+  // intercept rule is files-only: whenever the clipboard carries files the
+  // paste imports them, wherever focus sits — the composer holds focus most
+  // of the time in a chat app, and a textarea cannot do anything with image
+  // data anyway. A paste with no files is never intercepted, so text paste
+  // stays native everywhere, composer included. The listener is registered
+  // once and calls the latest handleUpload through a ref, the same pattern
+  // as messagesRef below.
   const handleUploadRef = useRef(handleUpload);
   handleUploadRef.current = handleUpload;
   const showLandingRef = useRef(showLanding);
@@ -745,8 +748,6 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   useEffect(() => {
     const onPaste = (event) => {
       if (showLandingRef.current) return;
-      const target = event.target;
-      if (target?.isContentEditable || target?.closest?.('input, textarea, [contenteditable]')) return;
       const clipboard = event.clipboardData;
       if (!clipboard) return;
       // Chrome fills clipboardData.files; Safari exposes the same files only

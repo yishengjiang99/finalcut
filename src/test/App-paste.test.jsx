@@ -60,12 +60,26 @@ describe('paste import', () => {
     expect(container.querySelector('img[src="mock-url"]')).toBeNull();
   });
 
-  it('pasting a file into the composer textarea is not intercepted', async () => {
+  it('pasting a file into the composer textarea imports it: the composer holds focus in a chat app', async () => {
     const { container } = await renderEditor();
     const textarea = container.querySelector('.composer textarea');
     expect(textarea).not.toBeNull();
     const photo = pastedPhoto();
     const event = pasteEvent({ files: [photo], items: [{ kind: 'file', type: 'image/png', getAsFile: () => photo }] });
+    textarea.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await waitFor(() => expect(container.querySelector('img[src="mock-url"]')).toBeInTheDocument(), { timeout: 3000 });
+  });
+
+  it('a text-only paste into the composer textarea is left to the browser', async () => {
+    const { container } = await renderEditor();
+    const textarea = container.querySelector('.composer textarea');
+    expect(textarea).not.toBeNull();
+    const event = pasteEvent({
+      files: [],
+      items: [{ kind: 'string', type: 'text/plain', getAsFile: () => null }],
+      getData: () => 'just some text',
+    });
     textarea.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     expect(container.querySelector('img[src="mock-url"]')).toBeNull();
