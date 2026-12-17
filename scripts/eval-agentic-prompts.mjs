@@ -4,7 +4,8 @@
 // and reports which tools the model calls. With --ffmpeg it also replays the chosen calls
 // with the native ffmpeg CLI on a generated testsrc clip and checks size / SAR / encode count.
 //
-//   XAI_API_TOKEN=... npm run eval:agentic -- [--runs 3] [--ffmpeg] [--only bw_instagram]
+//   npm run eval:agentic -- [--runs 3] [--ffmpeg] [--only bw_instagram]
+//   (XAI_API_TOKEN comes from the environment or from .env)
 //
 // Run it whenever src/tools.js, src/server/chat.js, src/server/v2.js, src/clientTurn.js
 // or the ops builders change. The key is read from XAI_API_TOKEN (or XAI_API_KEY) and never printed.
@@ -12,7 +13,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import dotenv from 'dotenv';
 import { xaiToken } from '../src/server/xaiToken.js';
+
+// Pick up XAI_API_TOKEN from .env like the server does; real env vars still win.
+dotenv.config({ quiet: true });
 
 const argv = process.argv.slice(2);
 const flag = n => argv.includes(`--${n}`);
@@ -111,13 +116,21 @@ function replay(calls, src, dir) {
 
 let src; let dir;
 if (flag('ffmpeg')) {
+  console.error('generating test clip with ffmpeg...');
   dir = mkdtempSync(path.join(tmpdir(), 'fc-eval-'));
   src = path.join(dir, 'src.mp4');
   execFileSync(process.env.FFMPEG || 'ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=s=${MEDIA.width}x${MEDIA.height}:r=30:d=${MEDIA.duration}`, '-f', 'lavfi', '-i', `sine=d=${MEDIA.duration}`, '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src]);
 }
 
+// Progress goes to stderr so the markdown report on stdout stays clean.
+const progress = msg => console.error(msg);
+const t0 = Date.now();
+const elapsed = () => `${((Date.now() - t0) / 1000).toFixed(0)}s`;
+progress(`model=${getClientExecutionModel()} runs=${RUNS} prompts=${PROMPTS.length}${src ? ' (ffmpeg replay on)' : ''}`);
+
 const rows = [];
-for (const p of PROMPTS) {
+for (const [i, p] of PROMPTS.entries()) {
+  progress(`[${i + 1}/${PROMPTS.length}] ${p.id}: asking xAI x${RUNS}... (${elapsed()})`);
   const results = await Promise.all(Array.from({ length: RUNS }, () => ask(p.text)));
   for (const [run, r] of results.entries()) {
     if (r.raw) console.error(p.id, JSON.stringify(r.raw));
@@ -129,9 +142,11 @@ for (const p of PROMPTS) {
     if (p.expect.includes('apply_edits') && names.length !== 1) pass = false;
     const row = { prompt: p.id, run, calls: r.error || (r.calls.length ? r.calls.map(short).join(' -> ') : `(no tools) ${r.content.slice(0, 80)}`), pass };
     if (src && r.calls?.length && run === 0) {
+      progress(`    run ${run}: replaying ${r.calls.length} call(s) with ffmpeg...`);
       try { Object.assign(row, replay(r.calls, src, dir)); if (p.shape && row.size !== p.shape) row.pass = false; } catch (e) { row.note = `ffmpeg failed: ${String(e.stderr || e.message).slice(0, 120)}`; row.pass = false; }
     }
     rows.push(row);
+    progress(`    run ${run}: ${row.pass ? 'ok ' : 'NO '} ${row.calls}${row.size ? `  [${row.size}]` : ''}${row.note ? `  ${row.note}` : ''}`);
   }
 }
 if (dir) rmSync(dir, { recursive: true, force: true });
