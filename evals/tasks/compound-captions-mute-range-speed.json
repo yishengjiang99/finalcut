@@ -34,11 +34,12 @@
           "muted": true
         },
         {
-          "start": 14,
-          "end": 20,
+          "start": 12.5,
+          "end": 15.5,
           "unchangedDb": 3
         }
-      ]
+      ],
+      "note": "the rest window is 12.5-15.5: after 0.5x the fixture's silent black stretch (8-14s) sits at 16-28s, so 14-20 overlapped it"
     }
   ]
 }

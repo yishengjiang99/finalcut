@@ -641,6 +641,22 @@ function clip0Effects(check, ctx) {
   return clipOrOpen(check, ctx)?.afterState?.effects || [];
 }
 
+async function cornerCenterRatio(file, t) {
+  const { width, height, rgb } = await readFrame(file, t);
+  const L = (x, y) => { const i = (y * width + x) * 3; return 0.299 * rgb[i] + 0.587 * rgb[i + 1] + 0.114 * rgb[i + 2]; };
+  const cw = Math.max(2, Math.round(width * 0.13));
+  const ch = Math.max(2, Math.round(height * 0.13));
+  let corner = 0; let cn = 0;
+  for (const [x0, y0] of [[0, 0], [width - cw, 0], [0, height - ch], [width - cw, height - ch]]) {
+    for (let y = y0; y < y0 + ch; y += 1) for (let x = x0; x < x0 + cw; x += 1) { corner += L(x, y); cn += 1; }
+  }
+  let center = 0; let mn = 0;
+  for (let y = Math.round(height * 0.37); y < Math.round(height * 0.63); y += 1) {
+    for (let x = Math.round(width * 0.37); x < Math.round(width * 0.63); x += 1) { center += L(x, y); mn += 1; }
+  }
+  return (corner / Math.max(cn, 1)) / Math.max(center / Math.max(mn, 1), 1);
+}
+
 async function checkClipEffect(check, ctx) {
   if (check.effect === 'blur' && check.pixelFallback !== false) {
     const base = checkClipEffectState(check, ctx);
@@ -668,7 +684,21 @@ async function checkClipEffect(check, ctx) {
     }
     return { pass, evidence: base.evidence + ' ' + parts.join(' ') };
   }
-  return checkClipEffectState(check, ctx);
+  const state = checkClipEffectState(check, ctx);
+  // A vignette recorded from the run_ffmpeg command text is not proof it is in the
+  // picture, so also require the corners to be darker relative to the centre than before.
+  if (check.effect === 'vignette' && check.pixelCheck !== false && state.pass && !check.absent) {
+    const clip = clipOrOpen(check, ctx);
+    if (clip?.afterPath && clip?.beforePath) {
+      const t = check.timeSec ?? 2;
+      // The source may have been rotated or cropped, which changes the corner/centre
+      // ratio by itself, so judge the output frame alone: a vignette puts it below 1.
+      const after = await cornerCenterRatio(clip.afterPath, t);
+      const pass = after <= (check.maxCornerRatio ?? 1.0);
+      return { pass, evidence: state.evidence + ' corner/centre=' + round3(after) };
+    }
+  }
+  return state;
 }
 
 function checkClipEffectState(check, ctx) {

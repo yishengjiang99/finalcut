@@ -32,6 +32,8 @@ import {
   argumentRetryMessage,
   missingCompoundEdits,
   completionCheckMessage,
+  repeatedFailedCalls,
+  repeatedCallMessage,
   validateMedia,
   validateClips,
   clipsContextText,
@@ -241,6 +243,9 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     fallbackGuidance,
     effectIndex ? EFFECT_INDEX_PROMPT : '',
     effectIndex ? EFFECT_PARAMS_PROMPT : '',
+    fallbackGuidance ? 'Looks the effect index does not list, such as vignette, blur, sharpen or reverse, are still available through run_ffmpeg (vignette: ffmpeg -i input -vf vignette -c:a copy output.mp4). Do not tell the user they are unsupported.' : '',
+    'To mute or change the volume of only part of the clip, use apply_effect with effect "volume" (volume 0 to mute) and range { start, end } in seconds of the current timeline. ' +
+    'After a speed change, timestamps from the original request move: a moment at T seconds is at T / speed afterwards, so scale ranges given before the speed change.',
     'When a request needs several edits, emit one tool call per edit, in the order they should be applied. ' +
     'The calls run sequentially and each one operates on the output of the one before it, so work out the arguments of later calls ' +
     'from the result you expect from earlier ones: after a crop to 800x600 the frame is 800x600 and later coordinates are relative to it; ' +
@@ -627,6 +632,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   let usageTotals = null;
   let argumentRetryAsked = false;
   let completionCheckAsked = false;
+  let repeatedCallAsked = false;
   for (let lookups = 0; ; lookups += 1) {
     requestBody.messages = modelMessages;
     let response;
@@ -697,6 +703,15 @@ export async function handleClientExecution(req, res, userId, profile = null) {
       if (missing.length) {
         completionCheckAsked = true;
         modelMessages.push({ role: 'system', content: completionCheckMessage(missing) });
+        continue;
+      }
+    }
+    // An identical call that already failed this turn is not sent to the device again.
+    if (modelToolCalls.length && !repeatedCallAsked) {
+      const repeated = repeatedFailedCalls(conversation, modelToolCalls);
+      if (repeated.length === modelToolCalls.length) {
+        repeatedCallAsked = true;
+        modelMessages.push({ role: 'system', content: repeatedCallMessage(repeated) });
         continue;
       }
     }

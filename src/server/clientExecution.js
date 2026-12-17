@@ -650,3 +650,51 @@ export function completionCheckMessage(missing) {
     missing.join(', ') + '. Do the missing edits now with the right tools. ' +
     'If a part cannot be done, tell the user plainly which part did not happen instead of saying it is done.';
 }
+
+function canonicalArgs(raw) {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
+    return stableStringify(parsed);
+  } catch {
+    return String(raw);
+  }
+}
+
+/**
+ * Calls in `calls` ({ name, arguments }) that repeat, unchanged, a call that already
+ * failed in this turn. Retrying the identical call cannot succeed.
+ */
+export function repeatedFailedCalls(messages, calls) {
+  const failed = new Map();
+  const succeeded = new Map();
+  const turn = currentTurn(messages);
+  const results = new Map();
+  for (const m of turn) if (m.role === 'tool') results.set(m.tool_call_id, parseToolResult(m.content));
+  for (const m of turn) {
+    for (const call of m.tool_calls || []) {
+      const res = results.get(call.id);
+      if (!res) continue;
+      const key = call.function?.name + ' ' + canonicalArgs(call.function?.arguments);
+      if (res.ok === false || /^failed\b/i.test(String(res.message || ''))) {
+        failed.set(key, String(res.message || res.error || ''));
+      } else if (call.function?.name === 'run_ffmpeg' && res.ok === true) {
+        // Repeating an identical run_ffmpeg that already succeeded applies the same
+        // filter again (a vignette stacks and gets darker), so treat it as a repeat.
+        succeeded.set(key, 'it already ran and succeeded');
+      }
+    }
+  }
+  return (calls || [])
+    .map(call => ({ name: call.function?.name ?? call.name, key: (call.function?.name ?? call.name) + ' ' + canonicalArgs(call.function?.arguments ?? call.arguments) }))
+    .filter(c => failed.has(c.key) || succeeded.has(c.key))
+    .map(c => ({ name: c.name, message: (failed.get(c.key) || succeeded.get(c.key)).slice(0, 300), alreadyDone: !failed.has(c.key) }));
+}
+
+export function repeatedCallMessage(repeated) {
+  const first = repeated[0];
+  if (first.alreadyDone) {
+    return `You just sent ${first.name} with exactly the same command that already ran successfully in this turn. It was not run again, because repeating it would apply the same filter twice. Check the earlier result: if it succeeded, tell the user what was done.`;
+  }
+  return `You just sent ${first.name} with exactly the same arguments that already failed in this turn: ${first.message} ` +
+    'Sending it again will fail the same way, so it was not run. Change the arguments as the error says, use a different tool, or tell the user plainly which edit did not happen.';
+}
