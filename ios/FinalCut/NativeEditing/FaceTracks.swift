@@ -233,7 +233,7 @@ enum FacePresence {
 /// Which picture `blur_faces` / `pixelate_faces` will hide, matching the clip and
 /// range the timeline command applies. Nil when the call is not a face blur.
 enum FaceBlurScope {
-    struct Target: Equatable, Sendable {
+    struct Target: Sendable {
         var keep: String?
         var windows: [(start: Double, end: Double)]
     }

@@ -535,14 +535,14 @@ extension MediaIndex {
 enum MediaIndexCoverage {
     static let narrowCoverageNote = "Some signals were measured on a narrower window than this search. Hits from those signals describe only the measured range. The rest of the requested window was not checked. Do not say it is empty or that nothing was found there."
 
-    struct Gap: Equatable, Sendable {
+    struct Gap: Sendable {
         var feature: String
         var measured: [(start: Double, end: Double)]
         var requestedStart: Double
         var requestedEnd: Double
     }
 
-    struct Prepared: Equatable, Sendable {
+    struct Prepared: Sendable {
         var index: MediaIndex
         var gaps: [Gap]
     }
