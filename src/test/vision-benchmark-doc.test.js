@@ -1,14 +1,15 @@
 // @vitest-environment node
-// Phase 0 records no timings until a device run. This locks the skeleton so a
-// later edit cannot fill §5.0 with estimated milliseconds.
-// When a device table is pasted over those cells, update this assertion in the
-// same commit. Leaving it as-is will fail once the cells are no longer pending.
+// §5.0 holds one device run (VisionBenchmarkTests on an iPhone 16e). This locks
+// it: every row is measured with numeric cells, no cell is left pending, and the
+// chosen sample rate matches MediaAnalyzer.sampleRate. A later device run may
+// replace the numbers, but not with estimates or blanks.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const doc = readFileSync(new URL('../../docs/ios/ON_DEVICE_TOOLS.md', import.meta.url), 'utf8');
 const readme = readFileSync(new URL('../../ios/README.md', import.meta.url), 'utf8');
 const swift = readFileSync(new URL('../../ios/FinalCut/NativeEditing/VisionBenchmark.swift', import.meta.url), 'utf8');
+const analyzer = readFileSync(new URL('../../ios/FinalCut/NativeEditing/MediaAnalyzer.swift', import.meta.url), 'utf8');
 
 const ENTRY = 'Open Settings (tap the FinalCap title), then long-press the Privacy paragraph for one second.';
 
@@ -33,12 +34,11 @@ function section50(text) {
 }
 
 describe('Phase 0 vision benchmark doc', () => {
-  it('keeps measured cells pending and does not invent timings', () => {
+  it('records a measured device run and the chosen sample rate', () => {
     const section = section50(doc);
     for (const name of REQUESTS) expect(section).toContain(name);
     expect(section).toContain('2–5 fps');
-    expect(section).toContain('not chosen');
-    expect(section).toContain('pending device run');
+    expect(section).not.toContain('pending device run');
     expect(section).toMatch(/simulator/i);
     expect(section).toContain(ENTRY);
     expect(section).toContain('nearest-rank');
@@ -48,10 +48,11 @@ describe('Phase 0 vision benchmark doc', () => {
     for (const row of rows) {
       const cells = row.split('|').map((cell) => cell.trim()).filter(Boolean);
       expect(cells).toHaveLength(6);
-      expect(cells[2]).toBe('pending device run');
-      expect(cells[3]).toBe('pending device run');
-      expect(cells[4]).toBe('pending device run');
-      expect(cells[5]).toBe('pending device run');
+      expect(cells[2]).toMatch(/^\d+$/);
+      expect(cells[3]).toMatch(/^\d+(\.\d+)?$/);
+      expect(cells[4]).toMatch(/^\d+(\.\d+)?$/);
+      expect(Number(cells[4])).toBeGreaterThanOrEqual(Number(cells[3]));
+      expect(cells[5]).toBe('measured');
     }
 
     const meta = ['Device model', 'iOS version', 'Frames', 'Peak thermal state'];
@@ -59,17 +60,19 @@ describe('Phase 0 vision benchmark doc', () => {
       const line = section.split('\n').find((item) => item.startsWith(`| ${label} |`));
       expect(line, label).toBeTruthy();
       const cells = line.split('|').map((cell) => cell.trim()).filter(Boolean);
-      expect(cells[1]).toBe('pending device run');
+      expect(cells[1]).toBeTruthy();
     }
+    const fps = Number(analyzer.match(/static let sampleRate = ([\d.]+)/)[1]);
     const rate = section.split('\n').find((item) => item.startsWith('| Analysis sample rate |'));
-    expect(rate).toContain('not chosen');
+    expect(rate).toContain(`${fps} fps`);
+    expect(section).toContain(`**Sample rate: ${fps} fps.**`);
   });
 
   it('documents the same hidden gesture in the app, the README, and §5.0', () => {
     expect(swift).toContain(ENTRY);
     expect(readme).toContain(ENTRY);
     expect(section50(doc)).toContain(ENTRY);
-    expect(swift).toContain('sampleRate: not chosen (target 2–5 fps; docs/ios/ON_DEVICE_TOOLS.md §5.0)');
+    expect(swift).toContain('sampleRate: 2 fps in analyze_media (MediaAnalyzer.sampleRate; docs/ios/ON_DEVICE_TOOLS.md §5.0)');
     expect(readme).toContain('sandboxReceipt');
   });
 });

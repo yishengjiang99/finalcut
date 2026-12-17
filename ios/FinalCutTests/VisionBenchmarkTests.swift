@@ -67,8 +67,8 @@ final class VisionBenchmarkTests: XCTestCase {
             "VNCalculateImageAestheticsScoresRequest",
         ])
         XCTAssertEqual(VisionBenchmark.title(for: "VNGeneratePersonSegmentationRequest"), "VNGeneratePersonSegmentationRequest (.balanced)")
-        XCTAssertTrue(VisionBenchmark.sampleRateLine.contains("not chosen"))
-        XCTAssertTrue(VisionBenchmark.sampleRateLine.contains("2–5 fps"))
+        XCTAssertTrue(VisionBenchmark.sampleRateLine.contains("\(Int(MediaAnalyzer.sampleRate)) fps"))
+        XCTAssertTrue(VisionBenchmark.sampleRateLine.contains("§5.0"))
     }
 
     func testSanitizeDetailDropsPaths() {
