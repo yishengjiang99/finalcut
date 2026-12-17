@@ -2,10 +2,10 @@
 
 The user pastes a YouTube link in chat and asks for its audio as the soundtrack.
 The client sends **only the link** to the server; the server extracts the audio and
-returns an AAC file; the client mixes it into the video locally. No video is
+streams back an AAC file; the client mixes it into the video locally. No video is
 uploaded and no YouTube video is downloaded — audio only.
 
-Code: `server/tools/youtube-audio-tool.js` (endpoint + extraction + cache).
+Code: `server/tools/youtube-audio-tool.js` (endpoint + extraction + streaming).
 The tool definition is shared (`youtube_soundtrack` in `src/tools.js`); its iOS
 gate (`YOUTUBE_SOUNDTRACK_MIN_BUILD`) and iOS description override live in
 `src/server/iosToolAllowlist.js`. Tests: `src/test/youtube-audio-tool.test.js`
@@ -61,14 +61,16 @@ Request (JSON, ≤ 10 KB):
 { "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }
 ```
 
-Success: `200`, `Content-Type: audio/mp4`, the AAC (.m4a, 192 kbps) bytes, headers:
+Success: `200`, `Content-Type: audio/mp4`, the AAC bytes streamed as a fragmented
+MP4 (stream-copied when the source format is already AAC, otherwise transcoded to
+AAC 192 kbps), headers:
 
 | Header | Meaning |
 | --- | --- |
 | `X-Audio-Duration` | Source audio length in seconds (the client validates `start_offset` against it). |
 | `X-Video-Id` | The parsed 11-char YouTube video id. |
 | `X-Audio-Title` | Percent-encoded video title (may be empty). |
-| `X-Audio-Cached` | `true` when served from the server cache. |
+| `X-Audio-Cached` | Always `false` — the streaming pipeline has no cache; every fetch streams fresh. |
 
 Errors are JSON `{ error, code, ... }`:
 
@@ -128,19 +130,44 @@ It does not work from a web page, and no client fetch ships:
   A true user-IP path would need the user's own machine to run the extraction
   (a native helper/extension), which is out of scope for the web editor.
 
-## Extraction and cache
+## Extraction: the streaming pipeline
+
+The shape follows the pre-AI grepawk `/listen` route (extractor → ffmpeg →
+response, streamed, no temp files):
 
 1. Parse the video id; canonicalize to `https://www.youtube.com/watch?v=<id>`.
-2. Cache lookup: `youtube-audio-cache/<id>.m4a` + `<id>.json` under `TMP_DIR`
-   (`FINALCUT_TMP_DIR`), fresh for `YOUTUBE_AUDIO_CACHE_TTL_MS` (default 24 h).
-   Expired entries are swept opportunistically per request.
-3. `yt-dlp --dump-single-json` for title/duration (duration cap enforced here, and
-   again from the converted file when metadata has none). `is_live` is rejected.
-4. `yt-dlp -f bestaudio/best` downloads the audio; the server FFmpeg binary
-   (`FFMPEG_PATH`, as everywhere) converts to AAC 192 kbps `.m4a`; the result is
-   written into the cache and served.
+2. `yt-dlp --dump-single-json` for metadata. This is where dead/private videos
+   (404 `youtube_video_unavailable`) and sign-in refusals (502) are classified,
+   `is_live` is rejected, and the 10-minute cap is enforced — all before any
+   byte is streamed or any header committed.
+3. Pick the audio format from the metadata: audio-only over muxed, direct https
+   over HLS, AAC (`mp4a`) over other codecs, then highest bitrate
+   (`planAudioFormat`).
+4. The server FFmpeg binary (`FFMPEG_PATH`, as everywhere) reads the format's
+   signed stream URL itself and writes a fragmented MP4 to the response:
+   `-c:a copy` when the source is already AAC, else `-c:a aac -b:a 192k`.
+   Response headers are committed only after ffmpeg's first output byte; a
+   failure before that point still answers with the JSON error, and a failure
+   after it destroys the response so a truncated stream never poses as a
+   complete file. If the metadata understated the duration, a watchdog aborts
+   the stream once ffmpeg's output clock passes the cap.
 
-Timeouts: metadata 60 s, download 180 s, conversion 120 s.
+Nothing is staged on disk — neither the source nor the converted audio — and the
+old 24 h on-disk cache is gone: every fetch streams fresh.
+
+Why ffmpeg reads the URL instead of yt-dlp piping the bytes through stdin
+(measured 2026-12-16): YouTube's audio MP4 is DASH-structured (sidx + moof/mdat
+segments), and ffmpeg's mov demuxer silently corrupts it from a non-seekable
+pipe (~100% of frames fail to decode). The signed URL is bound to this server's
+IP anyway, so ffmpeg reading it over HTTP — seekable via range requests — is
+both correct and the same extractor→ffmpeg→response shape. The fragmented-MP4
+output has the mirror-image trap: with one giant fragment the mov muxer patches
+the moof size only on seekable outputs and streamed box sizes lie (same
+corruption), so the pipeline forces 5-second fragments
+(`-frag_duration 5000000`), whose moof+mdat sizes are known before they are
+written.
+
+Timeouts: metadata 60 s, first audio byte 30 s, whole stream 300 s.
 
 ## yt-dlp on the server (pinned)
 
