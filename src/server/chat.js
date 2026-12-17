@@ -59,6 +59,7 @@ import { IOS_CAPTION_OVERLAY_GUIDANCE } from './iosCaptionTools.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
 import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
+import { VISION_TOOLS_GUIDANCE, VISION_TOOL_NAMES } from './iosVisionTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
 import { EDIT_RECIPE_GUIDANCE, EDIT_RECIPE_TOOL_NAME } from './editRecipeTools.js';
 import { CLOUD_MEDIA_EDIT_GUIDANCE, HEAVY_EDIT_TOOL_NAMES, RUN_FILTER_GRAPH_MIN_BUILD } from './iosHeavyEdits.js';
@@ -582,6 +583,9 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   }
   if (offeredTools.some(t => t.function.name === HIGHLIGHT_REEL_TOOL_NAME)) {
     contextLines.push(HIGHLIGHT_REEL_GUIDANCE);
+  }
+  if (offeredTools.some(t => VISION_TOOL_NAMES.includes(t.function.name))) {
+    contextLines.push(VISION_TOOLS_GUIDANCE);
   }
   if (offeredTools.some(t => t.function.name === REFRAME_TOOL_NAME)) {
     contextLines.push(REFRAME_GUIDANCE);

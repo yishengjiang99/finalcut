@@ -1618,6 +1618,20 @@ final class EditorViewModel: ObservableObject {
         guard var stack = await ensureStack() else {
             return record(.failure("no_media", on: .device), kind: .generic)
         }
+        // Read-only on-device analysis (analyze_media / search_media, pick_thumbnail) and
+        // level_horizon run before any photo-to-video promotion: they never need a timeline.
+        if Self.mediaAnalysisToolNames.contains(tool) {
+            let result = await executeMediaAnalysisTool(call)
+            return record(result, kind: result.ok ? nil : EditFailureKind.from(deviceCode: result.error))
+        }
+        if tool == ThumbnailPicker.toolName {
+            let result = await executePickThumbnail(call)
+            return record(result, kind: result.ok ? nil : EditFailureKind.from(deviceCode: result.error))
+        }
+        if tool == HorizonLeveler.toolName {
+            let result = await executeLevelHorizon(call)
+            return record(result, kind: result.ok ? nil : EditFailureKind.from(deviceCode: result.error))
+        }
         if stack.isPhoto, tool == "run_edit_plan", StillVideoPromotion.planNeedsStillVideo(call.arguments) {
             let requested = StillVideoPromotion.planStillVideoDuration(call.arguments)
             do {
@@ -2833,6 +2847,16 @@ final class EditorViewModel: ObservableObject {
             speechCache = SpeechCacheEntry(key: key, cues: cues, language: transcript.language)
         }
         return (cues, transcript.language)
+    }
+
+    /// Words already transcribed for the current edit, in project seconds: the
+    /// read_speech cache when it matches this edit, else burned-in caption cues.
+    /// nil when nothing has been transcribed. Never starts a transcription.
+    func availableTranscriptCues() -> [CaptionCue]? {
+        guard let stack = editStack else { return nil }
+        if let speechCache, speechCache.key == speechCacheKey(stack), !speechCache.cues.isEmpty { return speechCache.cues }
+        let burned = stack.captionCues
+        return burned.isEmpty ? nil : burned
     }
 
     private func speechCacheKey(_ stack: EditStack) -> String {
