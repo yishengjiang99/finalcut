@@ -122,12 +122,21 @@ export { REFRAME_MIN_BUILD };
 /**
  * First FinalCap-iOS build whose chat executor runs level_horizon
  * (VNDetectHorizonRequest → one CIStraightenFilter; iosVisionTools.js).
- * ios-testflight run 70 is in progress from e8aff4e
- * (https://github.com/yishengjiang99/finalcut/actions/runs/49938836231),
- * which does not contain this executor. The first build that can is 71.
- * If build 71 ships without it, bump this.
+ * ios-testflight run 71 is in progress from ae58a4c
+ * (https://github.com/yishengjiang99/finalcut/actions/runs/49941283551),
+ * which does not contain this executor. The first build that can is 72.
+ * If build 72 ships without it, bump this.
  */
-export const VISION_TOOLS_MIN_BUILD = 71;
+export const VISION_TOOLS_MIN_BUILD = 72;
+
+/**
+ * First FinalCap-iOS build whose chat executor runs make_highlight_reel:
+ * on-device scoring (motion, faces, audio energy, scene changes, plus a
+ * stored media index when analyze_media has one) assembled as one
+ * run_edit_plan undo. TestFlight 67–69 shipped without it, and 70 launched
+ * from e8aff4e without this executor. Builds through 70 are not offered the tool.
+ */
+export const HIGHLIGHT_REEL_MIN_BUILD = 71;
 
 /**
  * First FinalCap-iOS build that restyles on-device captions (`style_captions`) and
@@ -257,6 +266,7 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
   // On-device horizon straighten (iosVisionTools.js). Not offered on web.
   level_horizon: VISION_TOOLS_MIN_BUILD,
+  make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
   // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
   [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,
   // Saved looks: last on-device edit or plan, with targets and ranges removed.

@@ -58,6 +58,10 @@
 		A1E07A26E711000000000002 /* EditTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E07A26E711000000000001 /* EditTarget.swift */; };
 		A1ED17A00000000000000002 /* EditPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1ED17A00000000000000001 /* EditPlan.swift */; };
 		A1ED17A00000000000000004 /* EditPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1ED17A00000000000000003 /* EditPlanTests.swift */; };
+		A1HLRE000000000000000002 /* HighlightReel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1HLRE000000000000000001 /* HighlightReel.swift */; };
+		A1HLRE000000000000000004 /* HighlightSampler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1HLRE000000000000000003 /* HighlightSampler.swift */; };
+		A1HLRE000000000000000006 /* HighlightReelExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1HLRE000000000000000005 /* HighlightReelExecutor.swift */; };
+		A1HLRE000000000000000008 /* HighlightReelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1HLRE000000000000000007 /* HighlightReelTests.swift */; };
 		E417EC1E0000000000000002 /* EditRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = E417EC1E0000000000000001 /* EditRecipe.swift */; };
 		FC46A1010000000000000002 /* HorizonLevel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC46A1010000000000000001 /* HorizonLevel.swift */; };
 		FC46A1010000000000000004 /* HorizonLeveling.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC46A1010000000000000003 /* HorizonLeveling.swift */; };
@@ -218,6 +222,10 @@
 		A1E07A26E711000000000001 /* EditTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditTarget.swift; sourceTree = "<group>"; };
 		A1ED17A00000000000000001 /* EditPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditPlan.swift; sourceTree = "<group>"; };
 		A1ED17A00000000000000003 /* EditPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditPlanTests.swift; sourceTree = "<group>"; };
+		A1HLRE000000000000000001 /* HighlightReel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HighlightReel.swift; sourceTree = "<group>"; };
+		A1HLRE000000000000000003 /* HighlightSampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HighlightSampler.swift; sourceTree = "<group>"; };
+		A1HLRE000000000000000005 /* HighlightReelExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HighlightReelExecutor.swift; sourceTree = "<group>"; };
+		A1HLRE000000000000000007 /* HighlightReelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HighlightReelTests.swift; sourceTree = "<group>"; };
 		E417EC1E0000000000000001 /* EditRecipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditRecipe.swift; sourceTree = "<group>"; };
 		FC46A1010000000000000001 /* HorizonLevel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HorizonLevel.swift; sourceTree = "<group>"; };
 		FC46A1010000000000000003 /* HorizonLeveling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HorizonLeveling.swift; sourceTree = "<group>"; };
@@ -380,6 +388,7 @@
 				F38E20C55929B8E08218E292 /* ProjectCommandTests.swift */,
 				A1E07A26E711000000000003 /* EditTargetTests.swift */,
 				A1ED17A00000000000000003 /* EditPlanTests.swift */,
+				A1HLRE000000000000000007 /* HighlightReelTests.swift */,
 				E417EC1E0000000000000007 /* EditRecipeTests.swift */,
 				FC46A1010000000000000007 /* HorizonLevelTests.swift */,
 				FC50BEE00000000000000005 /* VisionBenchmarkTests.swift */,
@@ -468,6 +477,9 @@
 			children = (
 				8AD0FCC901F56A539F420B07 /* TimelineToolExecutor.swift */,
 				A1ED17A00000000000000001 /* EditPlan.swift */,
+				A1HLRE000000000000000001 /* HighlightReel.swift */,
+				A1HLRE000000000000000003 /* HighlightSampler.swift */,
+				A1HLRE000000000000000005 /* HighlightReelExecutor.swift */,
 				E417EC1E0000000000000001 /* EditRecipe.swift */,
 				E417EC1E0000000000000005 /* EditorViewModel+EditRecipes.swift */,
 				FC46A1010000000000000005 /* EditorViewModel+Horizon.swift */,
@@ -725,6 +737,9 @@
 			files = (
 				5BA5C65EA516FB6EC6A06B59 /* TimelineToolExecutor.swift in Sources */,
 				A1ED17A00000000000000002 /* EditPlan.swift in Sources */,
+				A1HLRE000000000000000002 /* HighlightReel.swift in Sources */,
+				A1HLRE000000000000000004 /* HighlightSampler.swift in Sources */,
+				A1HLRE000000000000000006 /* HighlightReelExecutor.swift in Sources */,
 				E417EC1E0000000000000002 /* EditRecipe.swift in Sources */,
 				E417EC1E0000000000000006 /* EditorViewModel+EditRecipes.swift in Sources */,
 				E417EC1E0000000000000004 /* EditRecipesSheet.swift in Sources */,
@@ -824,6 +839,7 @@
 				2D84149D68038A94A5A1DEEA /* ProjectCommandTests.swift in Sources */,
 				A1E07A26E711000000000004 /* EditTargetTests.swift in Sources */,
 				A1ED17A00000000000000004 /* EditPlanTests.swift in Sources */,
+				A1HLRE000000000000000008 /* HighlightReelTests.swift in Sources */,
 				E417EC1E0000000000000008 /* EditRecipeTests.swift in Sources */,
 				FC46A1010000000000000008 /* HorizonLevelTests.swift in Sources */,
 				FC50BEE00000000000000006 /* VisionBenchmarkTests.swift in Sources */,
