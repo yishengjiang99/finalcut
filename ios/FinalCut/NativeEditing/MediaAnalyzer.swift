@@ -75,7 +75,7 @@ enum MediaAnalyzer {
 
         var features: [String: MediaFeatureStatus] = [:]
         for name in MediaIndexSchema.features where !wanted.contains(name) {
-            features[name] = MediaFeatureStatus(status: "skipped", detail: "Not requested.")
+            features[name] = MediaFeatureStatus(status: "skipped", detail: MediaIndex.notRequestedDetail)
         }
         features["loudness"] = MediaFeatureStatus(status: "skipped", detail: loudnessDetail)
 

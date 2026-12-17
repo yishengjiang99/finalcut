@@ -126,6 +126,15 @@ call. It stops early at `.serious` thermal state and marks the features
   feature is `skipped` with how to get one. No audio is uploaded.
 - **loudness**: always `skipped` (on-device RMS is not LUFS).
 
+The model usually asks for only the features a question needs ("find the
+dog" → `animals`). A later pass on the same file and window keeps the
+earlier pass's results for every feature it did not request, so asking
+about silence and then about the dog does not erase the silence.
+`search_media` adds `notMeasured` (per clip: feature, status, detail) for
+searched features that are not `complete`. For a text query those features
+are transcript, animals and label. An empty result for an unmeasured signal
+must be reported as not measured, never as "not in the video".
+
 The index stays in memory on the phone, keyed by asset, and is never written to disk or uploaded. Only the summary and
 search hits go back to the model.
 

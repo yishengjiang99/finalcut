@@ -155,6 +155,50 @@ final class MediaIndexTests: XCTestCase {
         XCTAssertEqual(summary["silenceIntervals"], .array([.object(["start": .number(8), "end": .number(9.5)])]))
     }
 
+    /// "Where is it silent?" then "find the dog": the animals-only pass keeps the earlier silence.
+    func testLaterPassKeepsFeaturesItDidNotRequest() {
+        let earlier = Self.sampleIndex()
+        var later = earlier
+        for name in MediaIndexSchema.features where name != "animals" && name != "loudness" {
+            later.features[name] = MediaFeatureStatus(status: "skipped", detail: MediaIndex.notRequestedDetail)
+        }
+        later.shots = []; later.silences = []; later.transcript = []; later.faces = []; later.people = []; later.labels = []; later.horizons = []
+        later.features["animals"] = MediaFeatureStatus(status: "failed", detail: "Vision failed.")
+        later.animals = []
+
+        let merged = later.keepingUnrequested(from: earlier)
+        XCTAssertEqual(merged.silences, earlier.silences)
+        XCTAssertEqual(merged.features["silence"]?.status, "complete")
+        XCTAssertEqual(merged.labels, earlier.labels)
+        // The feature this pass did measure wins, even when it failed.
+        XCTAssertEqual(merged.features["animals"]?.status, "failed")
+        XCTAssertEqual(merged.animals, [])
+        XCTAssertEqual(merged.status, "partial")
+        XCTAssertEqual(MediaIndexBuilder.validate(merged), [])
+
+        var otherFile = earlier
+        otherFile.fingerprint = String(repeating: "c", count: 64)
+        XCTAssertEqual(later.keepingUnrequested(from: otherFile).silences, [])
+        var otherWindow = earlier
+        otherWindow.range = (0, 6)
+        XCTAssertEqual(later.keepingUnrequested(from: otherWindow).silences, [])
+        XCTAssertEqual(later.keepingUnrequested(from: nil).silences, [])
+    }
+
+    /// An empty "dog" search must say animals were not measured, not that there is no dog.
+    func testSearchReportsSignalsThatWereNotMeasured() {
+        var index = Self.sampleIndex()
+        index.features["animals"] = MediaFeatureStatus(status: "failed", detail: "Vision failed.")
+        index.features["transcript"] = MediaFeatureStatus(status: "skipped", detail: "No transcript.")
+        XCTAssertEqual(MediaSearch.searchedFeatures(query: "dog", kinds: nil), ["transcript", "animals", "label"])
+        XCTAssertEqual(MediaSearch.searchedFeatures(query: "", kinds: ["scene", "black"]), ["scenes", "black"])
+        XCTAssertEqual(MediaSearch.searchedFeatures(query: "", kinds: nil), MediaIndexSchema.features)
+        let gaps = MediaSearch.notMeasured(index, features: MediaSearch.searchedFeatures(query: "dog", kinds: nil))
+        XCTAssertEqual(gaps.map(\.feature), ["transcript", "animals"])
+        XCTAssertEqual(gaps.map(\.status), ["skipped", "failed"])
+        XCTAssertTrue(MediaSearch.notMeasured(index, features: ["silence", "scenes"]).isEmpty)
+    }
+
     /// Writes the Swift-built index next to the JS fixtures; src/test/media-index-ios-built.test.js
     /// validates it with validateMediaIndex and recomputes every evidence ID in JavaScript.
     func testExportedFixtureMatchesCommittedCopy() throws {

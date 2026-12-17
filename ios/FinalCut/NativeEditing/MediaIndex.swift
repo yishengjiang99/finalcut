@@ -444,6 +444,63 @@ struct MediaSearchPage: Equatable, Sendable {
     var nextCursor: String?
 }
 
+extension MediaIndex {
+    /// The detail the analyzer writes on a feature it was not asked to measure.
+    static let notRequestedDetail = "Not requested."
+
+    /// The model asks for only the features a question needs ("find the dog" → animals), so one
+    /// pass must not erase another. For the same file and window, a feature this pass did not
+    /// request keeps the earlier pass's status and evidence. Evidence IDs are deterministic, so
+    /// the copied items stay valid.
+    func keepingUnrequested(from previous: MediaIndex?) -> MediaIndex {
+        guard let previous, previous.fingerprint == fingerprint,
+              previous.range?.start == range?.start, previous.range?.end == range?.end else { return self }
+        var merged = self
+        for name in MediaIndexSchema.features where name != "loudness" {
+            guard let mine = features[name], mine.status == "skipped", mine.detail == Self.notRequestedDetail,
+                  let earlier = previous.features[name],
+                  !(earlier.status == "skipped" && earlier.detail == Self.notRequestedDetail) else { continue }
+            merged.features[name] = earlier
+            switch name {
+            case "scenes": merged.shots = previous.shots
+            case "silence": merged.silences = previous.silences
+            case "black": merged.blackSegments = previous.blackSegments
+            case "transcript": merged.transcript = previous.transcript
+            case "faces": merged.faces = previous.faces
+            case "people": merged.people = previous.people
+            case "animals": merged.animals = previous.animals
+            case "label": merged.labels = previous.labels
+            case "aesthetic": merged.aesthetics = previous.aesthetics
+            case "horizon": merged.horizons = previous.horizons
+            default: break
+            }
+        }
+        merged.status = MediaIndexBuilder.indexStatus(merged.features)
+        return merged
+    }
+}
+
+extension MediaSearch {
+    /// Features a search depends on: the named kinds, or for a text query the kinds text can
+    /// match (transcript, label, animals), or with neither, every feature.
+    static func searchedFeatures(query: String, kinds: [String]?) -> [String] {
+        if let kinds, !kinds.isEmpty {
+            return MediaIndexSchema.features.filter { feature in kinds.contains(feature == "scenes" ? "scene" : feature) }
+        }
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return ["transcript", "animals", "label"] }
+        return MediaIndexSchema.features
+    }
+
+    /// Searched features that were not fully measured, so an empty result is never read as
+    /// "not in the video" when the signal was skipped, failed, or only partly measured.
+    static func notMeasured(_ index: MediaIndex, features: [String]) -> [(feature: String, status: String, detail: String?)] {
+        features.compactMap { name in
+            let status = index.features[name] ?? MediaFeatureStatus(status: "skipped")
+            return status.status == "complete" ? nil : (name, status.status, status.detail)
+        }
+    }
+}
+
 enum MediaSearchError: Error, Equatable {
     case invalidCursor
     case invalidKinds
