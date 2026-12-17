@@ -55,6 +55,11 @@ enum UXCopy {
     static let captionsOnDevice = "Captions"                                   // captions.done (+ " · On device")
     static let captionsNoSpeech = "No speech found to caption."               // captions.noSpeech
     static let captionsPermission = "Turn on Speech Recognition for FinalCap in Settings to make captions." // captions.permission
+    static let captionsTooLong = "This clip is too long to caption on your iPhone. Try a clip under 10 minutes."
+    static let captionsRestyled = "Caption style updated"
+    static let captionsCleared = "Captions removed"
+    static let captionsNoneToRestyle = "There are no captions to restyle. Add captions first."
+    static let captionsNoneToClear = "There are no captions to remove."
 
     static func exportRendering(percent: Int) -> String { "\(exportRendering) \(percent)%" }
 }

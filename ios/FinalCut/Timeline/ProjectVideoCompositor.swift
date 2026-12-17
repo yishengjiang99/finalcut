@@ -39,14 +39,14 @@ final class ProjectCompositionInstruction: NSObject, AVVideoCompositionInstructi
     let captions: [CaptionCue]
     let captionRenderer: FrameRenderer
 
-    init(timeRange: CMTimeRange, layers: [Layer], canvasSize: CGSize, fit: CanvasFit, captions: [CaptionCue]) {
+    init(timeRange: CMTimeRange, layers: [Layer], canvasSize: CGSize, fit: CanvasFit, captions: [CaptionCue], captionStyle: CaptionOverlayStyle = .standard) {
         self.timeRange = timeRange
         self.layers = layers
         self.canvasSize = canvasSize
         self.fit = fit
         self.captions = captions
         self.requiredSourceTrackIDs = layers.map { NSNumber(value: $0.trackID) }
-        self.captionRenderer = FrameRenderer(ops: [], sourceSize: canvasSize, captions: captions)
+        self.captionRenderer = FrameRenderer(ops: [], sourceSize: canvasSize, captions: captions, captionStyle: captionStyle)
         super.init()
     }
 }

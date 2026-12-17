@@ -93,6 +93,24 @@ struct LyricCaptionTrack: Equatable, Sendable {
     var positionFromBottomPct: Double = LyricCaptionStyle.defaultPositionPct
     /// Explicit size in video pixels; nil = 48/1280 of the video height.
     var fontSize: Int? = nil
+    /// Where the block sits. Bottom keeps the historical lyric layout.
+    var placement: CaptionOverlayStyle.Placement = .bottom
+
+    /// A `style_captions` override. Named sizes are relative to the default, not the current size.
+    func applyingCaptionStyle(_ style: CaptionOverlayStyle, canvasHeight: Double) -> LyricCaptionTrack {
+        var copy = self
+        copy.placement = style.placement
+        if style.placement == .bottom {
+            copy.positionFromBottomPct = style.positionFromBottomPct
+        }
+        if let px = style.fontSize {
+            copy.fontSize = px
+        } else if abs(style.sizeScale - 1) > 0.001 {
+            let base = LyricCaptionStyle.fontSize(canvasHeight: canvasHeight, override: nil)
+            copy.fontSize = Int((base * style.sizeScale).rounded())
+        }
+        return copy
+    }
 
     func lineIndex(at time: Double) -> Int? {
         lines.firstIndex { time >= $0.start && time < $0.end }

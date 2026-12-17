@@ -912,7 +912,6 @@
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "FinalCap uses the microphone to record sound with your videos and to let you speak your edits.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save your edited photos and videos to your library.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Import photos and videos to edit in FinalCap.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "FinalCap uses speech recognition on your iPhone to create captions for your videos and to let you speak your edits.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
@@ -985,7 +984,6 @@
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "FinalCap uses the microphone to record sound with your videos and to let you speak your edits.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save your edited photos and videos to your library.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Import photos and videos to edit in FinalCap.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "FinalCap uses speech recognition on your iPhone to create captions for your videos and to let you speak your edits.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;

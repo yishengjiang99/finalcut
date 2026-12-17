@@ -174,7 +174,10 @@ enum NativeComposer {
         // Frame ops: one Core Image chain per frame.
         let orientedRect = CGRect(origin: .zero, size: naturalSize).applying(transform)
         let orientedSize = CGSize(width: abs(orientedRect.width), height: abs(orientedRect.height))
-        let renderer = FrameRenderer(ops: stack.ops, sourceSize: orientedSize, captions: stack.captionCues, lyric: stack.lyricTrack)
+        let renderer = FrameRenderer(
+            ops: stack.ops, sourceSize: orientedSize, captions: stack.captionCues, lyric: stack.lyricTrack,
+            captionStyle: stack.lyricStyleOverride ?? stack.plainCaptionStyle,
+            applyOverlayToLyric: stack.lyricStyleOverride != nil)
         let renderSize = FrameRenderer.evenSize(renderer.outputSize)
         let videoComposition = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
             var image = request.sourceImage

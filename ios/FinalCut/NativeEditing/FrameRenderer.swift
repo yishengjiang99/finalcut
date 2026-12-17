@@ -15,6 +15,7 @@ struct FrameRenderer: @unchecked Sendable {
     private let textImages: [Int: CIImage]
     /// Burned-in captions (final timeline) and their pre-rendered lines.
     let captions: [CaptionCue]
+    let captionStyle: CaptionOverlayStyle
     private let captionImages: [Int: CIImage]
     /// Lyric / translated captions (cloud transcription), pre-rendered per line.
     let lyric: LyricCaptionTrack?
@@ -22,7 +23,7 @@ struct FrameRenderer: @unchecked Sendable {
     /// Reused Vision requests for `segment` (temporal smoothing on video).
     private let segmentSession: SegmentSession
 
-    init(ops: [NativeOp], sourceSize: CGSize, captions: [CaptionCue] = [], lyric: LyricCaptionTrack? = nil, windows: [Range<Double>?]? = nil) {
+    init(ops: [NativeOp], sourceSize: CGSize, captions: [CaptionCue] = [], lyric: LyricCaptionTrack? = nil, windows: [Range<Double>?]? = nil, captionStyle: CaptionOverlayStyle = .standard, applyOverlayToLyric: Bool = false) {
         let sourceWindows = windows ?? []
         var frameOps: [NativeOp] = []
         var frameWindows: [Range<Double>?] = []
@@ -42,18 +43,25 @@ struct FrameRenderer: @unchecked Sendable {
         }
         textImages = texts
         self.captions = captions
+        self.captionStyle = captionStyle
         var size = sourceSize
         for op in frameOps { size = Self.size(after: op, from: size) }
         var lines: [Int: CIImage] = [:]
         for (index, cue) in captions.enumerated() {
-            if let image = Self.renderCaption(cue.text, canvas: size) { lines[index] = image }
+            if let image = Self.renderCaption(cue.text, canvas: size, style: captionStyle) { lines[index] = image }
         }
         captionImages = lines
-        self.lyric = lyric
+        let drawnLyric: LyricCaptionTrack?
+        if applyOverlayToLyric, let lyric {
+            drawnLyric = lyric.applyingCaptionStyle(captionStyle, canvasHeight: Double(size.height))
+        } else {
+            drawnLyric = lyric
+        }
+        self.lyric = drawnLyric
         var lyricLines: [Int: LyricCaptionImage] = [:]
-        if let lyric {
-            for (index, line) in lyric.lines.enumerated() {
-                if let rendered = LyricCaptionRenderer.render(line, canvas: size, track: lyric) { lyricLines[index] = rendered }
+        if let drawnLyric {
+            for (index, line) in drawnLyric.lines.enumerated() {
+                if let rendered = LyricCaptionRenderer.render(line, canvas: size, track: drawnLyric) { lyricLines[index] = rendered }
             }
         }
         lyricImages = lyricLines
@@ -120,19 +128,25 @@ struct FrameRenderer: @unchecked Sendable {
         guard let index = CaptionFormatter.cue(at: time, in: captions), let line = captionImages[index] else { return image }
         let size = image.extent.size
         let x = (size.width - line.extent.width) / 2
-        let y = size.height * 0.06
+        let y = CGFloat(CaptionOverlayStyle.boxOriginY(canvasHeight: Double(size.height), boxHeight: Double(line.extent.height), style: captionStyle))
         return line.transformed(by: CGAffineTransform(translationX: x, y: y)).composited(over: image)
     }
 
-    /// White caption text on a translucent black box, sized to the output canvas.
-    static func renderCaption(_ string: String, canvas: CGSize) -> CIImage? {
-        let short = min(canvas.width, canvas.height)
-        let fontSize = max(14, (short / 18).rounded())
+    /// Caption text on a translucent black box, sized to the output canvas.
+    static func renderCaption(_ string: String, canvas: CGSize, style: CaptionOverlayStyle = .standard) -> CIImage? {
+        let short = Double(min(canvas.width, canvas.height))
+        let fontSize = CGFloat(style.resolvedFontSize(shortSide: short))
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
+        let color: UIColor = style.textColor == .yellow
+            ? UIColor(red: 1, green: 0.85, blue: 0.2, alpha: 1)
+            : .white
+        let font: UIFont = style.font == "Noto Sans CJK SC"
+            ? LyricCaptionFont.font(size: fontSize)
+            : UIFont.systemFont(ofSize: fontSize, weight: .semibold)
         let attributed = NSAttributedString(string: string, attributes: [
-            .font: UIFont.systemFont(ofSize: fontSize, weight: .semibold),
-            .foregroundColor: UIColor.white,
+            .font: font,
+            .foregroundColor: color,
             .paragraphStyle: paragraph,
         ])
         let maxWidth = canvas.width * 0.9
