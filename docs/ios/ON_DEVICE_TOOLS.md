@@ -524,6 +524,8 @@ The screen generates a 1920×1080 H.264 clip, decodes it, scales each frame so t
 - **Mask**: each box grows by 20% of its size on every side (hair and chin). A unit `CIRadialGradient` scaled to an ellipse of 0.6 × the grown box's width and height blends the blurred or pixelated copy in.
 - **`keep: "largest_face"`** (`segment` op field, only for `blur_faces`/`pixelate_faces`, build ≥ `VISION_TRACKING_MIN_BUILD`) leaves the largest track unblurred, for "blur everyone except me". Hysteresis: another face takes over as the kept face only when it is at least 1.3× larger, so the unblurred face does not flicker between two people of similar size. `keep: "none"` or no field blurs every face.
 
+- **Face check in the result**: the blur is drawn later, frame by frame, so applying it cannot know whether there are faces. Before the op is pushed, `FacePresence` samples 8 frames of the unblurred picture at 512 px (one for a photo) and runs `VNDetectFaceRectanglesRequest`. The result gets `faceCheck` (`framesSampled`, `framesChecked`, `framesWithFaces`, `maxFacesInAFrame`, `status` measured / partial / not_measured), plus a top-level `note` when there is nothing to hide (no faces seen, or `keep: "largest_face"` with at most one face) or when the check could not run. Without it, the live model answered "Done, faces blurred" for a video with no faces. Only these counts go to the model.
+
 Boxes and tracks exist only in memory for the current render. They are never saved or uploaded.
 
 ### 5.3 `level_horizon` (shipped)

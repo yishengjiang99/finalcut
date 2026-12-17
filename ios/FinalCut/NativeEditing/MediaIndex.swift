@@ -658,6 +658,18 @@ enum MediaSearch {
     }
 
     /// `summarizeMediaIndex` plus the web summary's `featureDetails` for signals that did not complete.
+    static func isMeasured(_ index: MediaIndex, _ feature: String) -> Bool {
+        ["complete", "partial"].contains(index.features[feature]?.status ?? "skipped")
+    }
+
+    /// Summary count key, its feature, and its evidence list.
+    static let countKeys: [(String, String, (MediaIndex) -> [MediaEvidenceItem])] = [
+        ("shots", "scenes", { $0.shots }), ("silences", "silence", { $0.silences }),
+        ("blackSegments", "black", { $0.blackSegments }), ("transcriptSegments", "transcript", { $0.transcript }),
+        ("faces", "faces", { $0.faces }), ("people", "people", { $0.people }), ("animals", "animals", { $0.animals }),
+        ("labels", "label", { $0.labels }), ("aesthetics", "aesthetic", { $0.aesthetics }), ("horizons", "horizon", { $0.horizons }),
+    ]
+
     static func summary(_ index: MediaIndex) -> [String: JSONValue] {
         var features: [String: JSONValue] = [:]
         var details: [String: JSONValue] = [:]
@@ -679,20 +691,13 @@ enum MediaSearch {
             "status": .string(index.status),
             "truncated": .bool(index.truncated),
             "features": .object(features),
-            "counts": .object([
-                "shots": .number(Double(index.shots.count)),
-                "silences": .number(Double(index.silences.count)),
-                "blackSegments": .number(Double(index.blackSegments.count)),
-                "transcriptSegments": .number(Double(index.transcript.count)),
-                "faces": .number(Double(index.faces.count)),
-                "people": .number(Double(index.people.count)),
-                "animals": .number(Double(index.animals.count)),
-                "labels": .number(Double(index.labels.count)),
-                "aesthetics": .number(Double(index.aesthetics.count)),
-                "horizons": .number(Double(index.horizons.count)),
-            ]),
-            "silenceIntervals": intervals(index.silences),
-            "blackIntervals": intervals(index.blackSegments),
+            // A count or interval list exists only for a measured feature (complete or partial).
+            // A 0 for a skipped or failed feature reads as "none found", so those are null.
+            "counts": .object(Dictionary(uniqueKeysWithValues: MediaSearch.countKeys.map { key, feature, items in
+                (key, MediaSearch.isMeasured(index, feature) ? JSONValue.number(Double(items(index).count)) : .null)
+            })),
+            "silenceIntervals": MediaSearch.isMeasured(index, "silence") ? intervals(index.silences) : .null,
+            "blackIntervals": MediaSearch.isMeasured(index, "black") ? intervals(index.blackSegments) : .null,
             "loudness": .null,
             "analyzer": .object(["name": .string(MediaIndexSchema.analyzerName), "version": .string(index.analyzerVersion)]),
         ]

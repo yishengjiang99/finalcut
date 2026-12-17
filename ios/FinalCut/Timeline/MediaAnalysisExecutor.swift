@@ -185,10 +185,20 @@ extension EditorViewModel {
 
     static func analysisLine(_ index: MediaIndex, clipNumber: Int?) -> String {
         let name = clipNumber.map { "Clip \($0)" } ?? "The clip"
-        let measured = MediaIndexSchema.features.filter { ["complete", "partial"].contains(index.features[$0]?.status ?? "") }
-        let missing = MediaIndexSchema.features.filter { !measured.contains($0) }
-        var parts = ["\(name) analyzed on this iPhone (\(index.status)): \(index.shots.count) shots, \(index.silences.count) silences, \(index.blackSegments.count) black segments, \(index.faces.count) face intervals, \(index.people.count) people intervals, \(index.animals.count) animal intervals, \(index.labels.count) label intervals."]
-        if !missing.isEmpty { parts.append("Not measured: \(missing.joined(separator: ", ")).") }
+        let nouns = ["shots": "shots", "silences": "silences", "blackSegments": "black segments", "transcriptSegments": "transcript segments",
+                     "faces": "face intervals", "people": "people intervals", "animals": "animal intervals", "labels": "label intervals",
+                     "aesthetics": "aesthetics scores", "horizons": "horizon readings"]
+        let measured = MediaSearch.countKeys.filter { MediaSearch.isMeasured(index, $0.1) }
+            .map { "\($0.2(index).count) \(nouns[$0.0] ?? $0.0)" }
+        var parts = ["\(name) analyzed on this iPhone (\(index.status))."]
+        parts.append(measured.isEmpty ? "Nothing was measured." : "Measured: \(measured.joined(separator: ", ")).")
+        let unmeasured = MediaIndexSchema.features.filter { !MediaSearch.isMeasured(index, $0) && $0 != "loudness" }.map { feature -> String in
+            let status = index.features[feature] ?? MediaFeatureStatus(status: "skipped")
+            return status.status == "failed" ? "\(feature) (failed)" : feature
+        }
+        if !unmeasured.isEmpty {
+            parts.append("Not measured, so this says nothing about whether they are in the video: \(unmeasured.joined(separator: ", ")). Do not say none were found; say they were not checked, or run analyze_media for them.")
+        }
         return parts.joined(separator: " ")
     }
 
