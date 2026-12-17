@@ -180,6 +180,58 @@ export function normalizeRecolorArgs(args = {}) {
 // anti-aliased glyph edges feather instead of ringing.
 export const MASK_DISTANCE = 120;
 
+const colorDistance = (a, b) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+
+function median(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Refine a region's ink colour from the actual pixels: the vision model's
+ * colour estimate is approximate (measured: it called #d43a2a "#e53935",
+ * ~20 RGB units off, which weakens the mask), so snap it to the region's
+ * real dominant ink — the median colour of the pixels that are far from the
+ * region's background (its per-channel median) and, when a hint is given,
+ * near the hint. `rgb` is a packed RGB buffer of the whole image.
+ * Returns { r, g, b } or null when the region holds no ink-like pixels.
+ */
+export function refineInkColor(rgb, width, height, region, hint = null) {
+  if (!rgb || !region) return null;
+  const x0 = Math.max(0, Math.min(width - 1, Math.floor(region.x)));
+  const y0 = Math.max(0, Math.min(height - 1, Math.floor(region.y)));
+  const x1 = Math.max(x0 + 1, Math.min(width, Math.ceil(region.x + region.w)));
+  const y1 = Math.max(y0 + 1, Math.min(height, Math.ceil(region.y + region.h)));
+  const rs = [];
+  const gs = [];
+  const bs = [];
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const i = (y * width + x) * 3;
+      rs.push(rgb[i]);
+      gs.push(rgb[i + 1]);
+      bs.push(rgb[i + 2]);
+    }
+  }
+  if (!rs.length) return null;
+  const background = { r: median(rs), g: median(gs), b: median(bs) };
+  const inkRs = [];
+  const inkGs = [];
+  const inkBs = [];
+  for (let k = 0; k < rs.length; k += 1) {
+    const px = { r: rs[k], g: gs[k], b: bs[k] };
+    if (colorDistance(px, background) < 80) continue;
+    if (hint && colorDistance(px, hint) > 90) continue;
+    inkRs.push(px.r);
+    inkGs.push(px.g);
+    inkBs.push(px.b);
+  }
+  if (!inkRs.length) return null;
+  return { r: Math.round(median(inkRs)), g: Math.round(median(inkGs)), b: Math.round(median(inkBs)) };
+}
+
 const f1 = (n) => Math.round(n * 10) / 10;
 
 /** Colour distance of the current pixel from the region's ink colour. */

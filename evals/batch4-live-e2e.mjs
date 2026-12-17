@@ -45,8 +45,8 @@ const {
 } = await import('./executor.mjs');
 import { ensureFixtures } from './fixtures/generate-fixtures.mjs';
 import { loadTaskFiles } from './load-tasks.mjs';
-import { ffmpeg, ffprobe } from './media.mjs';
-import { buildTextRecolorFilter, regionsToPixels, resolveTargetColor } from '../src/textRecolor.js';
+import { ffmpeg, ffprobe, readFrame } from './media.mjs';
+import { buildTextRecolorFilter, refineInkColor, regionsToPixels, resolveTargetColor } from '../src/textRecolor.js';
 
 const BASE = process.env.FINALCAP_BASE_URL || 'https://grepawk.com';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -134,6 +134,13 @@ async function liveRecolorText(session, args) {
   }
   const info = await ffprobe(clip.renderedPath);
   const regions = regionsToPixels(relativeRegions, info.width, info.height);
+  // Same ink refinement the browser executor runs (the vision colour is an
+  // estimate; the mask needs the colour the pixels actually have).
+  const frame = await readFrame(clip.renderedPath, 0);
+  for (const region of regions) {
+    const refined = refineInkColor(frame.rgb, frame.width, frame.height, region, region.color);
+    if (refined) region.color = refined;
+  }
   const filter = buildTextRecolorFilter({ regions, color: target.hex, width: info.width, height: info.height });
   const output = path.join(session.dir, `${clip.id}-recolor-r${session.revision + 1}.png`);
   try {

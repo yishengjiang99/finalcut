@@ -13,6 +13,7 @@ import {
   regionsToPixels,
   normalizeRecolorArgs,
   buildTextRecolorFilter,
+  refineInkColor,
 } from '../textRecolor.js';
 import { buildVisualFilter as buildWasmVisualFilter, PHOTO_SUPPORTED_OPS as WASM_PHOTO_OPS } from '../wasm/ops/process.js';
 import { buildVisualFilter as buildServerVisualFilter, PHOTO_SUPPORTED_OPS as SERVER_PHOTO_OPS } from '../server/ffmpegOps.js';
@@ -79,6 +80,37 @@ describe('region sanitising', () => {
       720,
     );
     expect(px).toMatchObject({ x: 96, y: 296, w: 888, h: 92 });
+  });
+});
+
+describe('ink refinement', () => {
+  it('snaps an approximate vision colour to the pixels\' real ink colour', () => {
+    // 10x10: dark blue background, a 4x3 block of #d43a2a glyphs
+    const width = 10;
+    const height = 10;
+    const rgb = new Uint8Array(width * height * 3);
+    for (let p = 0; p < width * height; p += 1) {
+      rgb[p * 3] = 0x2b;
+      rgb[p * 3 + 1] = 0x4a;
+      rgb[p * 3 + 2] = 0x73;
+    }
+    for (let y = 3; y < 6; y += 1) {
+      for (let x = 2; x < 6; x += 1) {
+        const i = (y * width + x) * 3;
+        rgb[i] = 0xd4;
+        rgb[i + 1] = 0x3a;
+        rgb[i + 2] = 0x2a;
+      }
+    }
+    const region = { x: 0, y: 0, w: 10, h: 10 };
+    // the vision estimate from the first live run: #e53935
+    const refined = refineInkColor(rgb, width, height, region, { r: 0xe5, g: 0x39, b: 0x35 });
+    expect(refined).toEqual({ r: 0xd4, g: 0x3a, b: 0x2a });
+  });
+
+  it('returns null when the region is all background', () => {
+    const rgb = new Uint8Array(4 * 4 * 3).fill(120);
+    expect(refineInkColor(rgb, 4, 4, { x: 0, y: 0, w: 4, h: 4 }, null)).toBeNull();
   });
 });
 

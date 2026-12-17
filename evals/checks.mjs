@@ -1011,32 +1011,71 @@ function hueDistance(a, b) {
   return d > 180 ? 360 - d : d;
 }
 
-function colorShare(frame, region, target) {
-  const { width, height, rgb } = frame;
+function isTargetColor(r, g, b, targetHsv) {
+  const hsv = rgbToHsv(r, g, b);
+  return hueDistance(hsv.hue, targetHsv.hue) <= 25 && hsv.saturation > 0.35 && hsv.value > 0.25;
+}
+
+/**
+ * Of the lettering inside the region, what share matches the target colour
+ * (hue within ±25°, saturated, not dark)? "Lettering" = the source pixels
+ * that are not the region's background (per-channel median colour; glyphs
+ * and their anti-aliased edges sit far from it). A raw bbox share would cap
+ * at the glyphs' area coverage of the box (~0.41 for the textphoto fixture),
+ * so the share is measured over the lettering pixels themselves — that is
+ * the quantity "the text turned yellow" actually claims.
+ */
+function inkColorShare(source, artifact, region, target) {
+  const { width, height } = source;
   const targetHsv = rgbToHsv(target.r, target.g, target.b);
   const x0 = Math.max(0, Math.floor(region.x));
   const y0 = Math.max(0, Math.floor(region.y));
   const x1 = Math.min(width, x0 + Math.floor(region.w));
   const y1 = Math.min(height, y0 + Math.floor(region.h));
-  let hits = 0;
-  let total = 0;
+  const channels = [[], [], []];
   for (let y = y0; y < y1; y += 1) {
     for (let x = x0; x < x1; x += 1) {
       const i = (y * width + x) * 3;
-      const hsv = rgbToHsv(rgb[i], rgb[i + 1], rgb[i + 2]);
-      total += 1;
-      if (hueDistance(hsv.hue, targetHsv.hue) <= 25 && hsv.saturation > 0.35 && hsv.value > 0.25) hits += 1;
+      channels[0].push(source.rgb[i]);
+      channels[1].push(source.rgb[i + 1]);
+      channels[2].push(source.rgb[i + 2]);
     }
   }
-  return total ? hits / total : 0;
+  const medianOf = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)] || 0;
+  };
+  const background = { r: medianOf(channels[0]), g: medianOf(channels[1]), b: medianOf(channels[2]) };
+  let ink = 0;
+  let sourceHits = 0;
+  let artifactHits = 0;
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const i = (y * width + x) * 3;
+      const d = Math.hypot(
+        source.rgb[i] - background.r,
+        source.rgb[i + 1] - background.g,
+        source.rgb[i + 2] - background.b,
+      );
+      if (d < 60) continue;
+      ink += 1;
+      if (isTargetColor(source.rgb[i], source.rgb[i + 1], source.rgb[i + 2], targetHsv)) sourceHits += 1;
+      if (isTargetColor(artifact.rgb[i], artifact.rgb[i + 1], artifact.rgb[i + 2], targetHsv)) artifactHits += 1;
+    }
+  }
+  return {
+    inkPixels: ink,
+    sourceShare: ink ? sourceHits / ink : 0,
+    artifactShare: ink ? artifactHits / ink : 0,
+  };
 }
 
 /**
- * Share of pixels inside the region whose colour matches the target colour
- * (hue within ±25°, saturated, not dark). The artifact must reach `minShare`;
- * when the source is measurable its share must stay at or below
- * `maxSourceShare` (default 0.05) — the before/after pair is what proves the
- * colour actually changed. Params: color (name or hex), region.
+ * The lettering inside the region must be the target colour afterwards:
+ * share of ink pixels matching the target at least `minShare` (default 0.5),
+ * while the source's own share stays at or below `maxSourceShare` (default
+ * 0.05) — the before/after pair is what proves the colour actually changed.
+ * Params: color (name or hex), region.
  */
 async function checkRegionColorShare(check, ctx) {
   const region = regionOf(check, ctx);
@@ -1044,17 +1083,14 @@ async function checkRegionColorShare(check, ctx) {
   const target = resolveTargetColor(String(check.color || ''));
   if (!target) return fail(`share=bad-color:${check.color}`);
   if (!ctx.artifactPath || !(await exists(ctx.artifactPath))) return fail('share=missing');
-  const artifact = await readFrame(ctx.artifactPath, 0);
-  const share = colorShare(artifact, region, target);
-  let sourceShare = null;
-  if (ctx.sourcePath && (await exists(ctx.sourcePath))) {
-    sourceShare = colorShare(await readFrame(ctx.sourcePath, 0), region, target);
-  }
-  const pass = share >= (check.minShare ?? 0.5)
-    && (sourceShare == null || sourceShare <= (check.maxSourceShare ?? 0.05));
+  if (!ctx.sourcePath || !(await exists(ctx.sourcePath))) return fail('share=no-source');
+  const [artifact, source] = await Promise.all([readFrame(ctx.artifactPath, 0), readFrame(ctx.sourcePath, 0)]);
+  const { inkPixels, sourceShare, artifactShare } = inkColorShare(source, artifact, region, target);
+  if (!inkPixels) return fail('share=no-ink-pixels');
+  const pass = artifactShare >= (check.minShare ?? 0.5) && sourceShare <= (check.maxSourceShare ?? 0.05);
   return {
     pass,
-    evidence: `share=${round3(share)} sourceShare=${sourceShare == null ? 'n/a' : round3(sourceShare)}`,
+    evidence: `inkShare=${round3(artifactShare)} sourceInkShare=${round3(sourceShare)} inkPixels=${inkPixels}`,
   };
 }
 

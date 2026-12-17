@@ -24,7 +24,7 @@ import { requestUploadConsent, UploadDeclinedError, getCloudCaptions } from './e
 import { createMediaAnalysisExecutor, formatAnalyzeSummary, formatSearchResults } from './mediaAnalysisClient.js';
 import { dedupeSrtCues, translatedTrackWithoutDuplicates, parseSrtCues } from './server/captionHelpers.js';
 import { listEffects, resolveApplyEffect, resolveClearEffect } from './effects/effectModel.js';
-import { resolveTargetColor, regionsToPixels } from './textRecolor.js';
+import { resolveTargetColor, regionsToPixels, refineInkColor } from './textRecolor.js';
 
 // Aspect ratio presets for social media platforms
 const ASPECT_RATIO_PRESETS = {
@@ -401,6 +401,24 @@ async function detectTextRegionsInPhoto(bytes, mimeType) {
     throw error;
   }
   return Array.isArray(payload.regions) ? payload.regions : [];
+}
+
+/** Packed RGB pixels of a photo, decoded with the browser's own image decoder. */
+async function photoPixels(bytes, mimeType) {
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }));
+  const canvas = document.createElement('canvas');
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bitmap, 0, 0);
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const rgb = new Uint8Array(canvas.width * canvas.height * 3);
+  for (let p = 0, q = 0; p < data.length; p += 4, q += 3) {
+    rgb[q] = data[p];
+    rgb[q + 1] = data[p + 1];
+    rgb[q + 2] = data[p + 2];
+  }
+  return { rgb, width: canvas.width, height: canvas.height };
 }
 
 // Filter and encoder names of the browser FFmpeg build, used to reject a bad run_ffmpeg command
@@ -906,6 +924,16 @@ export const toolFunctions = {
       const { width, height } = engine.summarizeProbe(await engine.probeMedia(videoFileData, mimeType));
       if (!width || !height) throw new Error('Could not read the photo dimensions');
       const regions = regionsToPixels(relativeRegions, width, height);
+      // The vision colour is an estimate; snap each region's ink to the
+      // colour the pixels actually have, or the mask runs weak. Best-effort:
+      // a decode failure keeps the estimated colours.
+      try {
+        const pixels = await photoPixels(videoFileData, mimeType);
+        for (const region of regions) {
+          const refined = refineInkColor(pixels.rgb, pixels.width, pixels.height, region, region.color);
+          if (refined) region.color = refined;
+        }
+      } catch { /* keep the vision estimates */ }
       toolStatus('Recolouring the text…');
       const data = await processMedia('recolor_text', { regions, color: target.hex, width, height }, videoFileData);
       setVideoFileData(data);
