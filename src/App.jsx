@@ -732,6 +732,41 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     e.target.value = '';
   };
 
+  // Paste a copied file (a screenshot, a photo from another app) straight into
+  // the project, through the same import pipeline as the file picker. Text
+  // pastes are never intercepted: when the paste target is a text field, or
+  // the clipboard carries no files, the browser's default paste proceeds
+  // exactly as before. The listener is registered once and calls the latest
+  // handleUpload through a ref, the same pattern as messagesRef below.
+  const handleUploadRef = useRef(handleUpload);
+  handleUploadRef.current = handleUpload;
+  const showLandingRef = useRef(showLanding);
+  showLandingRef.current = showLanding;
+  useEffect(() => {
+    const onPaste = (event) => {
+      if (showLandingRef.current) return;
+      const target = event.target;
+      if (target?.isContentEditable || target?.closest?.('input, textarea, [contenteditable]')) return;
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+      // Chrome fills clipboardData.files; Safari exposes the same files only
+      // as items, so fall back to those when files is empty.
+      let files = Array.from(clipboard.files || []);
+      if (files.length === 0 && clipboard.items) {
+        for (const item of clipboard.items) {
+          if (item.kind !== 'file') continue;
+          const file = item.getAsFile?.();
+          if (file) files.push(file);
+        }
+      }
+      if (files.length === 0) return;
+      event.preventDefault();
+      handleUploadRef.current({ target: { files, value: '' } });
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, []);
+
   const handleSend = async (textOverride = null) => {
     const hasStringOverride = typeof textOverride === 'string';
     const text = (hasStringOverride ? textOverride : chatInput).trim();
