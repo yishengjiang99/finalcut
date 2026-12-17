@@ -1,11 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { promises as fs } from 'fs';
-import os from 'os';
-import path from 'path';
+import { describe, it, expect } from 'vitest';
+import { PassThrough } from 'stream';
 import {
   parseYouTubeVideoId,
   parseFetchRequest,
   parseFfmpegDuration,
+  planAudioFormat,
+  openYouTubeAudioStream,
   fetchYouTubeAudio,
   youtubeAudioErrorBody,
   YouTubeAudioError,
@@ -14,6 +14,20 @@ import {
 
 const ID = 'dQw4w9WgXcQ';
 const WATCH = `https://www.youtube.com/watch?v=${ID}`;
+
+const FORMAT_140 = {
+  format_id: '140', ext: 'm4a', acodec: 'mp4a.40.2', vcodec: 'none', abr: 129.5,
+  protocol: 'https', url: 'https://rr.example.test/140', http_headers: { 'User-Agent': 'UA-TEST' },
+};
+const FORMAT_139 = {
+  format_id: '139', ext: 'm4a', acodec: 'mp4a.40.5', vcodec: 'none', abr: 48.8,
+  protocol: 'https', url: 'https://rr.example.test/139',
+};
+const FORMAT_251 = {
+  format_id: '251', ext: 'webm', acodec: 'opus', vcodec: 'none', abr: 128.9,
+  protocol: 'https', url: 'https://rr.example.test/251',
+};
+const FORMATS = [FORMAT_251, FORMAT_139, FORMAT_140]; // deliberately unordered
 
 describe('parseYouTubeVideoId', () => {
   it('accepts the link shapes users paste', () => {
@@ -67,10 +81,41 @@ describe('parseFfmpegDuration', () => {
   });
 });
 
+describe('planAudioFormat', () => {
+  it('prefers the highest-bitrate audio-only AAC format (stream-copy)', () => {
+    const plan = planAudioFormat({ formats: FORMATS });
+    expect(plan.formatId).toBe('140');
+    expect(plan.copyAudio).toBe(true);
+    expect(plan.url).toBe('https://rr.example.test/140');
+    expect(plan.userAgent).toBe('UA-TEST');
+  });
+
+  it('falls back to transcoding when only Opus exists', () => {
+    const plan = planAudioFormat({ formats: [FORMAT_251] });
+    expect(plan.formatId).toBe('251');
+    expect(plan.copyAudio).toBe(false);
+  });
+
+  it('prefers audio-only over a muxed format even when the muxed one is AAC', () => {
+    const muxed = {
+      format_id: '18', ext: 'mp4', acodec: 'mp4a.40.2', vcodec: 'avc1', abr: 96,
+      protocol: 'https', url: 'https://rr.example.test/18',
+    };
+    const plan = planAudioFormat({ formats: [muxed, FORMAT_251] });
+    expect(plan.formatId).toBe('251');
+  });
+
+  it('returns null when nothing usable exists', () => {
+    expect(planAudioFormat({})).toBeNull();
+    expect(planAudioFormat({ formats: [] })).toBeNull();
+    expect(planAudioFormat({ formats: [{ format_id: 'sb0', acodec: 'none', url: 'https://x' }] })).toBeNull();
+    expect(planAudioFormat({ formats: [{ format_id: '140', acodec: 'mp4a.40.2' }] })).toBeNull(); // no url
+  });
+});
+
 /**
- * Fake process runner for yt-dlp + ffmpeg. Records calls; behavior steered by `opts`:
- * meta (object or function), metaError (stderr text), missingYtDlp, durationInBanner.
- * Writes the files the real tools would produce (download target, converted m4a).
+ * Fake buffered runner for the yt-dlp probe + metadata calls. Behavior steered by
+ * `opts`: meta (object), metaError (stderr text), missingYtDlp.
  */
 function makeRun(opts = {}) {
   const calls = [];
@@ -78,141 +123,231 @@ function makeRun(opts = {}) {
     calls.push({ bin, args });
     const ok = (stdout = '', stderr = '') => ({ stdout, stderr, code: 0, timedOut: false, spawnError: null });
     const fail = (stderr = '', code = 1) => ({ stdout: '', stderr, code, timedOut: false, spawnError: null });
-    if (bin === 'yt-dlp-test') {
-      if (args.includes('--version')) {
-        if (opts.missingYtDlp) return { stdout: '', stderr: '', code: 1, timedOut: false, spawnError: 'ENOENT' };
-        return ok('2026.10.21\n');
-      }
-      if (args.includes('--dump-single-json')) {
-        if (opts.metaError) return fail(opts.metaError);
-        const meta = typeof opts.meta === 'function' ? opts.meta() : (opts.meta ?? { id: ID, title: 'A Song', duration: 192 });
-        return ok(JSON.stringify(meta));
-      }
-      if (args.includes('-o')) {
-        const template = args[args.indexOf('-o') + 1];
-        await fs.writeFile(template.replace('%(ext)s', 'webm'), Buffer.from('fake-source-audio'));
-        return ok('', '[download] 100%');
-      }
+    if (args.includes('--version')) {
+      if (opts.missingYtDlp) return { stdout: '', stderr: '', code: 1, timedOut: false, spawnError: 'ENOENT' };
+      return ok('2026.10.21\n');
     }
-    if (bin === 'ffmpeg-test') {
-      const out = args[args.length - 1];
-      const isConvert = args.includes('-c:a');
-      if (isConvert) {
-        await fs.writeFile(out, Buffer.from('fake-aac-audio'));
-        const banner = opts.durationInBanner === undefined ? 'Duration: 00:03:12.50' : opts.durationInBanner;
-        return ok('', `Input #0, mov,mp4,m4a, from 'source.webm':\n  ${banner}, start: 0.000000, bitrate: 160 kb/s`);
-      }
-      // Probe (`ffmpeg -i file`): exits 1, duration on stderr.
-      return fail('Input #0, mov,mp4,m4a:\n  Duration: 00:03:12.50, start: 0.000000');
+    if (args.includes('--dump-single-json')) {
+      if (opts.metaError) return fail(opts.metaError);
+      const meta = opts.meta ?? { id: ID, title: 'A Song', duration: 192, formats: FORMATS };
+      return ok(JSON.stringify(meta));
     }
     throw new Error(`unexpected run: ${bin} ${args.join(' ')}`);
   };
   return { run, calls };
 }
 
-describe('fetchYouTubeAudio', () => {
-  let cacheDir;
-  beforeEach(async () => {
-    cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'yta-test-'));
+/**
+ * Fake streaming spawn (the ffmpeg side of the pipeline). `behavior`:
+ * chunks (written to stdout on the next tick), code / spawnError (done result),
+ * stderrText, endStdout (default true), hang (never emits, never finishes).
+ */
+function makeSpawn(behavior = {}) {
+  const calls = [];
+  const spawnFn = (bin, args) => {
+    calls.push({ bin, args });
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    let resolveDone;
+    const done = new Promise((resolve) => { resolveDone = resolve; });
+    const handle = {
+      stdin: new PassThrough(),
+      stdout,
+      stderr,
+      stderrText: () => behavior.stderrText || '',
+      done,
+      kill: () => { stdout.destroy(); stderr.destroy(); resolveDone({ code: 1, spawnError: null }); },
+    };
+    if (!behavior.hang) {
+      process.nextTick(() => {
+        for (const chunk of behavior.chunks || []) stdout.write(chunk);
+        if (behavior.endStdout !== false) stdout.end();
+        resolveDone({ code: behavior.code ?? 0, spawnError: behavior.spawnError ?? null });
+      });
+    }
+    return handle;
+  };
+  return { spawn: spawnFn, calls };
+}
+
+const deps = (run, spawn, extra = {}) => ({ run, spawn, bin: 'yt-dlp-test', ffmpegBin: 'ffmpeg-test', ...extra });
+
+async function drain(stream) {
+  const chunks = [];
+  await new Promise((resolve, reject) => {
+    stream.on('data', (c) => chunks.push(c));
+    stream.on('end', resolve);
+    stream.on('error', reject);
   });
-  afterEach(async () => {
-    await fs.rm(cacheDir, { recursive: true, force: true });
+  return Buffer.concat(chunks);
+}
+
+describe('openYouTubeAudioStream', () => {
+  it('streams ffmpeg output for the chosen AAC format with stream-copy', async () => {
+    const { run } = makeRun();
+    const { spawn, calls } = makeSpawn({ chunks: [Buffer.from('frag-1 '), Buffer.from('frag-2')] });
+    const opened = await openYouTubeAudioStream({ url: WATCH }, deps(run, spawn));
+    expect(opened.videoId).toBe(ID);
+    expect(opened.title).toBe('A Song');
+    expect(opened.durationSeconds).toBe(192);
+    expect(calls.length).toBe(1);
+    expect(calls[0].bin).toBe('ffmpeg-test');
+    expect(calls[0].args).toContain('https://rr.example.test/140');
+    expect(calls[0].args).toContain('-user_agent');
+    expect(calls[0].args).toContain('UA-TEST');
+    const copyAt = calls[0].args.indexOf('-c:a');
+    expect(calls[0].args[copyAt + 1]).toBe('copy');
+    expect(calls[0].args).toContain('-frag_duration');
+    expect((await drain(opened.stream)).toString()).toBe('frag-1 frag-2');
   });
 
-  const deps = (run, extra = {}) => ({ run, bin: 'yt-dlp-test', ffmpegBin: 'ffmpeg-test', cacheDir, ...extra });
+  it('transcodes to AAC 192k when the only source is Opus', async () => {
+    const { run } = makeRun({ meta: { id: ID, title: 'Opus Song', duration: 100, formats: [FORMAT_251] } });
+    const { spawn, calls } = makeSpawn({ chunks: [Buffer.from('x')] });
+    const opened = await openYouTubeAudioStream({ url: WATCH }, deps(run, spawn));
+    const codecAt = calls[0].args.indexOf('-c:a');
+    expect(calls[0].args[codecAt + 1]).toBe('aac');
+    expect(calls[0].args).toContain('192k');
+    await drain(opened.stream);
+  });
 
-  it('extracts, converts, caches, then serves repeats from cache', async () => {
-    const { run, calls } = makeRun();
-    const first = await fetchYouTubeAudio({ url: WATCH }, deps(run));
-    expect(first.videoId).toBe(ID);
-    expect(first.title).toBe('A Song');
-    expect(first.durationSeconds).toBe(192);
-    expect(first.cached).toBe(false);
-    expect((await fs.readFile(first.filePath)).toString()).toBe('fake-aac-audio');
-    // yt-dlp: version probe, metadata, download. ffmpeg: one conversion.
-    expect(calls.filter(c => c.bin === 'yt-dlp-test').length).toBe(3);
-    expect(calls.filter(c => c.bin === 'ffmpeg-test').length).toBe(1);
-
-    const second = await fetchYouTubeAudio({ url: `https://youtu.be/${ID}` }, deps(run));
-    expect(second.cached).toBe(true);
-    expect(second.durationSeconds).toBe(192);
-    expect(calls.length).toBe(4); // no further process runs at all
+  it('falls back to the ffmpeg banner duration when metadata has none', async () => {
+    const { run } = makeRun({ meta: { id: ID, title: 'No duration', duration: null, formats: FORMATS } });
+    const { spawn } = makeSpawn({
+      chunks: [Buffer.from('x')],
+      stderrText: "Input #0, mov,mp4,m4a: \n  Duration: 00:03:12.50, start: 0.000000",
+    });
+    const opened = await openYouTubeAudioStream({ url: WATCH }, deps(run, spawn));
+    expect(opened.durationSeconds).toBeCloseTo(192.5);
+    await drain(opened.stream);
   });
 
   it('rejects an invalid link before running anything', async () => {
     const { run, calls } = makeRun();
-    await expect(fetchYouTubeAudio({ url: 'https://example.com/watch?v=' + ID }, deps(run)))
+    const { spawn, calls: spawnCalls } = makeSpawn();
+    await expect(openYouTubeAudioStream({ url: 'https://example.com/watch?v=' + ID }, deps(run, spawn)))
       .rejects.toMatchObject({ code: 'invalid_youtube_url', status: 400 });
     expect(calls).toEqual([]);
+    expect(spawnCalls).toEqual([]);
   });
 
   it('maps a missing yt-dlp binary to 503 youtube_audio_unavailable', async () => {
     const { run, calls } = makeRun({ missingYtDlp: true });
-    await expect(fetchYouTubeAudio({ url: WATCH }, deps(run)))
+    const { spawn, calls: spawnCalls } = makeSpawn();
+    await expect(openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)))
       .rejects.toMatchObject({ code: 'youtube_audio_unavailable', status: 503 });
-    expect(calls.length).toBe(1); // probe only — metadata/download never attempted
+    expect(calls.length).toBe(1); // probe only
+    expect(spawnCalls).toEqual([]);
   });
 
-  it('maps an unavailable video to 404 youtube_video_unavailable', async () => {
+  it('maps an unavailable video to 404 youtube_video_unavailable, before spawning', async () => {
     const { run } = makeRun({ metaError: `ERROR: [youtube] ${ID}: Video unavailable` });
-    await expect(fetchYouTubeAudio({ url: WATCH }, deps(run)))
+    const { spawn, calls: spawnCalls } = makeSpawn();
+    await expect(openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)))
       .rejects.toMatchObject({ code: 'youtube_video_unavailable', status: 404 });
+    expect(spawnCalls).toEqual([]);
   });
 
   it('maps yt-dlp\'s "This video is unavailable" sentence to 404 (production phrasing)', async () => {
-    // Exact stderr yt-dlp 2026.10.21 prints for a removed/private/dead id —
-    // the wording that used to fall through to the generic 502.
     const { run } = makeRun({ metaError: `ERROR: [youtube] ${ID}: This video is unavailable` });
-    await expect(fetchYouTubeAudio({ url: WATCH }, deps(run)))
+    const { spawn } = makeSpawn();
+    await expect(openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)))
       .rejects.toMatchObject({ code: 'youtube_video_unavailable', status: 404 });
   });
 
   it('maps a private video to 404 youtube_video_unavailable', async () => {
     const { run } = makeRun({ metaError: `ERROR: [youtube] ${ID}: This video is private` });
-    await expect(fetchYouTubeAudio({ url: WATCH }, deps(run)))
+    const { spawn } = makeSpawn();
+    await expect(openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)))
       .rejects.toMatchObject({ code: 'youtube_video_unavailable', status: 404 });
   });
 
   it('names the sign-in check when YouTube refuses server downloads', async () => {
     const { run } = makeRun({ metaError: `ERROR: [youtube] ${ID}: Sign in to confirm you're not a bot. This helps protect our community.` });
-    const err = await fetchYouTubeAudio({ url: WATCH }, deps(run)).catch(e => e);
+    const { spawn, calls: spawnCalls } = makeSpawn();
+    const err = await openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)).catch(e => e);
     expect(err).toMatchObject({ code: 'youtube_fetch_failed', status: 502 });
     expect(err.message).toMatch(/sign-in check/);
+    expect(spawnCalls).toEqual([]);
   });
 
   it('maps other yt-dlp failures to 502 youtube_fetch_failed', async () => {
     const { run } = makeRun({ metaError: 'ERROR: Unable to download webpage: HTTP Error 503' });
-    await expect(fetchYouTubeAudio({ url: WATCH }, deps(run)))
+    const { spawn } = makeSpawn();
+    await expect(openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)))
       .rejects.toMatchObject({ code: 'youtube_fetch_failed', status: 502 });
   });
 
-  it('enforces the 10-minute cap from metadata, before downloading', async () => {
-    const { run, calls } = makeRun({ meta: { id: ID, title: 'Long mix', duration: YOUTUBE_AUDIO_MAX_SECONDS + 1 } });
-    const err = await fetchYouTubeAudio({ url: WATCH }, deps(run)).catch(e => e);
+  it('enforces the 10-minute cap from metadata, before spawning', async () => {
+    const { run } = makeRun({ meta: { id: ID, title: 'Long mix', duration: YOUTUBE_AUDIO_MAX_SECONDS + 1, formats: FORMATS } });
+    const { spawn, calls: spawnCalls } = makeSpawn();
+    const err = await openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)).catch(e => e);
     expect(err).toMatchObject({ code: 'youtube_audio_too_long', status: 422 });
     expect(err.extra).toEqual({ durationSeconds: YOUTUBE_AUDIO_MAX_SECONDS + 1, maxDurationSeconds: YOUTUBE_AUDIO_MAX_SECONDS });
-    expect(calls.some(c => c.args.includes('-o'))).toBe(false);
+    expect(spawnCalls).toEqual([]);
   });
 
   it('rejects live streams', async () => {
-    const { run } = makeRun({ meta: { id: ID, title: 'Live', duration: null, is_live: true } });
-    await expect(fetchYouTubeAudio({ url: WATCH }, deps(run)))
+    const { run } = makeRun({ meta: { id: ID, title: 'Live', duration: null, is_live: true, formats: FORMATS } });
+    const { spawn } = makeSpawn();
+    await expect(openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)))
       .rejects.toMatchObject({ code: 'youtube_live_not_supported', status: 422 });
   });
 
-  it('falls back to the ffmpeg banner duration when metadata has none', async () => {
-    const { run } = makeRun({ meta: { id: ID, title: 'No duration', duration: null } });
-    const result = await fetchYouTubeAudio({ url: WATCH }, deps(run));
-    expect(result.durationSeconds).toBeCloseTo(192.5);
+  it('fails with 502 when ffmpeg dies before the first byte (no fake 200)', async () => {
+    const { run } = makeRun();
+    const { spawn } = makeSpawn({ chunks: [], code: 1, stderrText: 'HTTP error 403 Forbidden' });
+    await expect(openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)))
+      .rejects.toMatchObject({ code: 'youtube_fetch_failed', status: 502 });
   });
 
-  it('re-extracts once the cache entry is older than the TTL', async () => {
-    const { run, calls } = makeRun();
-    const t0 = Date.now();
-    await fetchYouTubeAudio({ url: WATCH }, deps(run, { ttlMs: 1000, now: () => t0 }));
-    const later = await fetchYouTubeAudio({ url: WATCH }, deps(run, { ttlMs: 1000, now: () => t0 + 60_000 }));
-    expect(later.cached).toBe(false);
-    expect(calls.filter(c => c.args.includes('-o')).length).toBe(2);
+  it('fails with 503 when ffmpeg cannot be spawned', async () => {
+    const { run } = makeRun();
+    const { spawn } = makeSpawn({ chunks: [], code: 1, spawnError: 'ENOENT' });
+    await expect(openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)))
+      .rejects.toMatchObject({ code: 'youtube_audio_unavailable', status: 503 });
+  });
+
+  it('fails with 502 when ffmpeg produces no output at all', async () => {
+    const { run } = makeRun();
+    const { spawn } = makeSpawn({ chunks: [], code: 0 });
+    await expect(openYouTubeAudioStream({ url: WATCH }, deps(run, spawn)))
+      .rejects.toMatchObject({ code: 'youtube_fetch_failed', status: 502 });
+  });
+
+  it('times out when no first byte arrives', async () => {
+    const { run } = makeRun();
+    const { spawn } = makeSpawn({ hang: true });
+    const err = await openYouTubeAudioStream({ url: WATCH }, deps(run, spawn, { firstByteTimeoutMs: 25, streamTimeoutMs: 1000 })).catch(e => e);
+    expect(err).toMatchObject({ code: 'youtube_fetch_failed', status: 502 });
+    expect(err.message).toMatch(/timed out/);
+  });
+
+  it('destroys the stream when ffmpeg fails after the first byte', async () => {
+    const { run } = makeRun();
+    const { spawn } = makeSpawn({ chunks: [Buffer.from('partial')], code: 1, endStdout: false });
+    const opened = await openYouTubeAudioStream({ url: WATCH }, deps(run, spawn));
+    await expect(drain(opened.stream)).rejects.toThrow(/ffmpeg exited/);
+  });
+});
+
+describe('fetchYouTubeAudio', () => {
+  it('drains the stream and reports the byte count', async () => {
+    const { run } = makeRun();
+    const { spawn } = makeSpawn({ chunks: [Buffer.from('abcd'), Buffer.from('ef')] });
+    const result = await fetchYouTubeAudio({ url: WATCH }, deps(run, spawn));
+    expect(result).toMatchObject({ videoId: ID, title: 'A Song', durationSeconds: 192, cached: false, bytes: 6 });
+  });
+
+  it('rejects the way the eval harness stub expects for a dead video', async () => {
+    // Mirrors evals/executor.mjs stubUnavailableYouTube: a run that answers the
+    // version probe and then fails with "Video unavailable".
+    const run = async (_bin, args) => {
+      if (args.includes('--version')) return { code: 0, stdout: '2026.10.21\n', stderr: '', timedOut: false, spawnError: null };
+      return { code: 1, stdout: '', stderr: `ERROR: [youtube] ${ID}: Video unavailable\n`, timedOut: false, spawnError: null };
+    };
+    await expect(fetchYouTubeAudio({ url: WATCH }, { run, bin: 'yt-dlp' }))
+      .rejects.toMatchObject({ code: 'youtube_video_unavailable', status: 404 });
   });
 });
 

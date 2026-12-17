@@ -23,6 +23,7 @@ import { IOS_TIMELINE_TOOLS } from './iosTimelineTools.js';
 import { IOS_SPEECH_TOOLS } from './iosSpeechTools.js';
 import { IOS_VISION_TOOLS } from './iosVisionTools.js';
 import { IOS_HEAVY_EDIT_TOOLS } from './iosHeavyEdits.js';
+import { BEAT_SYNC_TOOLS } from './beatSyncTool.js';
 import { runFilterGraphToolDefinition } from '../runFilterGraph.js';
 import { offeredToolsFor } from './toolsSchema.js';
 
@@ -37,7 +38,7 @@ export const FALLBACK_BUILD = 10;
 export const MEDIA = Object.freeze(['video', 'photo']);
 
 /** Every tool name a pill may list: src/tools.js plus the iOS-only grouped and timeline tools (gated separately). */
-export const KNOWN_TOOL_NAMES = Object.freeze(new Set([...tools, ...IOS_LEGACY_EFFECT_TOOLS, ...IOS_GROUPED_TOOLS, ...IOS_VISION_TOOLS, ...IOS_TIMELINE_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, runFilterGraphToolDefinition].map(t => t.function.name)));
+export const KNOWN_TOOL_NAMES = Object.freeze(new Set([...tools, ...IOS_LEGACY_EFFECT_TOOLS, ...IOS_GROUPED_TOOLS, ...IOS_VISION_TOOLS, ...IOS_TIMELINE_TOOLS, ...BEAT_SYNC_TOOLS, ...IOS_SPEECH_TOOLS, ...IOS_HEAVY_EDIT_TOOLS, runFilterGraphToolDefinition].map(t => t.function.name)));
 
 const nonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
 const isBuildBound = (v) => v === undefined || (Number.isSafeInteger(v) && v >= 0);

@@ -52,8 +52,8 @@ describe('level_horizon definition', () => {
 
 describe('level_horizon build gate', () => {
   it('gates at VISION_TOOLS_MIN_BUILD and not one build earlier', () => {
-    // Run 71 is in progress from ae58a4c and does not contain this executor.
-    expect(VISION_TOOLS_MIN_BUILD).toBe(72);
+    // Run 72 is in progress from e0ad446 and does not contain this executor.
+    expect(VISION_TOOLS_MIN_BUILD).toBe(73);
     expect(IOS_TOOL_ALLOWLIST.level_horizon).toBe(VISION_TOOLS_MIN_BUILD);
     expect(isToolAllowedForIosBuild(LEVEL_HORIZON_TOOL_NAME, VISION_TOOLS_MIN_BUILD - 1)).toBe(false);
     expect(isToolAllowedForIosBuild(LEVEL_HORIZON_TOOL_NAME, VISION_TOOLS_MIN_BUILD)).toBe(true);

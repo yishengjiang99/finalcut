@@ -122,12 +122,20 @@ export { REFRAME_MIN_BUILD };
 /**
  * First FinalCap-iOS build whose chat executor runs level_horizon
  * (VNDetectHorizonRequest → one CIStraightenFilter; iosVisionTools.js).
- * ios-testflight run 71 is in progress from ae58a4c
- * (https://github.com/yishengjiang99/finalcut/actions/runs/49941283551),
- * which does not contain this executor. The first build that can is 72.
- * If build 72 ships without it, bump this.
+ * ios-testflight run 72 is in progress from e0ad446
+ * (https://github.com/yishengjiang99/finalcut/actions/runs/49947982805),
+ * which does not contain this executor. The first build that can is 73.
+ * If build 73 ships without it, bump this.
  */
-export const VISION_TOOLS_MIN_BUILD = 72;
+export const VISION_TOOLS_MIN_BUILD = 73;
+
+/**
+ * First FinalCap-iOS build whose chat snaps clip cuts and transitions to the
+ * music (`sync_cuts_to_beats`). Detection runs on device with Accelerate.
+ * TestFlight builds 67 through 71 launched without this executor. Run 71 is
+ * queued from main ae58a4c. The executor first ships in build 72.
+ */
+export const BEAT_SYNC_MIN_BUILD = 72;
 
 /**
  * First FinalCap-iOS build whose chat executor runs make_highlight_reel:
@@ -266,6 +274,8 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   search_media: MEDIA_ANALYSIS_MIN_BUILD,
   // On-device horizon straighten (iosVisionTools.js). Not offered on web.
   level_horizon: VISION_TOOLS_MIN_BUILD,
+  // Snap video cuts and transitions onto the music. See beatSyncTool.js.
+  sync_cuts_to_beats: BEAT_SYNC_MIN_BUILD,
   make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
   // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
   [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,

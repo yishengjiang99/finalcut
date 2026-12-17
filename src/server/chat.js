@@ -32,6 +32,8 @@ import {
   argumentRetryMessage,
   missingCompoundEdits,
   completionCheckMessage,
+  repeatedFailedCalls,
+  repeatedCallMessage,
   validateMedia,
   validateClips,
   clipsContextText,
@@ -56,6 +58,7 @@ import { filterToolsForUserAgent, CAPTION_OVERLAY_MIN_BUILD, EFFECT_REGISTRY_MIN
 import { IOS_CAPTION_OVERLAY_GUIDANCE } from './iosCaptionTools.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
+import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
 import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
 import { EDIT_RECIPE_GUIDANCE, EDIT_RECIPE_TOOL_NAME } from './editRecipeTools.js';
@@ -242,6 +245,10 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     fallbackGuidance,
     effectIndex ? EFFECT_INDEX_PROMPT : '',
     effectIndex ? EFFECT_PARAMS_PROMPT : '',
+    fallbackGuidance ? 'Looks the effect index does not list, such as vignette, blur, sharpen or reverse, are still available through run_ffmpeg (vignette: ffmpeg -i input -vf vignette -c:a copy output.mp4). Do not tell the user they are unsupported.' : '',
+    'To mute or change the volume of only part of the clip, use apply_effect with effect "volume" (volume 0 to mute) and range { start, end } in seconds of the current timeline. ' +
+    'After a speed change, timestamps from the original request move: a moment at T seconds is at T / speed afterwards, so scale ranges given before the speed change.',
+    'If an edit request leaves out something it needs, such as "shorten the video" or "trim it" without a length or times, do not guess a value: ask the user how much or which part, with a question, and make no edit.',
     'When a request needs several edits, emit one tool call per edit, in the order they should be applied. ' +
     'The calls run sequentially and each one operates on the output of the one before it, so work out the arguments of later calls ' +
     'from the result you expect from earlier ones: after a crop to 800x600 the frame is 800x600 and later coordinates are relative to it; ' +
@@ -575,6 +582,9 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   if (offeredTools.some(t => t.function.name === ANALYZE_MEDIA_TOOL_NAME)) {
     contextLines.push(MEDIA_ANALYSIS_GUIDANCE);
   }
+  if (offeredTools.some(t => t.function.name === SYNC_CUTS_TO_BEATS_TOOL_NAME)) {
+    contextLines.push(BEAT_SYNC_GUIDANCE);
+  }
   if (offeredTools.some(t => t.function.name === HIGHLIGHT_REEL_TOOL_NAME)) {
     contextLines.push(HIGHLIGHT_REEL_GUIDANCE);
   }
@@ -630,6 +640,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   let usageTotals = null;
   let argumentRetryAsked = false;
   let completionCheckAsked = false;
+  let repeatedCallAsked = false;
   for (let lookups = 0; ; lookups += 1) {
     requestBody.messages = modelMessages;
     let response;
@@ -703,6 +714,15 @@ export async function handleClientExecution(req, res, userId, profile = null) {
         continue;
       }
     }
+    // An identical call that already failed this turn is not sent to the device again.
+    if (modelToolCalls.length && !repeatedCallAsked) {
+      const repeated = repeatedFailedCalls(conversation, modelToolCalls);
+      if (repeated.length === modelToolCalls.length) {
+        repeatedCallAsked = true;
+        modelMessages.push({ role: 'system', content: repeatedCallMessage(repeated) });
+        continue;
+      }
+    }
     const lookupCalls = modelToolCalls.filter(call => Object.hasOwn(serverTools, call.function.name));
     if (!lookupCalls.length) break;
     if (lookups >= MAX_SERVER_LOOKUPS) {
@@ -771,12 +791,16 @@ export async function handleClientExecution(req, res, userId, profile = null) {
         error = validatePlanStructure(call.arguments, {
           surface: iosInfo.isFinalCapIos ? 'ios' : 'web',
           knownTools,
-          checkStepArguments: (tool, args) => (
-            IOS_TIMELINE_TOOL_NAMES.includes(tool)
-              ? validateTimelineToolArguments(tool, args, 0, { allowStepRefs: true })
-              : null
-          ),
+          checkStepArguments: (tool, args) => {
+            if (IOS_TIMELINE_TOOL_NAMES.includes(tool)) {
+              return validateTimelineToolArguments(tool, args, 0, { allowStepRefs: true });
+            }
+            if (tool === SYNC_CUTS_TO_BEATS_TOOL_NAME) return validateBeatSyncArguments(args, { allowStepRefs: true });
+            return null;
+          },
         });
+      } else if (call.name === SYNC_CUTS_TO_BEATS_TOOL_NAME) {
+        error = validateBeatSyncArguments(call.arguments);
       } else if (IOS_TIMELINE_TOOL_NAMES.includes(call.name)) {
         error = call.name === 'batch_timeline_edits'
           ? validateBatchOperations(call.arguments)

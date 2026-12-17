@@ -2107,6 +2107,7 @@ final class EditorViewModel: ObservableObject {
             "level_horizon": "Straighten",
             "generate_captions": "Captions", "style_captions": "Caption style", "clear_captions": "Remove captions",
             "stabilize_video": "Stabilize", "remove_silences": "Remove silences",
+            "sync_cuts_to_beats": "Cut to the beat",
             "reframe_video": "Reframe",
             "convert_video_format": "Format", "convert_image_format": "Format",
         ]

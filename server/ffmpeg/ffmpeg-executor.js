@@ -1,5 +1,5 @@
 // Safe FFmpeg execution: no shell, bounded time/output, args pre-validated by the commander.
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 
 export const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_BUFFER = 10 * 1024 * 1024;
@@ -24,6 +24,38 @@ export function runProcess(bin, args, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
       });
     });
   });
+}
+
+/**
+ * Streaming runner for pipe-shaped pipelines: spawns without a shell and returns
+ * { stdin, stdout, stderr, stderrText(), done, kill() }. `done` resolves
+ * { code, spawnError } when the process closes (never rejects); stderr is kept
+ * as a bounded tail for failure classification. The caller owns the streams:
+ * attach 'error' handlers and kill() on abandon, or the child leaks.
+ */
+export function spawnProcess(bin, args) {
+  const child = spawn(bin, args, { windowsHide: true });
+  let stderrTail = '';
+  child.stderr?.on('data', (chunk) => {
+    stderrTail = (stderrTail + chunk.toString()).slice(-MAX_TAIL * 2);
+  });
+  let spawnError = null;
+  const done = new Promise((resolve) => {
+    child.on('error', (error) => {
+      spawnError = error && typeof error.code === 'string' ? error.code : 'SPAWN_ERROR';
+    });
+    child.on('close', (code) => {
+      resolve({ code: typeof code === 'number' ? code : 1, spawnError });
+    });
+  });
+  return {
+    stdin: child.stdin,
+    stdout: child.stdout,
+    stderr: child.stderr,
+    stderrText: () => stderrTail,
+    done,
+    kill: () => { try { child.kill('SIGKILL'); } catch { /* already gone */ } },
+  };
 }
 
 /**

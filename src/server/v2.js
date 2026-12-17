@@ -282,7 +282,8 @@ const WEB_FALLBACK_GUIDANCE =
   `then ${RUN_FFMPEG_TOOL_NAME} with the command. One empty search is not an answer: try FFmpeg's own terms before deciding. ` +
   'The help comes from the server\'s FFmpeg, which is a different version and build from the browser\'s 5.1 core: it can name filters, encoders or options the browser cannot run. ' +
   'If the command fails on an unknown filter, encoder or option, use an older or simpler equivalent. ' +
-  'Never answer that an edit is unsupported before those searches show FFmpeg cannot do it here.';
+  'Never answer that an edit is unsupported before those searches show FFmpeg cannot do it here. ' +
+  'A vignette is supported: run_ffmpeg with ffmpeg -i input -vf vignette -c:a copy output.mp4 (a smaller angle, e.g. vignette=PI/5, is lighter). Blur, sharpen and reverse are supported the same way.';
 
 // The browser engine letterboxes or crops resize_video_preset (src/toolFunctions.js) and knows the
 // Instagram feed shape. Only the web profile is offered these, so iOS builds keep their exact schema.
@@ -367,7 +368,9 @@ export const applyEditsToolDefinition = {
           maxItems: 8,
           description: 'Ordered edits. Each is { op, ...the same arguments as the single tool of that name }. ' +
             'For an aspect-ratio change use { op: "resize_video", preset: "9:16"|"4:5"|"16:9"|"1:1"|"2:3"|"3:2", fit: "pad"|"crop" } (pad = letterbox, default). ' +
-            'Examples: { op: "apply_color_filter", filter: "black_and_white" }, { op: "adjust_saturation", saturation: 1.4 }, { op: "crop_video", width: 720, height: 720, x: 0, y: 0 }, { op: "rotate_video", angle: 90 }.',
+            'Examples: { op: "apply_color_filter", filter: "black_and_white" }, { op: "adjust_saturation", saturation: 1.4 }, { op: "crop_video", width: 720, height: 720, x: 0, y: 0 }, { op: "rotate_video", angle: 90 }. ' +
+            'crop_video size goes ONLY in width and height (never brightness, contrast or saturation, which are color settings). To crop to a square after rotating, use width and height equal to the shorter side, e.g. { op: "crop_video", width: 720, height: 720 }. ' +
+            'A vignette is not an apply_edits op: add it with run_ffmpeg, e.g. ffmpeg -i input -vf vignette -c:a copy output.mp4.',
           items: {
             type: 'object',
             properties: {

@@ -665,8 +665,29 @@ async function applySpeed(session, args) {
       if (clip) clip.speed = (clip.speed || 1) * speed;
     }
     await rerender(session, ids);
+    // Bake the speed change, like the web client does (adjust_speed replaces the clip
+    // bytes). Later ranges are then in the timeline the user sees now.
+    for (const id of ids) {
+      const clip = session.clips.find(item => item.id === id);
+      if (!clip || !clip.speed || clip.speed === 1) continue;
+      const baked = path.join(session.dir, id + '-baked-r' + (session.revision + 1) + '.mp4');
+      await renderState({
+        sourcePath: clip.sourcePath, effects: clipEffects(session, id), overlays: [],
+        outputPath: baked, fontFile: session.font, clipId: id, speed: clip.speed,
+      });
+      clip.sourcePath = baked;
+      clip.speed = 1;
+      const ledger = clipLedger(session, id);
+      // Baked entries stay visible to the checks but must not render again. Audio
+      // effects ignore `filter`, so drop them: their sound is already in the file.
+      if (ledger) ledger.effects = ledger.effects
+        .filter(e => !['volume', 'fade', 'normalize', 'dynamic_normalize'].includes(e.effect))
+        .map(e => ({ ...e, range: null, filter: 'null', baked: true }));
+    }
+    await rerender(session, ids);
     bump(session);
-    return ok('Speed set to ' + speed + 'x. Duration is now ' + Math.round(openClip(session).duration * 10) / 10 + 's.', await probeMessage(openClip(session).renderedPath));
+    const f = x => Math.round(x * 10) / 10;
+    return ok('Speed set to ' + speed + 'x. Duration is now ' + f(openClip(session).duration) + 's. Times shift with the speed: a moment at T seconds before is now at ' + f(1 / speed) + ' * T seconds. Ranges on later edits (range.start/range.end) are in the current timeline, so multiply timestamps from the original request by ' + f(1 / speed) + ' (divide by the speed ' + speed + '). A phrase like "the first 2 seconds" or "the last 3 seconds" means that span of the current timeline, so do not scale it.', await probeMessage(openClip(session).renderedPath));
   } catch (error) {
     restore(session, snap);
     return fail('edit_failed', error.message);
@@ -719,7 +740,10 @@ async function applyGeometry(session, name, args) {
   let geometry;
   if (name === 'crop_video') {
     const w = num(args.width, NaN); const h = num(args.height, NaN);
-    if (!(w > 0 && h > 0)) return fail('invalid_arguments', 'crop needs width and height');
+    if (!(w > 0 && h > 0)) {
+      const got = Object.keys(args).filter(k => !['target', 'range', 'clipId'].includes(k));
+      return fail('invalid_arguments', 'crop_video needs width and height in pixels (x and y optional). crop_video takes only: width, height, x, y. Got: ' + (got.join(', ') || 'nothing') + '. Example: { op: "crop_video", width: 720, height: 720, x: 0, y: 280 }. For a square or other aspect ratio, resize_video with preset "1:1" and fit "crop" also works.');
+    }
     geometry = 'crop=' + w + ':' + h + ':' + num(args.x, 0) + ':' + num(args.y, 0);
   } else if (name === 'resize_video') {
     const w = num(args.width, -1); const h = num(args.height, -1);
