@@ -1,4 +1,4 @@
-# Product Page Optimization test: "testone" — FinalCap
+# Product Page Optimization test: "Header & Screenshots Refresh — Dec 2026" — FinalCap
 
 Log for the App Store Connect Product Page Optimization (PPO) test and its
 creatives. Files for Treatment A live in `testone-treatment-a/` next to this
@@ -10,10 +10,10 @@ document.
 |---|---|
 | Platform | App Store Connect, Product Page Optimization |
 | App | FinalCap - AI Video Editor (bundle `com.ragnus.w2`, Apple ID `6815060815`) |
-| Test name | testone |
+| Test name | Header & Screenshots Refresh — Dec 2026 (created as "testone"; renamed 2026-12-18) |
 | Locale | en-US |
 | Traffic | 50% Treatment A / 50% original product page |
-| Status | Draft (creatives prepared 2026-12-18; not yet uploaded, test not started) |
+| Status | Waiting for Review (submitted to App Review 2026-12-18; test not yet running) |
 | Treatments | Original (control) vs Treatment A |
 
 ## Hypothesis
@@ -94,11 +94,41 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   7. "Color looks on command"
 - iPad 13" screenshots: 5, same designs minus the timeline and captions frames.
 
+## App Store Connect setup — 2026-12-18
+
+- **Renamed.** The test was renamed in App Store Connect from "testone" to
+  "Header & Screenshots Refresh — Dec 2026". The test was still in Draft at
+  the time; the rename changed nothing else (50% traffic, en-US).
+- **Treatment A populated.**
+  - Header asset: `header-5244x2950.png` (1 of 1).
+  - Search Results asset: `search-results-3840x2560.png` (1 of 1).
+  - iPhone screenshots: the seven Treatment A frames uploaded to the 6.9"
+    set ("iPhone with Dynamic Island (large display)") in this order:
+    01 chat-the-edit, 02 captions, 03 see-it-first, 04 add-a-title,
+    05 color-on-command, 06 save-to-photos, 07 timeline. The inherited
+    originals were removed from Treatment A first. The Original product
+    page was not touched, and the iPad set was left as-is.
+  - Size-class finding: the test page's "medium display" screenshot set is
+    the 6.1"/6.3" class and rejects 1320 × 2868 files; the 6.9" files
+    belong in the "large display" set.
+  - Screenshot 06 was uploaded as built (real editor capture); no real
+    export-sheet capture was taken beforehand.
+- **Preview verified.** The header renders "Edit videos by chatting"; the
+  search asset renders "FinalCap / Edit videos by chatting / No upload to
+  edit".
+- **Submitted for review.** Start Test required App Review. Submitted
+  2026-12-18 ~10:20 AM PT as a NEW submission (not attached to the older
+  Oct 25 / Sep 30 draft submissions). Apple: "1 Item Submitted"; review
+  can take up to 48 hours. Test status: Waiting for Review (not yet
+  running).
+
 ## Results
 
 | Field | Value |
 |---|---|
-| Start date | (not started) |
+| Submitted | 2026-12-18 ~10:20 AM PT (new App Review submission) |
+| Status | Waiting for Review |
+| Start date | (pending approval) |
 | End date | |
 | Impressions (original / Treatment A) | |
 | Conversion rate (original / Treatment A) | |
@@ -109,3 +139,8 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
 
 - 2026-12-18: Treatment A creatives built and logged here. Nothing uploaded
   to App Store Connect; the test remains in Draft.
+- 2026-12-18: Test renamed to "Header & Screenshots Refresh — Dec 2026";
+  Treatment A populated in App Store Connect (header, search-results asset,
+  seven iPhone screenshots); preview verified; Start Test submitted to App
+  Review as a new submission. Status: Waiting for Review. See "App Store
+  Connect setup — 2026-12-18" above.
