@@ -2011,9 +2011,13 @@ body {
 }
 .rc-overlay .rc-edit { cursor: pointer; font-family: inherit; }
 
-/* ---------- mobile: header scrolls away with the chat log (composer stays fixed) ---------- */
+/* ---------- mobile: the page scrolls with the chat log, but the header sticks ----------
+   The header carries the only Export button, and the caption card tells people to
+   "Press Export" — if the header scrolls away, that button is unreachable mid-chat.
+   So on mobile the topbar is sticky (composer stays fixed at the bottom as before). */
 @media (max-width: 760px) {
   .fc.editor { overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .fc.editor .topbar { position: sticky; top: 0; }
   .fc.editor .layout, .fc.editor .main { flex: 1 0 auto; min-height: auto; }
   .fc.editor .chat, .fc.editor .view { flex: 1 0 auto; min-height: auto; overflow: visible; }
 }
