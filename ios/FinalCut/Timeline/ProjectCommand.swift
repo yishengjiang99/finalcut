@@ -541,14 +541,18 @@ enum ProjectCommandExecutor {
         case .project:
             if p.videoClips.isEmpty && p.audioTracks.allSatisfy(\.clips.isEmpty) { throw bad("invalid_arguments") }
             for index in p.videoClips.indices { try applyNamedToVideo(&p.videoClips[index], request) }
-            if request.audio != nil {
+            // A project-wide VOLUME change is the camera audio's gain — that is
+            // what "mute audio" / "set the volume" mean with no track named,
+            // and it is how the legacy composer already treats a .volume op.
+            // Sweeping it across independent audio tracks zeroes a soundtrack
+            // bed's clip AND track gains, and the zeroed track gain outlives
+            // every clip inserted into that track afterwards, so re-adding
+            // the soundtrack stays silent. Audio tracks have their own
+            // volume/mute commands; fades still apply project-wide.
+            if request.audio != nil, request.effectID != "volume" {
                 for track in p.audioTracks.indices {
                     for clip in p.audioTracks[track].clips.indices {
                         try applyNamedAudio(&p.audioTracks[track].clips[clip], request)
-                    }
-                    if case .volume(let gain) = request.audio {
-                        guard (0...4).contains(gain) else { throw bad("gain 0-4") }
-                        p.audioTracks[track].gain = gain
                     }
                 }
             }
