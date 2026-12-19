@@ -77,13 +77,17 @@ describe('chat tells the model generated music is add_soundtrack (the GBK compos
     return res.json();
   }
 
+  // A neutral prompt: generated-music requests no longer reach the model at
+  // all (the deterministic pre-route answers them, see
+  // soundtrack-preroute.test.js); the guidance assertions below are about
+  // what the model is told when it does get a turn.
   const body = {
     execution: 'client',
     media: { type: 'video', duration: 11.4 },
-    messages: [{ role: 'user', content: 'Use gbk composer' }],
+    messages: [{ role: 'user', content: 'hello' }],
   };
 
-  it('build 66 (the live App Store build) gets the tool and the guidance', async () => {
+  it('build 66 (a correctly-reporting build) gets the tool and the guidance', async () => {
     await post(body, ios(66));
     const call = xaiCalls.at(-1);
     expect(names(call.tools)).toContain(ADD_SOUNDTRACK_TOOL_NAME);

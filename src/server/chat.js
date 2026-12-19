@@ -60,6 +60,7 @@ import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
 import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
 import { ADD_SOUNDTRACK_TOOL_NAME, SOUNDTRACK_GUIDANCE } from './soundtrackTool.js';
+import { soundtrackPreroute } from './soundtrackIntent.js';
 import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
 import { EDIT_RECIPE_GUIDANCE, EDIT_RECIPE_TOOL_NAME } from './editRecipeTools.js';
@@ -531,6 +532,51 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   const stillVideoFromPhotos = supportsStillVideoFromPhotos(userAgent);
   const offeredTools = (profile?.tools || offeredToolsFor)({ userAgent, mediaType: media?.type })
     .filter(t => !skippedTools.includes(t.function.name) && !unsupportedTools.includes(t.function.name));
+  // Deterministic generated-music route (iOS contract only, never the web
+  // profile): when the turn-opening message unambiguously asks for generated
+  // music, issue the add_soundtrack call directly instead of asking the
+  // model. The per-build allowlist withholds add_soundtrack from clients
+  // whose reported build predates ADD_SOUNDTRACK_MIN_BUILD — including the
+  // shipped app, whose CFBundleVersion is the Xcode project's static version
+  // rather than the TestFlight run number — so for those clients the model
+  // has no music tool to choose and refuses, however the guidance reads. The
+  // matcher (soundtrackIntent.js) is narrow: YouTube and existing-asset
+  // requests are never routed here, and a device that answers the call with
+  // unknown/unsupported disarms the route for the conversation.
+  if (!profile && !roundCapReached) {
+    const prerouteArgs = soundtrackPreroute({ text: latestUserText, media, conversation });
+    if (prerouteArgs) {
+      const callId = `call_preroute_${createHash('sha256')
+        .update(`${userId ?? 'anon'}\n${conversation.length}\n${latestUserText}`)
+        .digest('hex').slice(0, 24)}`;
+      const assistantMessage = {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{
+          id: callId,
+          type: 'function',
+          function: { name: ADD_SOUNDTRACK_TOOL_NAME, arguments: JSON.stringify(prerouteArgs) },
+        }],
+      };
+      const turnToken = issueTurnToken({
+        userId,
+        turnId: turnIdFor(conversation),
+        toolCallIds: [callId],
+      });
+      console.log('[chat] soundtrack pre-route', JSON.stringify({ userId, args: prerouteArgs }));
+      return res.json({
+        schemaVersion: CLIENT_SCHEMA_VERSION,
+        status: 'tool_calls',
+        toolCalls: toClientToolCalls(assistantMessage.tool_calls),
+        messages: [...conversation, assistantMessage],
+        round: rounds + 1,
+        maxRounds: MAX_TOOL_ROUNDS,
+        thumbnailsSentAsImages: thumbnailsAsImages,
+        ...(project ? { project: { projectId: project.projectId, ...(project.revision !== undefined ? { revision: project.revision } : {}) } } : {}),
+        ...(turnToken ? { turnToken } : {}),
+      });
+    }
+  }
   // Prompt-cache shape: the system message (below) carries only lines that are stable
   // for the whole conversation, so the [system, ...history] prefix stays byte-identical
   // as the history grows and xAI can serve it from its prompt cache. Everything derived

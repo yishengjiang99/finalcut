@@ -28,7 +28,8 @@
    "failureClass": "wrong_tool",
    "id": "no_discover_detour",
    "tools": [
-    "run_filter_graph"
+    "run_filter_graph",
+    "ffmpeg_cli"
    ],
    "type": "trace_call"
   },
@@ -41,13 +42,13 @@
  ],
  "fixture": "clip3",
  "id": "gbk-composer-ios",
- "iosBuild": 66,
+ "iosBuild": 14,
  "order": 133,
  "prompt": "Use gbk composer",
  "selectedClipId": "clip",
  "source": {
   "group": "soundtrack_gbk_routing",
-  "origin": "Live failure 2026-12-18 (prod chat_interactions user 7, ids 1319-1327): on iOS 1.6 build 66 the user asked six times for generated music — 'Remove original audio, compose new epic sound clip with orchestral instruments to fit the track', 'Use gbk composer' x2, and the app's own Add-music chip prompt x3 — and add_soundtrack was never called. The model did not know 'gbk composer' names the add_soundtrack integration (nothing in the prompt stack said so) and detoured into run_filter_graph discovery, concluding from FFmpeg's synthesis filters that music generation is impossible. Reproduced against production before the fix: 'Use gbk composer' in a fresh conversation returned a clarification question with zero tool calls (3/3), while the chip prompt called add_soundtrack (4/4 fresh). The fix is SOUNDTRACK_GUIDANCE in the client-execution system prompt (src/server/chat.js + src/server/soundtrackTool.js), emitted whenever add_soundtrack is offered. Passing means: add_soundtrack is called for the user's exact words and the generated track ends up attached as a music track. Live grading: evals/batch5-live-e2e.mjs drives production /api/chat as FinalCap-iOS/66 and executes add_soundtrack with the real client semantics (POST /api/soundtrack/generate + the wasm mux argv), so the generated GBK audio itself is graded; the in-process harness (evals/task-runner.mjs) grades the same checks with its deterministic stand-in."
+  "origin": "Live failure 2026-12-18 (prod chat_interactions user 7, ids 1319-1327): on iOS 1.6 build 66 the user asked six times for generated music — 'Remove original audio, compose new epic sound clip with orchestral instruments to fit the track', 'Use gbk composer' x2, and the app's own Add-music chip prompt x3 — and add_soundtrack was never called. The model did not know 'gbk composer' names the add_soundtrack integration (nothing in the prompt stack said so) and detoured into run_filter_graph discovery, concluding from FFmpeg's synthesis filters that music generation is impossible. Reproduced against production before the fix: 'Use gbk composer' in a fresh conversation returned a clarification question with zero tool calls (3/3), while the chip prompt called add_soundtrack (4/4 fresh). The fix is SOUNDTRACK_GUIDANCE in the client-execution system prompt (src/server/chat.js + src/server/soundtrackTool.js), emitted whenever add_soundtrack is offered. Passing means: add_soundtrack is called for the user's exact words and the generated track ends up attached as a music track. Live grading: evals/batch5-live-e2e.mjs drives production /api/chat as FinalCap-iOS/66 and executes add_soundtrack with the real client semantics (POST /api/soundtrack/generate + the wasm mux argv), so the generated GBK audio itself is graded; the in-process harness (evals/task-runner.mjs) grades the same checks with its deterministic stand-in. ROUND 2 (2026-12-19): round 1's fix passed its replays but the user's phone still failed. Root cause of the miss: the replays used User-Agent FinalCap-iOS/66 (the TestFlight run number), but the shipped app builds its UA from CFBundleVersion (ios/FinalCut/Networking/APIClient.swift), which in the shipped binary is the Xcode project's CURRENT_PROJECT_VERSION = 14 — production nginx logs show every request from his phone as FinalCap-iOS/14. At build 14 the allowlist withholds add_soundtrack (min build 39) and run_filter_graph (min build 64) and offers the legacy ffmpeg_cli fallback with its discover-first guidance instead, so the model had no music tool at all and its refusal was accurate for the toolset it was given. Round-2 fix: a deterministic server pre-route (src/server/soundtrackIntent.js, hooked into handleClientExecution) — an unambiguous generated-music request on a video is answered with the add_soundtrack call directly, no model choice involved; YouTube and existing-asset requests are never routed, and a device that answers unknown/unsupported disarms the route for that conversation. Live grading now drives production as FinalCap-iOS/14 (the app-shaped request) via evals/batch5-live-e2e.mjs; before the round-2 deploy the app-shaped replay reproduced the production failures verbatim (clarification question for 'Use gbk composer', 'I can't generate original music tracks in this editor' for the chip prompt)."
  },
  "surface": "ios"
 }

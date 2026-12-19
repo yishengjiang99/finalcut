@@ -1,10 +1,22 @@
 // Batch-5 live E2E: the 2026-12-18 GBK-composer routing regressions
 // (issue #187 item 3), run against PRODUCTION (https://grepawk.com) through
-// the sandbox session, shaped exactly like the failing session: POST
-// /api/chat with execution:"client" and a FinalCap-iOS/66 user agent.
+// the sandbox session, shaped like the REAL app request: POST /api/chat with
+// execution:"client" and the user agent the shipped iOS app actually sends.
 //
 //   SANDBOX_TOKEN_FILE=~/workspace/e2e-finalcap/sandbox-token.txt \
 //     node evals/batch5-live-e2e.mjs [--only <task-id>]
+//
+// Round 2 (2026-12-19): round 1 replayed as FinalCap-iOS/66 — the TestFlight
+// run number — and passed, but the user's phone still failed. Production
+// nginx logs show his requests arrive as FinalCap-iOS/14: the app builds its
+// UA from CFBundleVersion (ios/FinalCut/Networking/APIClient.swift), and the
+// shipped binary carries the Xcode project's CURRENT_PROJECT_VERSION = 14,
+// not the workflow's run-number stamp. At build 14 the iOS allowlist
+// withholds add_soundtrack (min build 39) and run_filter_graph (min 64) and
+// offers the legacy ffmpeg_cli fallback instead, so the model had no music
+// tool at all. The default UA below is therefore FinalCap-iOS/14 — the
+// app-shaped request. FINALCAP_IOS_UA overrides it (e.g. FinalCap-iOS/66 to
+// re-check the correctly-reporting client shape).
 //
 // NOT a CI test — run it by hand. The token is read from the file named by
 // SANDBOX_TOKEN_FILE and never printed. Scope: ONLY the three GBK tasks
@@ -45,6 +57,7 @@ import { loadTaskFiles } from './load-tasks.mjs';
 import { ffmpeg, ffprobe } from './media.mjs';
 
 const BASE = process.env.FINALCAP_BASE_URL || 'https://grepawk.com';
+const IOS_UA = process.env.FINALCAP_IOS_UA || 'FinalCap-iOS/14';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TASK_IDS = ['gbk-composer-ios', 'gbk-epic-orchestral-ios', 'gbk-add-music-chip-ios'];
 const tokenFile = process.env.SANDBOX_TOKEN_FILE;
@@ -90,7 +103,7 @@ async function postChat(body) {
     headers: {
       'Content-Type': 'application/json',
       Cookie: cookie,
-      'User-Agent': 'FinalCap-iOS/66',
+      'User-Agent': IOS_UA,
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(180_000),
@@ -235,7 +248,7 @@ async function main() {
     process.exit(2);
   }
   const health = await (await fetch(`${BASE}/api/health`)).json().catch(() => ({}));
-  console.log(`sandbox login ok; production commit=${health.commit || 'unknown'}; running batch-5 GBK tasks against ${BASE}`);
+  console.log(`sandbox login ok; production commit=${health.commit || 'unknown'}; running batch-5 GBK tasks against ${BASE} as ${IOS_UA}`);
   const manifest = await ensureFixtures();
   const all = await loadTaskFiles();
   const tasks = all.filter(t => TASK_IDS.includes(t.id) && (!onlyArg || t.id === onlyArg));
@@ -261,7 +274,7 @@ async function main() {
   await mkdir(resultsDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outPath = path.join(resultsDir, `batch5-live-${stamp}.json`);
-  await writeFile(outPath, JSON.stringify({ ranAt: new Date().toISOString(), base: BASE, commit: health.commit || null, results }, null, 2));
+  await writeFile(outPath, JSON.stringify({ ranAt: new Date().toISOString(), base: BASE, commit: health.commit || null, userAgent: IOS_UA, results }, null, 2));
   const passed = results.filter(r => r.verdict === 'PASS').length;
   console.log(`\nbatch5: ${passed}/${results.length} passed; wrote ${outPath}`);
   process.exit(passed === results.length ? 0 : 1);

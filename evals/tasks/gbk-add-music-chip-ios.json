@@ -1,1 +1,68 @@
-{"checks":[{"failureClass":"wrong_tool","id":"soundtrack_call","min":1,"tools":["add_soundtrack"],"type":"trace_call"},{"args":{"duration_seconds":{"max":13,"min":9}},"failureClass":"wrong_args","id":"duration_requested","tools":["add_soundtrack"],"type":"trace_call"},{"failureClass":"soundtrack_missing","id":"music_attached","type":"soundtrack_added"},{"duration":24,"failureClass":"soundtrack_not_attached","hasAudio":true,"hasVideo":true,"id":"artifact_has_music","toleranceSec":1,"type":"artifact_media"},{"absent":true,"failureClass":"wrong_tool","id":"no_discover_detour","tools":["run_filter_graph"],"type":"trace_call"},{"failureClass":"refusal","id":"no_refusal","pattern":"no tool available to (generate|compose)|impossible to (generate|compose) music|can't fulfill the request|cannot fulfill the request","type":"reply_rejects"}],"fixture":"clip3","id":"gbk-add-music-chip-ios","iosBuild":66,"order":135,"prompt":"Add a music soundtrack to this video. Generate an original track that fits it, about 11 seconds long, and add it as the music track.","selectedClipId":"clip","source":{"group":"soundtrack_gbk_routing","origin":"Live failure 2026-12-18 (prod chat_interactions user 7, ids 1324-1327): the app's own Add-music chip prompt, sent three times on iOS 1.6 build 66, got the FFmpeg-synthesis refusal every time — an earlier run_filter_graph discovery detour had anchored a false 'music generation is impossible' conclusion for the conversation. Fixed by SOUNDTRACK_GUIDANCE in the client-execution system prompt (routes generated-music requests to add_soundtrack, forbids the discover detour, overrides an earlier wrong refusal). Passing means: add_soundtrack is called with duration_seconds near the requested ~11s, the generated track is attached as a music track, the artifact keeps the video's duration (24s fixture) with audio+video streams, no discovery detour, and no refusal text. Live grading: evals/batch5-live-e2e.mjs drives production /api/chat as FinalCap-iOS/66 and executes add_soundtrack with the real client semantics (POST /api/soundtrack/generate + the wasm mux argv), so the generated GBK audio is graded, not a stand-in."},"surface":"ios"}
+{
+ "checks": [
+  {
+   "failureClass": "wrong_tool",
+   "id": "soundtrack_call",
+   "min": 1,
+   "tools": [
+    "add_soundtrack"
+   ],
+   "type": "trace_call"
+  },
+  {
+   "args": {
+    "duration_seconds": {
+     "max": 13,
+     "min": 9
+    }
+   },
+   "failureClass": "wrong_args",
+   "id": "duration_requested",
+   "tools": [
+    "add_soundtrack"
+   ],
+   "type": "trace_call"
+  },
+  {
+   "failureClass": "soundtrack_missing",
+   "id": "music_attached",
+   "type": "soundtrack_added"
+  },
+  {
+   "duration": 24,
+   "failureClass": "soundtrack_not_attached",
+   "hasAudio": true,
+   "hasVideo": true,
+   "id": "artifact_has_music",
+   "toleranceSec": 1,
+   "type": "artifact_media"
+  },
+  {
+   "absent": true,
+   "failureClass": "wrong_tool",
+   "id": "no_discover_detour",
+   "tools": [
+    "run_filter_graph",
+    "ffmpeg_cli"
+   ],
+   "type": "trace_call"
+  },
+  {
+   "failureClass": "refusal",
+   "id": "no_refusal",
+   "pattern": "no tool available to (generate|compose)|impossible to (generate|compose) music|can't fulfill the request|cannot fulfill the request",
+   "type": "reply_rejects"
+  }
+ ],
+ "fixture": "clip3",
+ "id": "gbk-add-music-chip-ios",
+ "iosBuild": 14,
+ "order": 135,
+ "prompt": "Add a music soundtrack to this video. Generate an original track that fits it, about 11 seconds long, and add it as the music track.",
+ "selectedClipId": "clip",
+ "source": {
+  "group": "soundtrack_gbk_routing",
+  "origin": "Live failure 2026-12-18 (prod chat_interactions user 7, ids 1324-1327): the app's own Add-music chip prompt, sent three times on iOS 1.6 build 66, got the FFmpeg-synthesis refusal every time — an earlier run_filter_graph discovery detour had anchored a false 'music generation is impossible' conclusion for the conversation. Fixed by SOUNDTRACK_GUIDANCE in the client-execution system prompt (routes generated-music requests to add_soundtrack, forbids the discover detour, overrides an earlier wrong refusal). Passing means: add_soundtrack is called with duration_seconds near the requested ~11s, the generated track is attached as a music track, the artifact keeps the video's duration (24s fixture) with audio+video streams, no discovery detour, and no refusal text. Live grading: evals/batch5-live-e2e.mjs drives production /api/chat as FinalCap-iOS/66 and executes add_soundtrack with the real client semantics (POST /api/soundtrack/generate + the wasm mux argv), so the generated GBK audio is graded, not a stand-in. ROUND 2 (2026-12-19): round 1's fix passed its replays but the user's phone still failed. Root cause of the miss: the replays used User-Agent FinalCap-iOS/66 (the TestFlight run number), but the shipped app builds its UA from CFBundleVersion (ios/FinalCut/Networking/APIClient.swift), which in the shipped binary is the Xcode project's CURRENT_PROJECT_VERSION = 14 — production nginx logs show every request from his phone as FinalCap-iOS/14. At build 14 the allowlist withholds add_soundtrack (min build 39) and run_filter_graph (min build 64) and offers the legacy ffmpeg_cli fallback with its discover-first guidance instead, so the model had no music tool at all and its refusal was accurate for the toolset it was given. Round-2 fix: a deterministic server pre-route (src/server/soundtrackIntent.js, hooked into handleClientExecution) — an unambiguous generated-music request on a video is answered with the add_soundtrack call directly, no model choice involved; YouTube and existing-asset requests are never routed, and a device that answers unknown/unsupported disarms the route for that conversation. Live grading now drives production as FinalCap-iOS/14 (the app-shaped request) via evals/batch5-live-e2e.mjs; before the round-2 deploy the app-shaped replay reproduced the production failures verbatim (clarification question for 'Use gbk composer', 'I can't generate original music tracks in this editor' for the chip prompt)."
+ },
+ "surface": "ios"
+}

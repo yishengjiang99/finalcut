@@ -42,7 +42,8 @@
    "failureClass": "wrong_tool",
    "id": "no_discover_detour",
    "tools": [
-    "run_filter_graph"
+    "run_filter_graph",
+    "ffmpeg_cli"
    ],
    "type": "trace_call"
   },
@@ -55,13 +56,13 @@
  ],
  "fixture": "clip3",
  "id": "gbk-epic-orchestral-ios",
- "iosBuild": 66,
+ "iosBuild": 14,
  "order": 134,
  "prompt": "Remove original audio, compose new epic sound clip with orchestral instruments to fit the track",
  "selectedClipId": "clip",
  "source": {
   "group": "soundtrack_gbk_routing",
-  "origin": "Live failure 2026-12-18 (prod chat_interactions user 7, id 1319): on iOS 1.6 build 66 this exact prompt got a refusal claiming no tool can generate or compose new orchestral music (toolRounds 0) — add_soundtrack was offered but never chosen; nothing in the prompt stack routed 'compose' requests to it. Fixed by SOUNDTRACK_GUIDANCE in the client-execution system prompt. Passing means: add_soundtrack is called, the original clip audio is gone from the resulting artifact (audio signature in the 1-3s window differs from the source — the model may drop it via add_soundtrack original_volume 0 or a separate original-audio-off call; the file is what's graded), the generated track is attached as a music track, the artifact keeps the video's duration with audio+video streams, no run_filter_graph discovery detour, and no refusal text. Live grading: evals/batch5-live-e2e.mjs drives production /api/chat as FinalCap-iOS/66 and executes add_soundtrack with the real client semantics (POST /api/soundtrack/generate + the wasm mux argv), so the generated GBK audio is graded, not a stand-in."
+  "origin": "Live failure 2026-12-18 (prod chat_interactions user 7, id 1319): on iOS 1.6 build 66 this exact prompt got a refusal claiming no tool can generate or compose new orchestral music (toolRounds 0) — add_soundtrack was offered but never chosen; nothing in the prompt stack routed 'compose' requests to it. Fixed by SOUNDTRACK_GUIDANCE in the client-execution system prompt. Passing means: add_soundtrack is called, the original clip audio is gone from the resulting artifact (audio signature in the 1-3s window differs from the source — the model may drop it via add_soundtrack original_volume 0 or a separate original-audio-off call; the file is what's graded), the generated track is attached as a music track, the artifact keeps the video's duration with audio+video streams, no run_filter_graph discovery detour, and no refusal text. Live grading: evals/batch5-live-e2e.mjs drives production /api/chat as FinalCap-iOS/66 and executes add_soundtrack with the real client semantics (POST /api/soundtrack/generate + the wasm mux argv), so the generated GBK audio is graded, not a stand-in. ROUND 2 (2026-12-19): round 1's fix passed its replays but the user's phone still failed. Root cause of the miss: the replays used User-Agent FinalCap-iOS/66 (the TestFlight run number), but the shipped app builds its UA from CFBundleVersion (ios/FinalCut/Networking/APIClient.swift), which in the shipped binary is the Xcode project's CURRENT_PROJECT_VERSION = 14 — production nginx logs show every request from his phone as FinalCap-iOS/14. At build 14 the allowlist withholds add_soundtrack (min build 39) and run_filter_graph (min build 64) and offers the legacy ffmpeg_cli fallback with its discover-first guidance instead, so the model had no music tool at all and its refusal was accurate for the toolset it was given. Round-2 fix: a deterministic server pre-route (src/server/soundtrackIntent.js, hooked into handleClientExecution) — an unambiguous generated-music request on a video is answered with the add_soundtrack call directly, no model choice involved; YouTube and existing-asset requests are never routed, and a device that answers unknown/unsupported disarms the route for that conversation. Live grading now drives production as FinalCap-iOS/14 (the app-shaped request) via evals/batch5-live-e2e.mjs; before the round-2 deploy the app-shaped replay reproduced the production failures verbatim (clarification question for 'Use gbk composer', 'I can't generate original music tracks in this editor' for the chip prompt)."
  },
  "surface": "ios"
 }
