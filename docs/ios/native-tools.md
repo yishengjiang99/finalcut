@@ -131,7 +131,7 @@ Per [`CLIENT_TOOL_EXECUTION.md`](../api/CLIENT_TOOL_EXECUTION.md):
 | Cloud processing allowed, server succeeded | `{ ok: true, executedOn: "server" }` |
 | Cloud processing allowed, server failed | `{ ok: false, error: "<stable code>", executedOn: "server" }` |
 
-## 5b. Server-side FFmpeg fallback (`ffmpeg_cli`, build 11+)
+## 5b. Server-side FFmpeg fallback (`ffmpeg_cli`, build 15+)
 
 When no on-device (AVFoundation) tool can handle the request, the model may call `ffmpeg_cli`
 as a last resort (it is offered after every other tool). The app uploads the flattened current

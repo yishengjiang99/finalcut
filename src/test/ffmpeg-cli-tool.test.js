@@ -117,10 +117,10 @@ describe('chat integration', () => {
   it('streaming: ffmpeg_cli survives for new iOS builds, stripped for old', async () => {
     const { addFfmpegFallbackTool, restrictStreamingBodyForIos } = await import('../server/chat.js');
     const body = { tools: [{ type: 'function', function: { name: 'trim_video' } }] };
-    const composed11 = restrictStreamingBodyForIos(addFfmpegFallbackTool(body, 'FinalCap-iOS/11'), 'FinalCap-iOS/11');
-    expect(composed11.tools.map(t => t.function.name)).toContain('ffmpeg_cli');
-    const composed10 = restrictStreamingBodyForIos(addFfmpegFallbackTool(body, 'FinalCap-iOS/10'), 'FinalCap-iOS/10');
-    expect(composed10.tools.map(t => t.function.name)).not.toContain('ffmpeg_cli');
+    const composed15 = restrictStreamingBodyForIos(addFfmpegFallbackTool(body, 'FinalCap-iOS/15'), 'FinalCap-iOS/15');
+    expect(composed15.tools.map(t => t.function.name)).toContain('ffmpeg_cli');
+    const composed14 = restrictStreamingBodyForIos(addFfmpegFallbackTool(body, 'FinalCap-iOS/14'), 'FinalCap-iOS/14');
+    expect(composed14.tools.map(t => t.function.name)).not.toContain('ffmpeg_cli');
   });
 });
 
@@ -188,13 +188,13 @@ describe('inference engine: runFfmpegCli invokes the configured ffmpeg CLI', () 
 describe('iOS tool offering', () => {
   it('offers ffmpeg_cli last to qualifying builds, video only', async () => {
     const { offeredToolsFor, mediaTypesForTool } = await import('../server/toolsSchema.js');
-    const names11 = offeredToolsFor({ userAgent: 'FinalCap-iOS/11' }).map(t => t.function.name);
-    expect(names11[names11.length - 1]).toBe('ffmpeg_cli');
-    const names10 = offeredToolsFor({ userAgent: 'FinalCap-iOS/10' }).map(t => t.function.name);
-    expect(names10).not.toContain('ffmpeg_cli');
+    const names15 = offeredToolsFor({ userAgent: 'FinalCap-iOS/15' }).map(t => t.function.name);
+    expect(names15[names15.length - 1]).toBe('ffmpeg_cli');
+    const names14 = offeredToolsFor({ userAgent: 'FinalCap-iOS/14' }).map(t => t.function.name);
+    expect(names14).not.toContain('ffmpeg_cli');
     expect(mediaTypesForTool('ffmpeg_cli')).toEqual(['video']);
-    const names11img = offeredToolsFor({ userAgent: 'FinalCap-iOS/11', mediaType: 'image' }).map(t => t.function.name);
-    expect(names11img).not.toContain('ffmpeg_cli');
+    const names15img = offeredToolsFor({ userAgent: 'FinalCap-iOS/15', mediaType: 'image' }).map(t => t.function.name);
+    expect(names15img).not.toContain('ffmpeg_cli');
     const web = offeredToolsFor({ userAgent: 'Mozilla/5.0' }).map(t => t.function.name);
     expect(web).not.toContain('ffmpeg_cli');
   });

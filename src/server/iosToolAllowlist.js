@@ -37,27 +37,31 @@ export const GROUPED_EFFECTS_MIN_BUILD = 43;
  * First FinalCap-iOS build with the server-side ffmpeg_cli fallback executor: when no
  * on-device (AVFoundation) tool can handle the request, the app uploads the video to
  * POST /api/ffmpeg-cli/run and the processed result downloads back as the new clip.
- * Builds below this never get the tool offered. Bump when the implementation ships.
+ * Builds below this never get the tool offered. Measured: the on-device handler
+ * first appears in TestFlight run 15 (absent at runs 11, 13 and 14).
  */
-export const FFMPEG_CLI_MIN_BUILD = 11;
+export const FFMPEG_CLI_MIN_BUILD = 15;
 
 /**
  * First FinalCap-iOS build with the youtube_soundtrack executor: the user pastes a
  * YouTube link in chat, the app fetches the audio via POST /api/youtube-audio/fetch
  * (Cloud processing must be on) and mixes it on device as the video's soundtrack.
- * Builds below this never get the tool offered.
+ * Builds below this never get the tool offered. Measured: the executor first
+ * shipped in TestFlight build 20 (absent at run 19, present at run 20).
  */
-export const YOUTUBE_SOUNDTRACK_MIN_BUILD = 13;
+export const YOUTUBE_SOUNDTRACK_MIN_BUILD = 20;
 
 /**
  * Last FinalCap-iOS build offered youtube_soundtrack — turned OFF in the
  * agentic layer for the App Store 1.1 release (2026-10-28, at the user's
- * word). The { minBuild, maxBuild } range below is empty on purpose: no
- * build is offered the tool, so the on-device executor cannot be reached
- * from chat. The web YouTube overlay is a separate path and unaffected.
- * Re-enable by restoring the plain minBuild entry.
+ * word). The { minBuild, maxBuild } range below is empty on purpose
+ * (minBuild 20 > maxBuild 19): no build is offered the tool, so the
+ * on-device executor cannot be reached from chat. The web YouTube overlay
+ * is a separate path and unaffected. To re-enable, restore the plain
+ * minBuild entry using YOUTUBE_SOUNDTRACK_MIN_BUILD (20, the executor's
+ * first build) — do not lower it: builds 13–19 have no executor.
  */
-export const YOUTUBE_SOUNDTRACK_MAX_BUILD = 12;
+export const YOUTUBE_SOUNDTRACK_MAX_BUILD = 19;
 
 /**
  * First FinalCap-iOS build that runs the timeline tools (multi-clip projects,
@@ -67,7 +71,10 @@ export const YOUTUBE_SOUNDTRACK_MAX_BUILD = 12;
  * workflow builds stamp the run_number, >= 21, which also passes). Build
  * numbers are monotonic, so build >= 14 is exactly "version 1.2 or later"
  * for every distributed build — no pre-1.2 build (<= 13) is offered a
- * timeline tool.
+ * timeline tool. Do NOT raise this to 20 (the first TestFlight run whose
+ * catalog contains the executor): internal TestFlight builds 14–19 lacked
+ * it, but the distributed App Store 1.2 binary self-reports 14 and has it,
+ * so raising the gate would strip timeline tools from store 1.2 users.
  */
 export const TIMELINE_TOOLS_MIN_BUILD = 14;
 
@@ -170,7 +177,8 @@ export const CAPTION_OVERLAY_MIN_BUILD = 70;
  * First FinalCap-iOS build whose chat can save and apply edit recipes
  * (`edit_recipe`). A recipe is the last on-device edit or run_edit_plan with
  * clip targets and time ranges removed. Applying one runs as one undo.
- * Same TestFlight build as media analysis (67).
+ * First shipped in TestFlight build 67. (Media analysis is gated separately
+ * at 74, MEDIA_ANALYSIS_MIN_BUILD.)
  */
 export const EDIT_RECIPE_MIN_BUILD = 67;
 
@@ -290,7 +298,7 @@ export const IOS_TOOL_ALLOWLIST = Object.freeze({
   make_highlight_reel: HIGHLIGHT_REEL_MIN_BUILD,
   // On-device cover-frame picks (iosVisionTools.js). Not offered on web.
   [PICK_THUMBNAIL_TOOL_NAME]: VISION_TRACKING_MIN_BUILD,
-  // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 67+ (this TestFlight).
+  // Subject-tracked crop to 9:16, 1:1, or 4:5. Build 68+.
   [REFRAME_TOOL_NAME]: REFRAME_MIN_BUILD,
   // Saved looks: last on-device edit or plan, with targets and ranges removed.
   edit_recipe: EDIT_RECIPE_MIN_BUILD,

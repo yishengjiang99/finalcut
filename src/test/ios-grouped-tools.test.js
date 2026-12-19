@@ -63,7 +63,7 @@ const ios = (build) => `FinalCap-iOS/${build}`;
 // youtube_soundtrack's position in the shared tool list: right after lyric_captions.
 const withYouTube = (list) => {
   const i = list.indexOf('lyric_captions');
-  return [...list.slice(0, i + 1), 'add_soundtrack', ...list.slice(i + 1)]; // youtube_soundtrack is off on iOS (maxBuild 12)
+  return [...list.slice(0, i + 1), 'add_soundtrack', ...list.slice(i + 1)]; // youtube_soundtrack is off on iOS (empty range, maxBuild 19 < minBuild 20)
 };
 const names = (list) => list.map(t => t.function.name);
 const CUTOFF = GROUPED_EFFECTS_MIN_BUILD;
@@ -263,7 +263,7 @@ describe('GET /api/tools/schema applies the same filtering', () => {
   });
 
   it('youtube_soundtrack: off for every iOS build (empty range), still shared with web', () => {
-    for (const b of [12, 13, 21]) expect(names(offeredToolsFor({ userAgent: ios(b) }))).not.toContain('youtube_soundtrack');
+    for (const b of [12, 13, 19, 20, 100]) expect(names(offeredToolsFor({ userAgent: ios(b) }))).not.toContain('youtube_soundtrack');
     expect(names(offeredToolsFor({ userAgent: undefined }))).toContain('youtube_soundtrack');
     expect(offeredToolsFor({ userAgent: 'Mozilla/5.0' }).find(t => t.function.name === 'youtube_soundtrack'))
       .toBe(tools.find(t => t.function.name === 'youtube_soundtrack'));

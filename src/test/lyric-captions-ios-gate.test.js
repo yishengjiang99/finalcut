@@ -52,7 +52,9 @@ const names = (list) => list.map(t => t.function.name);
 const BUILDS = [10, 11, 12, 40]; // any build that sends the FinalCap-iOS user agent
 const WEB_DEF = tools.find(t => t.function.name === 'lyric_captions');
 
-// Same serialization as the fixture capture (ios-build12.json was taken on main at c938777).
+// Same serialization as the fixture capture (ios-build12.json was taken on main at c938777;
+// regenerated when FFMPEG_CLI_MIN_BUILD moved 11 → 15: build 12 no longer offers ffmpeg_cli,
+// so the build-12 fixture now matches build 10's tool set).
 function serialize(userAgent) {
   return JSON.stringify({
     schema: buildToolsSchema({ userAgent }),

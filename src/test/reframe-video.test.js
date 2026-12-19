@@ -92,11 +92,11 @@ describe('reframe_video filter', () => {
 });
 
 describe('reframe_video tool gate', () => {
-  it('is offered to FinalCap iOS build 67 for video and photo, and not before or on the web', () => {
-    expect(REFRAME_MIN_BUILD).toBe(67);
-    expect(names(offeredToolsFor({ userAgent: ios(66), mediaType: 'video' }))).not.toContain('reframe_video');
-    const video = offeredToolsFor({ userAgent: ios(67), mediaType: 'video' });
-    const photo = offeredToolsFor({ userAgent: ios(67), mediaType: 'image' });
+  it('is offered to FinalCap iOS build 68 for video and photo, and not before or on the web', () => {
+    expect(REFRAME_MIN_BUILD).toBe(68);
+    expect(names(offeredToolsFor({ userAgent: ios(67), mediaType: 'video' }))).not.toContain('reframe_video');
+    const video = offeredToolsFor({ userAgent: ios(68), mediaType: 'video' });
+    const photo = offeredToolsFor({ userAgent: ios(68), mediaType: 'image' });
     expect(names(video)).toContain('reframe_video');
     expect(names(photo)).toContain('reframe_video');
     expect(names(offeredToolsFor({ userAgent: 'Mozilla/5.0', mediaType: 'video' }))).not.toContain('reframe_video');

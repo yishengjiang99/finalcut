@@ -230,14 +230,14 @@ describe('POST /api/chat execution:"client" with a FinalCap-iOS UA', () => {
     expect(offered).not.toContain('reframe_video');
   });
 
-  it('build 67 offers reframe_video and tells the model to use it instead of letterboxing', async () => {
+  it('build 68 offers reframe_video and tells the model to use it instead of letterboxing', async () => {
     xaiResponder = finalAnswer;
-    await chatAs(ios(67), { execution: 'client', media: { type: 'video' }, messages: [{ role: 'user', content: 'make this vertical for TikTok' }] });
+    await chatAs(ios(68), { execution: 'client', media: { type: 'video' }, messages: [{ role: 'user', content: 'make this vertical for TikTok' }] });
     expect(names(xaiCalls[0].tools)).toContain('reframe_video');
     const prompt = xaiCalls[0].messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
     expect(prompt).toContain(REFRAME_GUIDANCE);
     xaiCalls.length = 0;
-    await chatAs(ios(66), { execution: 'client', media: { type: 'video' }, messages: [{ role: 'user', content: 'make this vertical for TikTok' }] });
+    await chatAs(ios(67), { execution: 'client', media: { type: 'video' }, messages: [{ role: 'user', content: 'make this vertical for TikTok' }] });
     expect(names(xaiCalls[0].tools)).not.toContain('reframe_video');
     const older = xaiCalls[0].messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
     expect(older).not.toContain(REFRAME_GUIDANCE);

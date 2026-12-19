@@ -1,4 +1,4 @@
-// Subject reframe (FinalCap iOS build 67+).
+// Subject reframe (FinalCap iOS build 68+).
 // The phone tracks a face, a person, or a salient region and sends crop
 // keyframes. This module turns those keyframes into one FFmpeg crop + scale
 // graph. With no keyframes it center-crops to the preset. The filter string
@@ -8,10 +8,12 @@ export const REFRAME_TOOL_NAME = 'reframe_video';
 
 /**
  * First FinalCap-iOS build whose chat executor runs reframe_video.
- * The next TestFlight build is 67 or higher. Older builds are not offered
- * the tool. Web chat is not offered it: tracking uses on-device Vision.
+ * Measured: the executor first shipped in TestFlight build 68 (PR #192,
+ * run 68 head cdb61e93); build 67 (edit recipes, #190) does not contain it.
+ * Older builds are not offered the tool. Web chat is not offered it:
+ * tracking uses on-device Vision.
  */
-export const REFRAME_MIN_BUILD = 67;
+export const REFRAME_MIN_BUILD = 68;
 
 export const REFRAME_PRESETS = Object.freeze({
   '9:16': Object.freeze({ width: 1080, height: 1920 }),
