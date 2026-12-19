@@ -24,3 +24,17 @@ export const SOUNDTRACK_GUIDANCE =
   'and never refuse a music request because FFmpeg lacks composition or synthesis filters — that says nothing about add_soundtrack. ' +
   'If an earlier reply in this conversation said generating music is not possible, that was wrong: call add_soundtrack now.';
 
+/**
+ * Context line for the continuation of a turn the deterministic soundtrack
+ * route opened (src/server/soundtrackIntent.js): the add_soundtrack call in
+ * the history was issued by the server router, and on builds where the tool
+ * is not in the offered list the model otherwise disowns its result — the
+ * first post-route live run (2026-12-19) attached the track and still
+ * answered "I can't generate or compose new music tracks." This line tells
+ * the model the result is real and to present it.
+ */
+export const SOUNDTRACK_PREROUTE_NOTE =
+  'The add_soundtrack call in this turn was issued by the server router on the user\'s behalf (the GBK composer route): ' +
+  'its tool result above is real — the generated track was created and the client is applying it. ' +
+  'Present the outcome as done. Do not say generating or composing music is unsupported or impossible, and do not suggest importing an existing audio file instead.';
+

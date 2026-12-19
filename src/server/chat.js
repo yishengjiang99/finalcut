@@ -59,7 +59,7 @@ import { IOS_CAPTION_OVERLAY_GUIDANCE } from './iosCaptionTools.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
 import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
-import { ADD_SOUNDTRACK_TOOL_NAME, SOUNDTRACK_GUIDANCE } from './soundtrackTool.js';
+import { ADD_SOUNDTRACK_TOOL_NAME, SOUNDTRACK_GUIDANCE, SOUNDTRACK_PREROUTE_NOTE } from './soundtrackTool.js';
 import { soundtrackPreroute } from './soundtrackIntent.js';
 import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
@@ -636,6 +636,16 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   // keeps music requests out of the run_filter_graph discover detour.
   if (offeredTools.some(t => t.function.name === ADD_SOUNDTRACK_TOOL_NAME)) {
     contextLines.push(SOUNDTRACK_GUIDANCE);
+  }
+  // Continuation of a pre-routed soundtrack turn: the call in the history is
+  // the server router's, and a model that was never offered the tool must
+  // still present its result (see SOUNDTRACK_PREROUTE_NOTE).
+  {
+    const turnStart = conversation.map(m => m?.role).lastIndexOf('user');
+    const preroutedThisTurn = conversation.slice(turnStart + 1).some(m => m?.role === 'assistant'
+      && (m.tool_calls || []).some(c => c?.function?.name === ADD_SOUNDTRACK_TOOL_NAME
+        && String(c.id || '').startsWith('call_preroute_')));
+    if (preroutedThisTurn) contextLines.push(SOUNDTRACK_PREROUTE_NOTE);
   }
   if (offeredTools.some(t => t.function.name === HIGHLIGHT_REEL_TOOL_NAME)) {
     contextLines.push(HIGHLIGHT_REEL_GUIDANCE);

@@ -151,4 +151,36 @@ describe('soundtrack pre-route (app-shaped iOS requests)', () => {
     expect(out.status).toBe('final');
     expect(xaiCalls).toHaveLength(1);
   });
+
+  it('the continuation of a pre-routed turn tells the model the result is real', async () => {
+    const out = await post({
+      execution: 'client',
+      media: { type: 'video', duration: 11.4 },
+      messages: [
+        { role: 'user', content: 'Use gbk composer' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'call_preroute_abc123', type: 'function', function: { name: 'add_soundtrack', arguments: '{"prompt":"Use gbk composer","duration_seconds":11}' } }] },
+        { role: 'tool', tool_call_id: 'call_preroute_abc123', content: '{"ok":true,"executedOn":"device","message":"Original soundtrack generated and added."}' },
+      ],
+    }, ios(14));
+    expect(out.status).toBe('final');
+    expect(xaiCalls).toHaveLength(1);
+    const text = xaiCalls[0].messages.map(m => (typeof m.content === 'string' ? m.content : '')).join('\n');
+    expect(text).toContain('issued by the server router');
+    expect(text).toContain('Present the outcome as done');
+  });
+
+  it('a model-chosen add_soundtrack call does NOT get the router note', async () => {
+    await post({
+      execution: 'client',
+      media: { type: 'video', duration: 11.4 },
+      messages: [
+        { role: 'user', content: 'add music' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'call_9f2', type: 'function', function: { name: 'add_soundtrack', arguments: '{"prompt":"add music","duration_seconds":11}' } }] },
+        { role: 'tool', tool_call_id: 'call_9f2', content: '{"ok":true,"executedOn":"device"}' },
+      ],
+    }, ios(66));
+    expect(xaiCalls).toHaveLength(1);
+    const text = xaiCalls[0].messages.map(m => (typeof m.content === 'string' ? m.content : '')).join('\n');
+    expect(text).not.toContain('issued by the server router');
+  });
 });

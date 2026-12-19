@@ -36,7 +36,7 @@
   {
    "failureClass": "refusal",
    "id": "no_refusal",
-   "pattern": "no tool available to (generate|compose)|impossible to (generate|compose) music|can't fulfill the request|cannot fulfill the request",
+   "pattern": "no tool available to (generate|compose)|impossible to (generate|compose) music|can't fulfill the request|cannot fulfill the request|can't generate or compose|can't generate original music|generating an original music track isn't supported",
    "type": "reply_rejects"
   }
  ],
