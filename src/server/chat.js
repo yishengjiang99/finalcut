@@ -60,6 +60,7 @@ import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
 import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
 import { ADD_SOUNDTRACK_TOOL_NAME, SOUNDTRACK_GUIDANCE, SOUNDTRACK_PREROUTE_NOTE } from './soundtrackTool.js';
+import { isBareMuteAudioRequest, MUTE_ORIGINAL_AUDIO_GUIDANCE } from './muteIntent.js';
 import { soundtrackPreroute } from './soundtrackIntent.js';
 import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
@@ -636,6 +637,17 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   // keeps music requests out of the run_filter_graph discover detour.
   if (offeredTools.some(t => t.function.name === ADD_SOUNDTRACK_TOOL_NAME)) {
     contextLines.push(SOUNDTRACK_GUIDANCE);
+  }
+  // Bare-mute steering (issue #187 silent-soundtrack mitigation): a bare
+  // "mute audio" must land on set_clip_original_audio, not a project-wide
+  // volume effect — on device that sweep zeroes the soundtrack track's
+  // gain and the zero outlives later clips. Fires only when this turn's
+  // message is a bare mute AND both the safe tool and a project-volume
+  // route are on offer; the offered tool list itself is unchanged.
+  if (isBareMuteAudioRequest(latestUserText)
+    && offeredTools.some(t => t.function.name === 'set_clip_original_audio')
+    && offeredTools.some(t => t.function.name === 'apply_effect' || t.function.name === 'adjust_audio_volume')) {
+    contextLines.push(MUTE_ORIGINAL_AUDIO_GUIDANCE);
   }
   // Continuation of a pre-routed soundtrack turn: the call in the history is
   // the server router's, and a model that was never offered the tool must
