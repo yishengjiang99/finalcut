@@ -13,7 +13,7 @@ document.
 | Test name | Header & Screenshots Refresh — Dec 2026 (created as "testone"; renamed 2026-12-18) |
 | Locale | en-US |
 | Traffic | 50% Treatment A / 50% original product page |
-| Status | Waiting for Review (submitted to App Review 2026-12-18; test not yet running) |
+| Status | Running (approved; started 2026-12-18; checked 2026-12-19: "Running (1 Day)", Collecting Data, no impressions reported yet) |
 | Treatments | Original (control) vs Treatment A |
 
 ## Hypothesis
@@ -127,13 +127,13 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
 | Field | Value |
 |---|---|
 | Submitted | 2026-12-18 ~10:20 AM PT (new App Review submission) |
-| Status | Waiting for Review |
-| Start date | (pending approval) |
+| Status | Running (1 Day) — Collecting Data |
+| Start date | 2026-12-18 |
 | End date | |
-| Impressions (original / Treatment A) | |
-| Conversion rate (original / Treatment A) | |
-| Lift | |
-| Decision | |
+| Impressions (original / Treatment A) | 0 / 0 (2026-12-19 check) |
+| Conversion rate (original / Treatment A) | 0.00% / 0.00% (2026-12-19 check) |
+| Lift | Treatment A improvement 0.00%, confidence 0% (no data yet) |
+| Decision | Keep running; no conclusive signal yet |
 
 ## History
 
@@ -144,3 +144,8 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   seven iPhone screenshots); preview verified; Start Test submitted to App
   Review as a new submission. Status: Waiting for Review. See "App Store
   Connect setup — 2026-12-18" above.
+- 2026-12-19: Check (App Store Connect, ~10:30 AM PT): test approved and
+  Running (1 Day), start date Dec 18, 2026, 50/50 traffic. Analytics still
+  in Collecting Data: Original 0 unique impressions, 0.00% conversion;
+  Treatment A 0 unique impressions, 0.00% conversion, improvement 0.00%,
+  confidence 0%. No conclusive signal; keep running.
