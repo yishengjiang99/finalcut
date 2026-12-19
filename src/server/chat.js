@@ -59,6 +59,7 @@ import { IOS_CAPTION_OVERLAY_GUIDANCE } from './iosCaptionTools.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
 import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
+import { ADD_SOUNDTRACK_TOOL_NAME, SOUNDTRACK_GUIDANCE } from './soundtrackTool.js';
 import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
 import { EDIT_RECIPE_GUIDANCE, EDIT_RECIPE_TOOL_NAME } from './editRecipeTools.js';
@@ -584,6 +585,11 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   }
   if (offeredTools.some(t => t.function.name === SYNC_CUTS_TO_BEATS_TOOL_NAME)) {
     contextLines.push(BEAT_SYNC_GUIDANCE);
+  }
+  // Generated-music routing: names add_soundtrack as the GBK composer and
+  // keeps music requests out of the run_filter_graph discover detour.
+  if (offeredTools.some(t => t.function.name === ADD_SOUNDTRACK_TOOL_NAME)) {
+    contextLines.push(SOUNDTRACK_GUIDANCE);
   }
   if (offeredTools.some(t => t.function.name === HIGHLIGHT_REEL_TOOL_NAME)) {
     contextLines.push(HIGHLIGHT_REEL_GUIDANCE);

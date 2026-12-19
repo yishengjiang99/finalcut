@@ -112,3 +112,84 @@ describe('soundtrackPrompt (composer prefill)', () => {
     expect(soundtrackPrompt(NaN)).toContain('about as long as the video');
   });
 });
+
+// Stateful GBK mock for the handshake retries (issue #187 item 3): per-tool
+// handlers receive the call count so a step can fail once and then succeed.
+function mockGbkStateful(handlers = {}) {
+  const counts = {};
+  const calls = [];
+  const reply = (id, result) => ({
+    ok: true, status: 200, headers: { get: (h) => (h === 'mcp-session-id' ? 'sess-1' : null) },
+    text: async () => `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`,
+  });
+  const tool = (data) => ({ structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] });
+  const errorResult = (code, message) => ({ isError: true, content: [{ type: 'text', text: JSON.stringify({ ok: false, error: { code, message } }) }] });
+  const defaults = {
+    gbk_create_composition: () => tool({ compositionId: 'c1', revision: 1, bars: 8 }),
+    gbk_edit_composition: () => tool({ compositionId: 'c1', revision: 2 }),
+    gbk_render_composition: () => tool({ jobId: 'j1', status: 'completed' }),
+    gbk_get_render_status: () => tool({ jobId: 'j1', status: 'completed' }),
+    gbk_get_artifacts: () => tool({ latest: { wav: { downloadUrl: 'https://gbk.test/a.wav', mimeType: 'audio/wav', sha256: 'abc' } } }),
+  };
+  const fetchImpl = vi.fn(async (url, init) => {
+    if (url === 'https://gbk.test/a.wav') return { ok: true, arrayBuffer: async () => WAV.buffer };
+    const msg = JSON.parse(init.body);
+    if (msg.method === 'initialize') return reply(msg.id, { protocolVersion: '2025-06-18' });
+    if (!msg.id) return { ok: true, status: 202, headers: { get: () => null } };
+    const name = msg.params.name;
+    counts[name] = (counts[name] || 0) + 1;
+    calls.push({ name, args: msg.params.arguments });
+    const handler = handlers[name] || defaults[name];
+    return reply(msg.id, handler(counts[name], msg.params.arguments, { tool, errorResult }));
+  });
+  return { fetchImpl, counts, calls };
+}
+
+describe('GBK handshake retries (issue #187 item 3)', () => {
+  beforeEach(() => _clearSoundtrackCache());
+
+  it('re-reads and retries once when edit hits STALE_REVISION', async () => {
+    const m = mockGbkStateful({
+      gbk_create_composition: (n, _args, { tool }) => tool({ compositionId: 'c1', revision: n === 1 ? 1 : 2, bars: 8 }),
+      gbk_edit_composition: (n, _args, { tool, errorResult }) => (n === 1
+        ? errorResult('STALE_REVISION', 'expectedRevision 1 does not match current revision 2; re-read the composition and retry')
+        : tool({ compositionId: 'c1', revision: 3 })),
+    });
+    const out = await generateSoundtrack(req(), deps(m));
+    expect(Buffer.from(out.bytes)).toEqual(Buffer.from(WAV));
+    expect(m.counts.gbk_create_composition).toBe(2); // the idempotent re-read
+    expect(m.counts.gbk_edit_composition).toBe(2);
+    const edits = m.calls.filter(c => c.name === 'gbk_edit_composition');
+    expect(edits[0].args.expectedRevision).toBe(1);
+    expect(edits[1].args.expectedRevision).toBe(2);
+  });
+
+  it('does not retry a non-stale edit failure', async () => {
+    const m = mockGbkStateful({
+      gbk_edit_composition: (_n, _args, { errorResult }) => errorResult('INVALID_ARGUMENT', 'bad operation'),
+    });
+    await expect(generateSoundtrack(req(), deps(m))).rejects.toMatchObject({ code: 'soundtrack_failed' });
+    expect(m.counts.gbk_edit_composition).toBe(1);
+    expect(m.counts.gbk_create_composition).toBe(1);
+  });
+
+  it('polls artifacts when the record lags render completion', async () => {
+    let t = 0;
+    const m = mockGbkStateful({
+      gbk_get_artifacts: (n, _args, { tool }) => (n === 1
+        ? tool({ latest: {} })
+        : tool({ latest: { wav: { downloadUrl: 'https://gbk.test/a.wav', mimeType: 'audio/wav', sha256: 'abc' } } })),
+    });
+    const out = await generateSoundtrack(req(), { ...deps(m), now: () => (t += 1000) });
+    expect(Buffer.from(out.bytes)).toEqual(Buffer.from(WAV));
+    expect(m.counts.gbk_get_artifacts).toBe(2);
+  });
+
+  it('still fails honestly when artifacts never arrive', async () => {
+    let t = 0;
+    const m = mockGbkStateful({ gbk_get_artifacts: (_n, _args, { tool }) => tool({ latest: {} }) });
+    await expect(generateSoundtrack(req(), { ...deps(m), now: () => (t += 5000) }))
+      .rejects.toMatchObject({ code: 'soundtrack_failed', message: 'Music render produced no audio' });
+    expect(m.counts.gbk_get_artifacts).toBeGreaterThan(1);
+  });
+});

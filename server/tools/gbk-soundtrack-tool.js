@@ -11,6 +11,9 @@ import { videoProcessLimiter, requireAuthenticatedUser, requireInferenceAccess }
 
 export const GBK_MCP_URL = process.env.GBK_MCP_URL || 'https://compose.grepawk.com/mcp';
 const POLL_DEADLINE_MS = 150_000;
+/** After a render completes, its artifacts record can lag; poll this long before believing there is no audio. */
+const ARTIFACTS_WAIT_MS = 30_000;
+const ARTIFACTS_POLL_MS = 2_000;
 /** Stage labels sent to clients that ask for progress (SSE). */
 export const SOUNDTRACK_STAGES = { composing: 'Composing track…', rendering: 'Rendering audio…', downloading: 'Downloading audio…' };
 const CACHE_MAX = 50;
@@ -80,7 +83,11 @@ export function createMcpClient({ url = GBK_MCP_URL, token, fetchImpl = fetch } 
       if (result?.isError || data.ok === false) {
         const code = data.error?.code;
         if (code === 'QUOTA_EXCEEDED') throw new SoundtrackError('soundtrack_limit', 429, `Music generation limit reached: ${data.error.message}`);
-        throw new SoundtrackError('soundtrack_failed', 502, data.error?.message || `${name} failed`);
+        const err = new SoundtrackError('soundtrack_failed', 502, data.error?.message || `${name} failed`);
+        // Keep GBK's own code (e.g. STALE_REVISION) so callers can act on it
+        // instead of surfacing the raw error to the user (issue #187 item 3).
+        err.gbkCode = code || null;
+        throw err;
       }
       return data;
     },
@@ -110,17 +117,37 @@ export async function generateSoundtrack(req, deps = {}) {
   const mcp = createMcpClient({ url: deps.url ?? env.GBK_MCP_URL ?? GBK_MCP_URL, token, fetchImpl });
   await mcp.initialize();
   const seed = parseInt(key.slice(0, 7), 16);
-  const created = await mcp.call('gbk_create_composition', {
+  const createArgs = {
     title: `FinalCap soundtrack ${key.slice(0, 8)}`, style: req.style, durationSeconds: req.durationSeconds, seed,
     ...(req.mood ? { mood: req.mood } : {}), ...(req.tempo ? { tempo: req.tempo } : {}),
     idempotencyKey: `fc-create-${key.slice(0, 40)}`,
-  });
+  };
+  const created = await mcp.call('gbk_create_composition', createArgs);
   const compositionId = created.compositionId;
-  const edited = await mcp.call('gbk_edit_composition', {
-    compositionId, expectedRevision: created.revision ?? 0,
-    operations: [{ type: 'generate_arrangement', style: req.style, seed, ...(Number.isInteger(created.bars) ? { bars: created.bars } : {}),
-      ...(req.tempo ? { tempo: req.tempo } : {}), ...(req.instrumentation ? { instrumentation: req.instrumentation } : {}) }],
-  });
+  const operations = [{ type: 'generate_arrangement', style: req.style, seed, ...(Number.isInteger(created.bars) ? { bars: created.bars } : {}),
+    ...(req.tempo ? { tempo: req.tempo } : {}), ...(req.instrumentation ? { instrumentation: req.instrumentation } : {}) }];
+  const editOnce = (expectedRevision) => mcp.call('gbk_edit_composition', { compositionId, expectedRevision, operations });
+  let edited;
+  try {
+    edited = await editOnce(created.revision ?? 0);
+  } catch (e) {
+    if (e?.gbkCode !== 'STALE_REVISION') throw e;
+    // The revision create returned is already stale by the time edit runs
+    // (issue #187 item 3: "expectedRevision 1 does not match current revision
+    // 2; re-read the composition and retry" surfaced verbatim to the user).
+    // Do what the error says: re-read — the create is idempotent, so calling
+    // it again returns the same composition at its current revision — then
+    // retry the edit once. If the re-read names no newer revision, fall back
+    // to the revision GBK's error message itself reports.
+    const current = await mcp.call('gbk_create_composition', createArgs);
+    let revision = Number.isInteger(current.revision) ? current.revision : null;
+    if (revision === null || revision === (created.revision ?? 0)) {
+      const named = /current revision (\d+)/.exec(e.message || '');
+      revision = named ? Number(named[1]) : null;
+    }
+    if (revision === null || revision === (created.revision ?? 0)) throw e;
+    edited = await editOnce(revision);
+  }
   onStage('rendering');
   let job = await mcp.call('gbk_render_composition', {
     compositionId, ...(Number.isInteger(edited.revision) ? { revision: edited.revision } : {}), headless: true, includeMidi: false, tailSeconds: 1, waitSeconds: 50,
@@ -133,8 +160,17 @@ export async function generateSoundtrack(req, deps = {}) {
   }
   if (job.status !== 'completed') throw new SoundtrackError('soundtrack_failed', 502, job.error?.message || 'Music render failed');
   onStage('downloading');
-  const arts = await mcp.call('gbk_get_artifacts', { compositionId });
-  const wav = arts.latest?.wav;
+  let arts = await mcp.call('gbk_get_artifacts', { compositionId });
+  let wav = arts.latest?.wav;
+  // The artifacts record can lag render completion (issue #187 item 3: a
+  // completed render answered "Music render produced no audio" on the first
+  // attempt). Poll briefly before believing there is no audio.
+  const artifactsDeadline = now() + ARTIFACTS_WAIT_MS;
+  while (!wav?.downloadUrl && now() < artifactsDeadline) {
+    await sleep(ARTIFACTS_POLL_MS);
+    arts = await mcp.call('gbk_get_artifacts', { compositionId });
+    wav = arts.latest?.wav;
+  }
   if (!wav?.downloadUrl) throw new SoundtrackError('soundtrack_failed', 502, 'Music render produced no audio');
   const dl = await fetchImpl(wav.downloadUrl);
   if (!dl.ok) throw new SoundtrackError('soundtrack_failed', 502, 'Could not download the rendered music');
