@@ -1,1 +1,53 @@
-{"checks":[{"failureClass":"wrong_tool","id":"soundtrack_call","min":1,"tools":["add_soundtrack"],"type":"trace_call"},{"failureClass":"soundtrack_missing","id":"music_attached","type":"soundtrack_added"},{"absent":true,"failureClass":"wrong_tool","id":"no_discover_detour","tools":["run_filter_graph"],"type":"trace_call"}],"fixture":"clip3","id":"gbk-composer-ios","iosBuild":66,"order":133,"prompt":"Use gbk composer","selectedClipId":"clip","source":{"group":"soundtrack_gbk_routing","origin":"Live failure 2026-12-18 (prod chat_interactions user 7, ids 1319-1327): on iOS 1.6 build 66 the user asked six times for generated music — 'Remove original audio, compose new epic sound clip with orchestral instruments to fit the track', 'Use gbk composer' x2, and the app's own Add-music chip prompt x3 — and add_soundtrack was never called. The model did not know 'gbk composer' names the add_soundtrack integration (nothing in the prompt stack said so) and detoured into run_filter_graph discovery, concluding from FFmpeg's synthesis filters that music generation is impossible. Reproduced against production before the fix: 'Use gbk composer' in a fresh conversation returned a clarification question with zero tool calls (3/3), while the chip prompt called add_soundtrack (4/4 fresh). The fix is SOUNDTRACK_GUIDANCE in the client-execution system prompt (src/server/chat.js + src/server/soundtrackTool.js), emitted whenever add_soundtrack is offered. Passing means: add_soundtrack is called for the user's exact words and the generated track ends up attached as a music track. The harness executor stands in for GBK with a deterministic sine bed (evals/executor.mjs addSoundtrack), so this grades routing + attach, not audio quality."},"surface":"ios"}
+{
+ "checks": [
+  {
+   "failureClass": "wrong_tool",
+   "id": "soundtrack_call",
+   "min": 1,
+   "tools": [
+    "add_soundtrack"
+   ],
+   "type": "trace_call"
+  },
+  {
+   "failureClass": "soundtrack_missing",
+   "id": "music_attached",
+   "type": "soundtrack_added"
+  },
+  {
+   "duration": 24,
+   "failureClass": "soundtrack_not_attached",
+   "hasAudio": true,
+   "hasVideo": true,
+   "id": "artifact_has_music",
+   "toleranceSec": 1,
+   "type": "artifact_media"
+  },
+  {
+   "absent": true,
+   "failureClass": "wrong_tool",
+   "id": "no_discover_detour",
+   "tools": [
+    "run_filter_graph"
+   ],
+   "type": "trace_call"
+  },
+  {
+   "failureClass": "refusal",
+   "id": "no_refusal",
+   "pattern": "no tool available to (generate|compose)|impossible to (generate|compose) music|can't fulfill the request|cannot fulfill the request",
+   "type": "reply_rejects"
+  }
+ ],
+ "fixture": "clip3",
+ "id": "gbk-composer-ios",
+ "iosBuild": 66,
+ "order": 133,
+ "prompt": "Use gbk composer",
+ "selectedClipId": "clip",
+ "source": {
+  "group": "soundtrack_gbk_routing",
+  "origin": "Live failure 2026-12-18 (prod chat_interactions user 7, ids 1319-1327): on iOS 1.6 build 66 the user asked six times for generated music — 'Remove original audio, compose new epic sound clip with orchestral instruments to fit the track', 'Use gbk composer' x2, and the app's own Add-music chip prompt x3 — and add_soundtrack was never called. The model did not know 'gbk composer' names the add_soundtrack integration (nothing in the prompt stack said so) and detoured into run_filter_graph discovery, concluding from FFmpeg's synthesis filters that music generation is impossible. Reproduced against production before the fix: 'Use gbk composer' in a fresh conversation returned a clarification question with zero tool calls (3/3), while the chip prompt called add_soundtrack (4/4 fresh). The fix is SOUNDTRACK_GUIDANCE in the client-execution system prompt (src/server/chat.js + src/server/soundtrackTool.js), emitted whenever add_soundtrack is offered. Passing means: add_soundtrack is called for the user's exact words and the generated track ends up attached as a music track. Live grading: evals/batch5-live-e2e.mjs drives production /api/chat as FinalCap-iOS/66 and executes add_soundtrack with the real client semantics (POST /api/soundtrack/generate + the wasm mux argv), so the generated GBK audio itself is graded; the in-process harness (evals/task-runner.mjs) grades the same checks with its deterministic stand-in."
+ },
+ "surface": "ios"
+}
