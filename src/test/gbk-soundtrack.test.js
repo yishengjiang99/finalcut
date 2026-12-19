@@ -118,6 +118,7 @@ describe('soundtrackPrompt (composer prefill)', () => {
 function mockGbkStateful(handlers = {}) {
   const counts = {};
   const calls = [];
+  const downloads = [];
   const reply = (id, result) => ({
     ok: true, status: 200, headers: { get: (h) => (h === 'mcp-session-id' ? 'sess-1' : null) },
     text: async () => `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id, result })}\n\n`,
@@ -132,7 +133,7 @@ function mockGbkStateful(handlers = {}) {
     gbk_get_artifacts: () => tool({ latest: { wav: { downloadUrl: 'https://gbk.test/a.wav', mimeType: 'audio/wav', sha256: 'abc' } } }),
   };
   const fetchImpl = vi.fn(async (url, init) => {
-    if (url === 'https://gbk.test/a.wav') return { ok: true, arrayBuffer: async () => WAV.buffer };
+    if (!init?.body) { downloads.push({ url, headers: init?.headers }); return { ok: true, arrayBuffer: async () => WAV.buffer }; }
     const msg = JSON.parse(init.body);
     if (msg.method === 'initialize') return reply(msg.id, { protocolVersion: '2025-06-18' });
     if (!msg.id) return { ok: true, status: 202, headers: { get: () => null } };
@@ -142,7 +143,7 @@ function mockGbkStateful(handlers = {}) {
     const handler = handlers[name] || defaults[name];
     return reply(msg.id, handler(counts[name], msg.params.arguments, { tool, errorResult }));
   });
-  return { fetchImpl, counts, calls };
+  return { fetchImpl, counts, calls, downloads };
 }
 
 describe('GBK handshake retries (issue #187 item 3)', () => {
@@ -191,5 +192,15 @@ describe('GBK handshake retries (issue #187 item 3)', () => {
     await expect(generateSoundtrack(req(), { ...deps(m), now: () => (t += 5000) }))
       .rejects.toMatchObject({ code: 'soundtrack_failed', message: 'Music render produced no audio' });
     expect(m.counts.gbk_get_artifacts).toBeGreaterThan(1);
+  });
+
+  it('fetches the WAV by artifactId when the export gate withholds downloadUrl', async () => {
+    const m = mockGbkStateful({
+      gbk_get_artifacts: (_n, _args, { tool }) => tool({ latest: { wav: { artifactId: 'art_1', mimeType: 'audio/wav', sha256: 'abc' } } }),
+    });
+    const out = await generateSoundtrack(req(), deps(m));
+    expect(Buffer.from(out.bytes)).toEqual(Buffer.from(WAV));
+    expect(m.counts.gbk_get_artifacts).toBe(1); // no pointless polling: the artifact is already downloadable
+    expect(m.downloads).toEqual([{ url: 'https://gbk.test/api/mcp/artifacts/art_1', headers: { Authorization: 'Bearer svc-token' } }]);
   });
 });

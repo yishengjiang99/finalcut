@@ -166,15 +166,29 @@ export async function generateSoundtrack(req, deps = {}) {
   // completed render answered "Music render produced no audio" on the first
   // attempt). Poll briefly before believing there is no audio.
   const artifactsDeadline = now() + ARTIFACTS_WAIT_MS;
-  while (!wav?.downloadUrl && now() < artifactsDeadline) {
+  while (!wav?.downloadUrl && !wav?.artifactId && now() < artifactsDeadline) {
     await sleep(ARTIFACTS_POLL_MS);
     arts = await mcp.call('gbk_get_artifacts', { compositionId });
     wav = arts.latest?.wav;
   }
-  if (!wav?.downloadUrl) throw new SoundtrackError('soundtrack_failed', 502, 'Music render produced no audio');
-  const dl = await fetchImpl(wav.downloadUrl);
-  if (!dl.ok) throw new SoundtrackError('soundtrack_failed', 502, 'Could not download the rendered music');
-  const bytes = Buffer.from(await dl.arrayBuffer());
+  if (!wav?.downloadUrl && !wav?.artifactId) throw new SoundtrackError('soundtrack_failed', 502, 'Music render produced no audio');
+  let bytes;
+  if (wav.downloadUrl) {
+    const dl = await fetchImpl(wav.downloadUrl);
+    if (!dl.ok) throw new SoundtrackError('soundtrack_failed', 502, 'Could not download the rendered music');
+    bytes = Buffer.from(await dl.arrayBuffer());
+  } else {
+    // GBK's export gate withholds downloadUrl unless the composition's owner
+    // is Pro (the FinalCap service principal is not), so a completed render
+    // used to fail here with "no audio" even though the WAV exists. The
+    // bytes are still served inline to the owning principal — only the
+    // ?download=1 attachment form is Pro-gated — at the MCP origin's
+    // artifacts endpoint, with the same Bearer token (gbk:artifacts.read).
+    const origin = new URL(deps.url ?? env.GBK_MCP_URL ?? GBK_MCP_URL).origin;
+    const dl = await fetchImpl(`${origin}/api/mcp/artifacts/${wav.artifactId}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!dl.ok) throw new SoundtrackError('soundtrack_failed', 502, 'Could not download the rendered music');
+    bytes = Buffer.from(await dl.arrayBuffer());
+  }
   const result = { bytes, mimeType: wav.mimeType || 'audio/wav', durationSeconds: req.durationSeconds, compositionId, sha256: wav.sha256 || '' };
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
   cache.set(key, result);
