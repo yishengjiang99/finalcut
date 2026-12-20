@@ -22,6 +22,7 @@ import { parseTimeToSeconds } from './wasm/ops/trim.js';
 import { CLI_MIME_TYPES } from './wasm/ops/multi.js';
 import { requestUploadConsent, UploadDeclinedError, getCloudCaptions } from './engineMode.js';
 import { createMediaAnalysisExecutor, formatAnalyzeSummary, formatSearchResults } from './mediaAnalysisClient.js';
+import { criticForCommit, dryRunDirectorEdit } from './directorModeClient.js';
 import { dedupeSrtCues, translatedTrackWithoutDuplicates, parseSrtCues } from './server/captionHelpers.js';
 import { listEffects, resolveApplyEffect, resolveClearEffect } from './effects/effectModel.js';
 import { resolveTargetColor, regionsToPixels, refineInkColor } from './textRecolor.js';
@@ -1807,6 +1808,78 @@ export const toolFunctions = {
       lastExecution = { executedOn: 'server', errorCode: error?.code || null };
       addMessage({ text: 'Error analyzing media: ' + error.message });
       return 'Failed to analyze media: ' + error.message;
+    }
+  },
+
+  // Dry-run: critic-check a Director Mode proposal against the real index.
+  // Never mutates the clip. The model sees the preview, not the index.
+  plan_director_edit: async (args, videoFileData, setVideoFileData, addMessage, project) => {
+    try {
+      const [target] = await resolveAnalysisClips(args || {}, videoFileData, project);
+      const index = await mediaAnalysisExecutor.loadIndexForClip({ bytes: target.bytes });
+      const result = await dryRunDirectorEdit({ args: args || {}, index });
+      lastExecution = { executedOn: 'browser', errorCode: result.ok ? null : 'critic_rejected' };
+      addMessage({ text: result.message });
+      return result.ok ? result.message : `Failed: ${result.message}`;
+    } catch (error) {
+      lastExecution = { executedOn: 'browser', errorCode: error?.code || null };
+      addMessage({ text: 'Error planning director edit: ' + error.message });
+      return 'Failed to plan director edit: ' + error.message;
+    }
+  },
+
+  // Explicit commit: re-run the critic, then execute the compiled plan and
+  // verify the output duration before keeping the result.
+  commit_director_edit: async (args, videoFileData, setVideoFileData, addMessage, project) => {
+    const snapshot = videoFileData;
+    try {
+      const [target] = await resolveAnalysisClips(args || {}, videoFileData, project);
+      const index = await mediaAnalysisExecutor.loadIndexForClip({ bytes: target.bytes });
+      const checked = await criticForCommit({ proposalId: args?.proposalId, index });
+      if (!checked.ok) {
+        lastExecution = { executedOn: 'browser', errorCode: 'critic_rejected' };
+        addMessage({ text: checked.message });
+        return checked.message.startsWith('Failed') ? checked.message : `Failed: ${checked.message}`;
+      }
+      let current = videoFileData;
+      const setCurrent = (next) => {
+        current = next;
+        setVideoFileData(next);
+      };
+      const result = await runEditPlan({ steps: checked.plan.steps }, {
+        allowTool: (name) => name !== 'run_edit_plan' && name !== 'commit_director_edit' && typeof toolFunctions[name] === 'function',
+        runStep: async (tool, stepArgs) => {
+          const text = await toolFunctions[tool](stepArgs, current, setCurrent, addMessage);
+          if (!text || /^Failed\b/i.test(String(text))) {
+            return { ok: false, error: 'failed', message: String(text || 'failed') };
+          }
+          return { ok: true, output: { message: String(text) } };
+        },
+      });
+      if (!result.ok) {
+        setCurrent(snapshot);
+        lastExecution = { executedOn: 'browser', errorCode: result.error || 'failed' };
+        return `Failed: ${result.message || 'the director edit failed'}. Nothing was changed.`;
+      }
+      const mimeType = currentFileMimeType || 'video/mp4';
+      const actual = await probeDurationSeconds(current, mimeType);
+      const mismatch = durationMismatch(actual, checked.expectedDurationSeconds);
+      if (mismatch) {
+        setCurrent(snapshot);
+        lastExecution = { executedOn: 'browser', errorCode: 'duration_mismatch' };
+        const text = `Failed: the director edit produced ${round1(mismatch.actual)}s but the critic-approved plan expected ${round1(mismatch.expected)}s. Nothing was changed.`;
+        addMessage({ text });
+        return text;
+      }
+      lastExecution = { executedOn: 'browser', errorCode: null };
+      const done = `Committed director edit ${checked.proposal.proposalId}: ${checked.plan.steps.length} step${checked.plan.steps.length === 1 ? '' : 's'}, result ${actual != null ? `${round1(actual)}s` : 'applied'}.`;
+      addMessage({ text: done });
+      return done;
+    } catch (error) {
+      setVideoFileData(snapshot);
+      lastExecution = { executedOn: 'browser', errorCode: error?.code || null };
+      addMessage({ text: 'Error committing director edit: ' + error.message });
+      return 'Failed to commit director edit: ' + error.message;
     }
   },
 

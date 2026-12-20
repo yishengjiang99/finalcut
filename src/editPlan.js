@@ -29,6 +29,7 @@ export const READ_PLAN_TOOLS = Object.freeze(new Set([
   'get_project_timeline', 'list_project_assets', 'get_clip_details',
   'get_audio_track_details', 'get_project_info', 'get_project_duration',
   'read_speech', 'seek_playhead',
+  'analyze_media', 'search_media', 'plan_director_edit',
 ]));
 
 const STEP_REF = /^\$([A-Za-z_][\w-]{0,31})\.([A-Za-z_][\w]{0,63})$/;
@@ -155,8 +156,8 @@ function planToolError(name, { surface, knownTools }) {
   if (CLOUD_PLAN_TOOLS.has(name)) {
     return `${name} is a cloud job. Call it before run_edit_plan, not inside the plan.`;
   }
-  if (READ_PLAN_TOOLS.has(name) || name === 'run_edit_plan' || name === 'batch_timeline_edits') {
-    return name === 'run_edit_plan' || name === 'batch_timeline_edits'
+  if (READ_PLAN_TOOLS.has(name) || name === 'run_edit_plan' || name === 'batch_timeline_edits' || name === 'commit_director_edit') {
+    return name === 'run_edit_plan' || name === 'batch_timeline_edits' || name === 'commit_director_edit'
       ? `${name} cannot be nested inside run_edit_plan.`
       : `${name} only reads. Call it before the plan.`;
   }
@@ -182,7 +183,7 @@ const IOS_PLAN_BLOCKED = new Set([
 
 export function isIosPlanTool(name) {
   if (!name || IOS_PLAN_BLOCKED.has(name) || CLOUD_PLAN_TOOLS.has(name) || READ_PLAN_TOOLS.has(name)) return false;
-  if (name === 'run_edit_plan' || name === 'batch_timeline_edits') return false;
+  if (name === 'run_edit_plan' || name === 'batch_timeline_edits' || name === 'commit_director_edit' || name === 'plan_director_edit') return false;
   if (TIMELINE_MUTATION_TOOL_NAMES.includes(name)) return true;
   return IOS_PLAN_EXTRAS.has(name);
 }

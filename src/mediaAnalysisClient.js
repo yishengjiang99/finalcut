@@ -282,17 +282,45 @@ export function createMediaAnalysisExecutor(deps = {}) {
       throw error;
     }
     const featuresRun = new Set(runFeatures || [...MEDIA_ANALYSIS_FEATURES, ...VISION_FEATURE_NAMES]);
-    cache.set(key, { jobId: started.jobId, summary, features: featuresRun });
+    cache.set(key, { jobId: started.jobId, summary, features: featuresRun, index: null });
     return { jobId: started.jobId, summary, fingerprint, cached: false };
+  }
+
+  function cachedEntryForBytes(fingerprint) {
+    for (const [key, value] of cache) {
+      if (key.startsWith(`${fingerprint}|`)) return value;
+    }
+    return null;
+  }
+
+  /**
+   * Full MediaIndex for a clip that analyze_media already ran. The index stays
+   * inside this executor (and Director Mode's critic); callers must not put it
+   * in model context. Returns null when the clip has not been analyzed.
+   */
+  async function loadIndexForClip({ bytes, jobId } = {}) {
+    let entry = null;
+    let id = jobId || null;
+    if (bytes) {
+      const fingerprint = await fingerprintBytes(bytes, { sha256 });
+      entry = cachedEntryForBytes(fingerprint);
+      if (!id && entry) id = entry.jobId;
+    }
+    if (!id) return null;
+    if (entry?.index) return entry.index;
+    const resultRes = await fetchImpl(`${baseUrl}/api/jobs/${id}/result`, { headers: headers() });
+    if (!resultRes.ok) return null;
+    const index = await resultRes.json();
+    if (entry) entry.index = index;
+    return index;
   }
 
   async function searchClip({ bytes, jobId, query, kinds, range, limit, cursor } = {}) {
     let id = jobId || null;
     if (!id && bytes) {
       const fingerprint = await fingerprintBytes(bytes, { sha256 });
-      for (const [key, value] of cache) {
-        if (key.startsWith(`${fingerprint}|`)) { id = value.jobId; break; }
-      }
+      const entry = cachedEntryForBytes(fingerprint);
+      if (entry) id = entry.jobId;
     }
     if (!id) {
       const error = new Error('This clip has not been analyzed yet — call analyze_media first, then search_media.');
@@ -312,6 +340,7 @@ export function createMediaAnalysisExecutor(deps = {}) {
   return {
     analyzeClip,
     searchClip,
+    loadIndexForClip,
     cacheSize: () => cache.size,
     clearCache: () => cache.clear(),
     /** A new user turn starts: a decline from an earlier turn no longer mutes the prompt. */
