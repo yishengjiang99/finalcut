@@ -492,23 +492,25 @@ export const removeRangeToolDefinition = {
   type: 'function',
   function: {
     name: REMOVE_RANGE_TOOL_NAME,
-    description: 'Remove the part of the open video between start and end and join the parts before and after it into one video, in a single step. ' +
-      'Use for "cut out X–Y", "remove the middle", "delete the dead air / black part from X to Y and join the rest". It applies to the open clip. ' +
+    description: 'Remove a section of the open video and join the parts before and after it into one video, in a single step. ' +
+      'Use for "cut out X–Y", "remove the middle", "cut out the dead black silent bit in the middle and join the good parts", or "delete the dead air / black part and join the rest". It applies to the open clip. ' +
+      'Pass start and end when the user named times. When they did not, omit start and end: the tool measures the interior silent/black section (or the middle third of the clip duration) and cuts that. Do not ask the user for timestamps. ' +
       'This is NOT trim_video: trim_video keeps only the window it is given and discards everything else, so it can never remove a middle section. ' +
       'The result is verified against the kept parts before it replaces the clip; a mismatch is reported as a failure, not a join.',
     parameters: {
       type: 'object',
       properties: {
-        start: { type: 'number', description: 'Start of the range to remove, in seconds from the beginning of the open clip.' },
-        end: { type: 'number', description: 'End of the range to remove, in seconds. Everything outside [start, end] is kept and joined.' },
+        start: { type: 'number', description: 'Start of the range to remove, in seconds from the beginning of the open clip. Omit when the user did not give times; the tool then finds the dead/silent/black middle or the middle third.' },
+        end: { type: 'number', description: 'End of the range to remove, in seconds. Everything outside [start, end] is kept and joined. Omit together with start when times were not given.' },
       },
-      required: ['start', 'end'],
+      required: [],
     },
   },
 };
 
 export const WEB_REMOVE_RANGE_GUIDANCE =
-  `To remove a section from the middle of the open clip and join the rest ("cut out 8–14s", "remove the boring/dead part"), call ${REMOVE_RANGE_TOOL_NAME} ONCE with the range to remove — it keeps both sides and joins them. ` +
+  `To remove a section from the middle of the open clip and join the rest ("cut out 8–14s", "remove the boring/dead part", "there's a dead black silent bit in the middle — cut that part out and join the good parts"), call ${REMOVE_RANGE_TOOL_NAME} ONCE — it keeps both sides and joins them. ` +
+  'When the user named timestamps, pass those start and end values. When they identified the section by content or position (dead, silent, black, or "the middle") without times, still call remove_range immediately and omit start and end: the tool measures the interior silent/black section, or uses the middle third of the clip duration from the media context. Never ask the user for timestamps on these requests. ' +
   'Never simulate it with a single trim_video (that keeps only one side and throws the other away), never claim a join happened when only a trim ran, and never ask the user for clip ids: remove_range works on the open clip directly.';
 
 export const WEB_COMPOUND_GUIDANCE =

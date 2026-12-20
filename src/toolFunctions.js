@@ -42,7 +42,13 @@ import {
   silenceCutOptions,
   silenceRangesToKeepRanges,
   keepRangesAreWholeClip,
+  SILENCE_DEFAULTS,
 } from './server/silenceCut.js';
+import {
+  parseBlackDetectLog,
+  resolveRemoveRangeTimes,
+  REMOVE_RANGE_BLACK_DETECT_FILTER,
+} from './removeRange.js';
 import { STABILIZE_VIDEO_TOOL_NAME, REMOVE_SILENCES_TOOL_NAME } from './server/iosHeavyEdits.js';
 
 // Aspect ratio presets for social media platforms
@@ -1788,13 +1794,47 @@ export const toolFunctions = {
   // duration-verified against the kept segments before it is installed.
   remove_range: async (args, videoFileData, setVideoFileData, addMessage) => {
     try {
-      const start = parseTimeToSeconds(args?.start, 'start');
-      const end = parseTimeToSeconds(args?.end, 'end');
-      if (start === null || end === null) throw new Error('Start and end times are required for removing a range');
-      if (end <= start) throw new Error('The end of the range to remove must be after its start');
       const mimeType = currentFileMimeType || 'video/mp4';
       const total = await probeDurationSeconds(videoFileData, mimeType);
       if (total === null) throw new Error('The clip length could not be measured, so the range cannot be removed safely');
+
+      let start = args?.start === undefined || args?.start === null || args?.start === ''
+        ? null
+        : parseTimeToSeconds(args.start, 'start');
+      let end = args?.end === undefined || args?.end === null || args?.end === ''
+        ? null
+        : parseTimeToSeconds(args.end, 'end');
+
+      // Missing times are not a reason to stall: find the interior dead /
+      // silent / black section, or the middle third of the measured duration.
+      if (start === null || end === null) {
+        let silences = [];
+        let blacks = [];
+        try {
+          const silenceLog = await engine.captureAnalysisLog(videoFileData, mimeType, ({ input }) => [
+            '-hide_banner', '-nostdin', '-i', input, '-af', silenceDetectFilter(SILENCE_DEFAULTS), '-vn', '-f', 'null', '-',
+          ]);
+          const parsedSilence = parseSilenceDetectLog(silenceLog);
+          silences = parsedSilence.ranges.slice();
+          if (parsedSilence.openStart != null) silences.push({ start: parsedSilence.openStart, end: total });
+          const blackLog = await engine.captureAnalysisLog(videoFileData, mimeType, ({ input }) => [
+            '-hide_banner', '-nostdin', '-i', input, '-vf', REMOVE_RANGE_BLACK_DETECT_FILTER, '-an', '-f', 'null', '-',
+          ]);
+          const parsedBlack = parseBlackDetectLog(blackLog);
+          blacks = parsedBlack.ranges.slice();
+          if (parsedBlack.openStart != null) blacks.push({ start: parsedBlack.openStart, end: total });
+          lastExecution.executedOn = 'browser';
+        } catch {
+          silences = [];
+          blacks = [];
+        }
+        const resolved = resolveRemoveRangeTimes({ start, end, duration: total, silences, blacks });
+        if (!resolved) throw new Error('The middle section to remove could not be determined from the clip');
+        start = resolved.start;
+        end = resolved.end;
+      }
+
+      if (end <= start) throw new Error('The end of the range to remove must be after its start');
       const removeEnd = Math.min(end, total);
       const segments = [];
       if (start > 0.05) segments.push({ start: 0, end: start });
