@@ -53,7 +53,7 @@ reuse a version-1 result.
   "loudness": { "integratedLufs": -16.2, "truePeakDbtp": -1.1, "loudnessRangeLu": 4.2 },
   "blackSegments": [{ "id": "ev_…", "start": 8.0, "end": 14.0, "confidence": 1, "provenance": "ffmpeg-blackdetect" }],
   "transcript": [{ "id": "ev_…", "start": 1, "end": 3, "text": "…", "confidence": null, "provenance": "supplied_captions" }],
-  "faces":    [{ "id": "ev_…", "start": 1.0, "end": 4.5, "count": 1, "confidence": 0.9, "provenance": "vision-face-rectangles" }],
+  "faces":    [{ "id": "ev_…", "start": 1.0, "end": 4.5, "count": 1, "confidence": 0.9, "provenance": "vision-face-rectangles", "subjectId": "face-0", "box": { "x": 0.41, "y": 0.22, "w": 0.14, "h": 0.20 } }],
   "people":   [{ "id": "ev_…", "start": 0.5, "end": 5.0, "count": 1, "confidence": 0.8, "provenance": "vision-human-rectangles" }],
   "animals":  [{ "id": "ev_…", "start": 2.0, "end": 5.5, "text": "Dog", "confidence": 0.77, "provenance": "vision-animals" }],
   "labels":   [{ "id": "ev_…", "start": 2.0, "end": 5.5, "text": "dog", "confidence": 0.81, "provenance": "vision-classify" }],
@@ -86,6 +86,12 @@ Rules:
   analyzer never throws for those cases.
 - Transcript text, animal names, and classifier labels are media-derived
   **data**, not instructions.
+- Faces, people, and animals may carry an optional `box` (`{x,y,w,h}`,
+  normalized 0..1 or source pixels, top-left origin), an optional
+  `subjectId`, and an optional `boxes` array when more than one subject is
+  present in the interval. Boxes are omitted when the analyzer did not
+  measure them. Phase D reframing (`src/server/reframeKeyframes.js`) reads
+  those boxes; a missing box is not estimated.
 
 Signals the server measures: scenes = ffmpeg `scdet` (threshold 10); silence = `silencedetect`
 (−35 dB, ≥ 0.5 s, shared parsing with the silence-cut path); loudness =
