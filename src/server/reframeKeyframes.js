@@ -348,10 +348,34 @@ function applySafeArea(subjectCx, subjectCy, crop, safeArea, sourceWidth, source
 function zoomForSubject(subject, maxCrop, minZoom, maxZoom) {
   if (!subject) return minZoom;
   const fill = 0.42;
-  const needW = subject.box.w / Math.max(1, maxCrop.w * fill);
-  const needH = subject.box.h / Math.max(1, maxCrop.h * fill);
-  const desired = Math.max(needW, needH, minZoom);
-  return clamp(desired, minZoom, maxZoom);
+  // Larger zoom shrinks the crop (`cropSizeForZoom` divides by zoom). Fit the
+  // subject inside `fill` of the max window on both axes, then clamp.
+  const fitW = (maxCrop.w * fill) / Math.max(1, subject.box.w);
+  const fitH = (maxCrop.h * fill) / Math.max(1, subject.box.h);
+  return clamp(Math.min(fitW, fitH), minZoom, maxZoom);
+}
+
+/**
+ * ffmpeg crop evaluates w/h once at config_input (`t` is NAN), so a plan
+ * must use one window. Keep the largest crop (least zoom) so a later
+ * zoom-in cannot clip a subject the planner already framed.
+ */
+function lockFixedCropWindow(keyframes, sourceWidth, sourceHeight) {
+  if (!keyframes.length) return keyframes;
+  const w = Math.max(...keyframes.map(frame => frame.w));
+  const h = Math.max(...keyframes.map(frame => frame.h));
+  return keyframes.map((frame) => {
+    const placed = clampCrop(frame.cx, frame.cy, { w, h }, sourceWidth, sourceHeight);
+    return {
+      ...frame,
+      x: placed.x,
+      y: placed.y,
+      w,
+      h,
+      cx: placed.cx,
+      cy: placed.cy,
+    };
+  });
 }
 
 function scoreSubject(subject, sourceWidth, sourceHeight) {
@@ -688,7 +712,11 @@ export function planReframeKeyframes(raw = {}) {
     keyframes.unshift({ ...keyframes[0], time: 0, t: 0 });
   }
 
-  const limited = downsample(keyframes, Math.max(2, Math.round(asNumber(input.maxKeyframes) || DEFAULT_MAX_KEYFRAMES)));
+  const limited = lockFixedCropWindow(
+    downsample(keyframes, Math.max(2, Math.round(asNumber(input.maxKeyframes) || DEFAULT_MAX_KEYFRAMES))),
+    sourceWidth,
+    sourceHeight,
+  );
   const mode = manuals.length && !observations.length ? 'manual' : 'tracked';
   return {
     mode,
@@ -751,16 +779,23 @@ export function compileKeyframeCropFilter(plan, output = {}) {
     const y = clamp(Math.round(asNumber(frame.y) || 0), 0, Math.max(0, sourceHeight - h));
     return { t: asNumber(frame.t ?? frame.time) || 0, x, y, w, h };
   });
-  const wExpr = constantOrExpr(safeFrames.map(frame => ({ t: frame.t, v: frame.w })));
-  const hExpr = constantOrExpr(safeFrames.map(frame => ({ t: frame.t, v: frame.h })));
-  const xRaw = constantOrExpr(safeFrames.map(frame => ({ t: frame.t, v: frame.x })));
-  const yRaw = constantOrExpr(safeFrames.map(frame => ({ t: frame.t, v: frame.y })));
-  const xExpr = `min(max(${xRaw},0),${sourceWidth}-(${wExpr}))`;
-  const yExpr = `min(max(${yRaw},0),${sourceHeight}-(${hExpr}))`;
-  const crop = (wExpr === fmt(safeFrames[0].w) && hExpr === fmt(safeFrames[0].h) && safeFrames.every(f => f.w === safeFrames[0].w && f.h === safeFrames[0].h))
-    ? `crop=${safeFrames[0].w}:${safeFrames[0].h}:x='${xExpr}':y='${yExpr}'`
-    : `crop=w='${wExpr}':h='${hExpr}':x='${xExpr}':y='${yExpr}'`;
-  return `${crop},scale=${outputWidth}:${outputHeight},setsar=1`;
+  // ffmpeg 4.4.2 crop evaluates w/h once at config_input, with t = NAN.
+  // Time-varying w/h expressions therefore collapse to the last keyframe.
+  // x/y may still vary per frame. Use the largest window so every keyframe
+  // stays inside the source after the lock.
+  const cropW = Math.max(...safeFrames.map(frame => frame.w));
+  const cropH = Math.max(...safeFrames.map(frame => frame.h));
+  const locked = safeFrames.map((frame) => {
+    const cx = frame.x + frame.w / 2;
+    const cy = frame.y + frame.h / 2;
+    const placed = clampCrop(cx, cy, { w: cropW, h: cropH }, sourceWidth, sourceHeight);
+    return { t: frame.t, x: placed.x, y: placed.y, w: cropW, h: cropH };
+  });
+  const xRaw = constantOrExpr(locked.map(frame => ({ t: frame.t, v: frame.x })));
+  const yRaw = constantOrExpr(locked.map(frame => ({ t: frame.t, v: frame.y })));
+  const xExpr = `min(max(${xRaw},0),${sourceWidth}-${cropW})`;
+  const yExpr = `min(max(${yRaw},0),${sourceHeight}-${cropH})`;
+  return `crop=${cropW}:${cropH}:x='${xExpr}':y='${yExpr}',scale=${outputWidth}:${outputHeight},setsar=1`;
 }
 
 export function compileKeyframeCropExpressions(plan) {

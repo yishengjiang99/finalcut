@@ -34,10 +34,13 @@ primary subject does not ping-pong.
 
 ## FFmpeg
 
-`compileKeyframeCropFilter(plan)` emits piecewise-linear `crop` expressions
-(`if` / `lt` / `min` / `max`) compatible with ffmpeg 4.4.2, then scales to
-the output size. Existing `reframe_video` callers that pass only `preset`
-or phone `keyframes` keep the original filter strings.
+`compileKeyframeCropFilter(plan)` emits a fixed `crop` window — ffmpeg
+4.4.2 evaluates `crop` `w`/`h` once at `config_input`, so those cannot
+follow `t`. `x`/`y` stay piecewise-linear (`if` / `lt` / `min` / `max`).
+The locked window is the largest crop in the plan so a zoomed-in keyframe
+cannot clip a subject. The filter then scales to the output size.
+Existing `reframe_video` callers that pass only `preset` or phone
+`keyframes` keep the original filter strings.
 
 `buildReframeFilter` accepts the new options: `selectedSubjectId`,
 `manualKeyframes`, `safeArea`, `maxZoom`, `smoothing`, plus

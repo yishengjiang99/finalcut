@@ -94,6 +94,46 @@ describe('planReframeKeyframes smoothing', () => {
     expect(maxSpeed).toBeLessThanOrEqual(1920 * 0.35 + 8);
   });
 
+  it('zooms in on a small subject and keeps a large subject inside the crop', () => {
+    const small = planReframeKeyframes({
+      ...SOURCE,
+      preset: '1:1',
+      observations: [
+        boxObs({ time: 0, subjectId: 'small', x: 0.44, y: 0.40, w: 0.06, h: 0.10 }),
+        boxObs({ time: 1, subjectId: 'small', x: 0.44, y: 0.40, w: 0.06, h: 0.10 }),
+      ],
+      minZoom: 1,
+      maxZoom: 2.5,
+      smoothing: false,
+    });
+    const large = planReframeKeyframes({
+      ...SOURCE,
+      preset: '1:1',
+      observations: [
+        boxObs({ time: 0, subjectId: 'large', x: 0.22, y: 0.12, w: 0.50, h: 0.72 }),
+        boxObs({ time: 1, subjectId: 'large', x: 0.22, y: 0.12, w: 0.50, h: 0.72 }),
+      ],
+      minZoom: 1,
+      maxZoom: 2.5,
+      smoothing: false,
+    });
+    expect(small.keyframes[0].zoom).toBeGreaterThan(1);
+    expect(small.keyframes[0].zoom).toBeGreaterThanOrEqual(2.4);
+    expect(small.keyframes[0].zoom).toBeLessThanOrEqual(2.5);
+    expect(large.keyframes[0].zoom).toBe(1);
+    expect(small.cropWidth).toBeLessThan(large.cropWidth);
+    expect(small.cropHeight).toBeLessThan(large.cropHeight);
+    const box = { x: 0.22 * 1920, y: 0.12 * 1080, w: 0.50 * 1920, h: 0.72 * 1080 };
+    for (const frame of large.keyframes) {
+      expect(frame.x).toBeLessThanOrEqual(box.x + 1);
+      expect(frame.y).toBeLessThanOrEqual(box.y + 1);
+      expect(frame.x + frame.w).toBeGreaterThanOrEqual(box.x + box.w - 1);
+      expect(frame.y + frame.h).toBeGreaterThanOrEqual(box.y + box.h - 1);
+    }
+    expect(small.keyframes.every(frame => frame.w === small.cropWidth && frame.h === small.cropHeight)).toBe(true);
+    expect(large.keyframes.every(frame => frame.w === large.cropWidth && frame.h === large.cropHeight)).toBe(true);
+  });
+
   it('clamps zoom rate when the subject size jumps', () => {
     const observations = [
       boxObs({ time: 0, subjectId: 'face-a', x: 0.4, y: 0.3, w: 0.08, h: 0.12 }),
@@ -383,7 +423,8 @@ describe('ffmpeg 4.4.2 crop-expression compilation', () => {
     });
     const filter = compileKeyframeCropFilter(plan);
     expect(filter).toBe(compileKeyframeCropFilter(plan));
-    expect(filter).toContain('crop=');
+    expect(filter).toMatch(/^crop=\d+:\d+:x='/);
+    expect(filter).not.toMatch(/crop=w=/);
     expect(filter).toContain("x='");
     expect(filter).toContain('scale=1080:1920');
     expect(filter).not.toMatch(/[^0-9a-zA-Z_+\-*/().,:'=]/);
@@ -396,6 +437,38 @@ describe('ffmpeg 4.4.2 crop-expression compilation', () => {
     const mid = evaluateCompiledCrop(filter, 0.5);
     expect(mid.x).toBeGreaterThan(Math.min(at0.x, at1.x) - 1);
     expect(mid.x).toBeLessThan(Math.max(at0.x, at1.x) + 1);
+    expect(at0.w).toBe(at1.w);
+    expect(at0.h).toBe(at1.h);
+  });
+
+  it('never emits time-varying crop w/h, even when the planner zoomed', () => {
+    const plan = planReframeKeyframes({
+      ...SOURCE,
+      preset: '1:1',
+      observations: [
+        boxObs({ time: 0, subjectId: 'face-a', x: 0.44, y: 0.40, w: 0.06, h: 0.10 }),
+        boxObs({ time: 1, subjectId: 'face-a', x: 0.20, y: 0.12, w: 0.50, h: 0.72 }),
+      ],
+      smoothing: false,
+    });
+    const filter = compileKeyframeCropFilter(plan);
+    const cropHead = filter.match(/^crop=([^:]+):([^:]+):x='/);
+    expect(cropHead).toBeTruthy();
+    expect(cropHead[1]).toMatch(/^\d+$/);
+    expect(cropHead[2]).toMatch(/^\d+$/);
+    expect(cropHead[1]).not.toContain('t');
+    expect(cropHead[2]).not.toContain('t');
+    expect(filter).not.toContain('crop=w=');
+    expect(Number.isInteger(Number(cropHead[1]))).toBe(true);
+    expect(Number.isInteger(Number(cropHead[2]))).toBe(true);
+    const at0 = evaluateCompiledCrop(filter, 0);
+    const at1 = evaluateCompiledCrop(filter, 1);
+    expect(at0.w).toBe(at1.w);
+    expect(at0.h).toBe(at1.h);
+    expect(at0.w).toBe(Number(cropHead[1]));
+    expect(at0.h).toBe(Number(cropHead[2]));
+    expect(at0.w).toBe(plan.cropWidth);
+    expect(at0.h).toBe(plan.cropHeight);
   });
 
   it('evaluates nested if/lt expressions the way ffmpeg 4.4.2 does', () => {
