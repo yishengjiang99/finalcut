@@ -22,6 +22,7 @@ import { STABILIZE_VIDEO_TOOL, REMOVE_SILENCES_TOOL } from './iosHeavyEdits.js';
 import { DIRECTOR_TOOLS, DIRECTOR_MODE_GUIDANCE } from './directorTools.js';
 import { EDIT_BRANCH_TOOLS, EDIT_BRANCH_GUIDANCE } from './editBranchTools.js';
 import { TRANSCRIPT_EDIT_TOOLS, TRANSCRIPT_EDIT_GUIDANCE } from './transcriptEditTools.js';
+import { editingSkillsRouter } from './editingSkillsRouter.js';
 import { splitAudioIfNeeded, transcribeWithOpenAI, mergeDiarizedSegmentsWithOffsets } from './captions.js';
 import { buildSrtAndVtt } from './utils.js';
 import { normalizeLanguageCode, srtHasSpeech } from './captionHelpers.js';
@@ -580,6 +581,8 @@ export const WEB_PROFILE = {
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
 const router = express.Router();
+// Phase H: public skill manifest + authenticated skill invoke (no feature flag).
+router.use(editingSkillsRouter);
 
 // What the browser needs before the first edit: the clip limits and caption availability.
 // Editing always runs in the browser (ffmpeg.wasm); there is no engine flag.
