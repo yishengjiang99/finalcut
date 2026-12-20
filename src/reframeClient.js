@@ -134,20 +134,11 @@ export function measureSafeAreaBox(root) {
   const content = fit === 'cover'
     ? { left: 0, top: 0, width: mediaRect.width, height: mediaRect.height }
     : containedMediaRect(mediaRect, intrinsic) || { left: 0, top: 0, width: mediaRect.width, height: mediaRect.height };
-  let height = content.height;
-  const seek = root.querySelector('input[aria-label="Seek"]');
-  if (seek && typeof seek.getBoundingClientRect === 'function') {
-    const seekTop = seek.getBoundingClientRect().top - rootRect.top;
-    const pictureTop = mediaRect.top - rootRect.top + content.top;
-    if (seekTop > pictureTop && seekTop < pictureTop + height) {
-      height = seekTop - pictureTop;
-    }
-  }
   return {
     left: mediaRect.left - rootRect.left + content.left,
     top: mediaRect.top - rootRect.top + content.top,
     width: content.width,
-    height,
+    height: content.height,
   };
 }
 
@@ -319,8 +310,6 @@ export async function applyIntelligentReframe({
   analyzeClip,
   probeSize,
   processReframe,
-  planRemote = true,
-  client = null,
   setVideoFileData,
   addMessage,
 } = {}) {
@@ -380,17 +369,6 @@ export async function applyIntelligentReframe({
     safeArea,
     duration,
   });
-  if (planRemote && mediaIndex) {
-    await requestReframePlan({
-      preset,
-      sourceWidth,
-      sourceHeight,
-      mediaIndex,
-      safeArea,
-      duration,
-      client,
-    });
-  }
   const args = buildReframeApplyArgs({
     preset,
     sourceWidth,

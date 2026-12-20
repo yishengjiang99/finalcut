@@ -89,7 +89,7 @@ describe('reframeClient presets and safe areas', () => {
       left: 220,
       top: 0,
       width: 480,
-      height: 242,
+      height: 270,
     });
     root.remove();
   });
@@ -178,7 +178,6 @@ describe('applyIntelligentReframe', () => {
       loadIndex: async () => null,
       analyzeClip: async () => null,
       processReframe,
-      planRemote: false,
       setVideoFileData,
       addMessage,
     });
@@ -200,13 +199,8 @@ describe('applyIntelligentReframe', () => {
     expect(result.summary).toMatch(/centered/);
   });
 
-  it('describes the applied local plan even if a remote skill preview disagrees', async () => {
+  it('describes the applied local plan and does not call the remote planner', async () => {
     const processReframe = vi.fn(async () => new Uint8Array([9, 9, 9]));
-    const client = {
-      invokeSkill: vi.fn(async () => ({
-        result: { plan: { mode: 'tracked', keyframes: [{ t: 0 }] } },
-      })),
-    };
     const result = await applyIntelligentReframe({
       bytes: VIDEO_BYTES,
       mimeType: 'video/mp4',
@@ -216,12 +210,9 @@ describe('applyIntelligentReframe', () => {
       probeSize: async () => ({ width: 1920, height: 1080 }),
       loadIndex: async () => ({ schemaVersion: 2, faces: [], people: [], animals: [], durationSeconds: 4 }),
       processReframe,
-      planRemote: true,
-      client,
       setVideoFileData: vi.fn(),
       addMessage: vi.fn(),
     });
-    expect(client.invokeSkill).toHaveBeenCalled();
     expect(result.plan.mode).toBe('static_fallback');
     expect(result.summary).toMatch(/centered/);
     expect(result.summary).not.toMatch(/kept the subject/);
