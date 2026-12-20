@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "capturedAt": "2026-12-20T19:26:22.567Z",
+  "commit": "ref: refs/heads/cursor/verify-change-gate-0774",
+  "metrics": {
+    "smokePassed": 111,
+    "benchPassed": 43,
+    "browserChecksPassed": 11,
+    "browserChecksTotal": 11,
+    "consoleErrors": 0,
+    "pageErrors": 0,
+    "failedRequests": 0,
+    "bundleJsGzipBytes": 8321014,
+    "bundleCssGzipBytes": 9130,
+    "desktopOverflowPx": 0,
+    "mobileOverflowPx": 0,
+    "landingLoadMs": 205,
+    "editorBootMs": 247
+  },
+  "journeys": [
+    {
+      "id": "landing-auth-desktop",
+      "title": "Landing & Auth Gate Security",
+      "ok": true,
+      "detail": "landing 205ms, overflow 0px",
+      "viewport": "desktop"
+    },
+    {
+      "id": "editor-boot-desktop",
+      "title": "Sample Editor Boot & Layout Health",
+      "ok": true,
+      "detail": "boot 247ms, overflow 0px",
+      "viewport": "desktop"
+    },
+    {
+      "id": "branches-desktop",
+      "title": "Creative Branches",
+      "ok": true,
+      "detail": "fork, switch, delete inactive branch",
+      "viewport": "desktop"
+    },
+    {
+      "id": "skills-desktop",
+      "title": "Skills & Director panel",
+      "ok": true,
+      "detail": "8 skills rendered; disabled: Align music to picture, Compose a render graph",
+      "viewport": "desktop"
+    },
+    {
+      "id": "optional-controls-desktop",
+      "title": "Optional Reframe / Soundtrack controls",
+      "ok": true,
+      "detail": "Reframe tab not present; Soundtrack control visible",
+      "viewport": "desktop"
+    },
+    {
+      "id": "captions-library-desktop",
+      "title": "Captions / Transcript / Library",
+      "ok": true,
+      "detail": "tabs navigated and clip removed",
+      "viewport": "desktop"
+    },
+    {
+      "id": "runtime-health-desktop",
+      "title": "Runtime health (console, page errors, failed requests)",
+      "ok": true,
+      "detail": "zero console.error, pageerror, and failed asset requests",
+      "viewport": "desktop"
+    },
+    {
+      "id": "landing-auth-mobile",
+      "title": "Landing & Auth Gate Security",
+      "ok": true,
+      "detail": "landing 167ms, overflow 0px",
+      "viewport": "mobile"
+    },
+    {
+      "id": "editor-boot-mobile",
+      "title": "Sample Editor Boot & Layout Health",
+      "ok": true,
+      "detail": "boot 196ms, overflow 0px",
+      "viewport": "mobile"
+    },
+    {
+      "id": "mobile-export-visible",
+      "title": "Mobile Export reachability",
+      "ok": true,
+      "detail": "overflow 0px",
+      "viewport": "mobile"
+    },
+    {
+      "id": "runtime-health-mobile",
+      "title": "Runtime health (console, page errors, failed requests)",
+      "ok": true,
+      "detail": "zero console.error, pageerror, and failed asset requests",
+      "viewport": "mobile"
+    }
+  ]
+}

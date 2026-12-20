@@ -1887,6 +1887,28 @@ body {
   }
 }
 
+@media (max-width: 480px) {
+  .lp-nav .wrap {
+    gap: 8px;
+    height: 58px;
+    padding: 0 12px;
+  }
+
+  .lp-brand {
+    font-size: 16px;
+    min-width: 0;
+  }
+
+  .landing .lp-nav .btn-ghost {
+    display: none;
+  }
+
+  .landing .lp-nav .btn-primary {
+    padding: 9px 12px;
+    font-size: 13px;
+  }
+}
+
 @media (max-width: 900px) {
   /* No room for the rail: keep only the processing dock, as a strip above the chat. */
   .layout {

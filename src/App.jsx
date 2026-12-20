@@ -1038,10 +1038,16 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const suggestionMedia = activeMedia?.mimeType?.startsWith('image/') ? 'photo' : 'video';
   useEffect(() => {
     if (view !== 'editor') return undefined;
+    // Sample sessions must wait for the short-lived sample token. Fetching
+    // earlier sends no credentials and the browser logs the 401 as a console error.
+    if ((startWithSample || isSampleMode) && !sampleAccessToken) return undefined;
+    const headers = sampleAccessToken
+      ? { 'sample-access-token': sampleAccessToken }
+      : sampleAuthHeaders();
     let cancelled = false;
     (async () => {
       try {
-        const response = await fetch(`/api/v2/suggestions?media=${suggestionMedia}`, { headers: sampleAuthHeaders() });
+        const response = await fetch(`/api/v2/suggestions?media=${suggestionMedia}`, { headers });
         if (!response?.ok) return;
         const body = await response.json();
         const chips = chipsFromSuggestions(body?.suggestions);
@@ -1049,7 +1055,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       } catch { /* static defaults stay */ }
     })();
     return () => { cancelled = true; };
-  }, [view, suggestionMedia]);
+  }, [view, suggestionMedia, isSampleMode, sampleAccessToken, startWithSample]);
 
   // Make a clip the target of the next edit.
   const selectMedia = async (item) => {
