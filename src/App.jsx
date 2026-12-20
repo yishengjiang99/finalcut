@@ -5,6 +5,7 @@ import VideoPreview from './VideoPreview.jsx';
 import TimelineStrip from './TimelineStrip.jsx';
 import TranscriptPanel from './TranscriptPanel.jsx';
 import DirectorSkillsPanel from './DirectorSkillsPanel.jsx';
+import SoundtrackPanel from './SoundtrackPanel.jsx';
 import CaptionCueEditor from './CaptionCueEditor.jsx';
 import BranchBar from './BranchBar.jsx';
 import { soundtrackPrompt } from './soundtrackPrompt.js';
@@ -249,6 +250,9 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const [isCallingAPI, setIsCallingAPI] = useState(false); // Track API call state
   const [skillsBusy, setSkillsBusy] = useState(false); // Skills / Director panel work in flight
   const skillsBusyRef = useRef(false);
+  const [soundtrackBusy, setSoundtrackBusy] = useState(false); // Adaptive soundtrack generate/mix in flight
+  const soundtrackBusyRef = useRef(false);
+  const [soundtrackResetKey, setSoundtrackResetKey] = useState(0);
   const videoRef = useRef(null);
   const messageRef = useRef(null);
 
@@ -865,7 +869,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const handleSend = async (textOverride = null) => {
     const hasStringOverride = typeof textOverride === 'string';
     const text = (hasStringOverride ? textOverride : chatInput).trim();
-    if (!text || isCallingAPI || skillsBusyRef.current) return;
+    if (!text || isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current) return;
     if (!hasStringOverride) setChatInput('');
     // Dismiss the on-screen keyboard after sending (the box shrinks back to one row via chatInput).
     textareaRef.current?.blur();
@@ -909,13 +913,18 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   // Voice: run a spoken request through the same chat/edit flow, then return the reply to speak.
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const editorBusy = isCallingAPI || skillsBusy;
+  const editorBusy = isCallingAPI || skillsBusy || soundtrackBusy;
   const busyRef = useRef(editorBusy);
   busyRef.current = editorBusy;
   const handleSkillsBusyChange = (busy) => {
     const next = Boolean(busy);
     skillsBusyRef.current = next;
     setSkillsBusy(next);
+  };
+  const handleSoundtrackBusyChange = (busy) => {
+    const next = Boolean(busy);
+    soundtrackBusyRef.current = next;
+    setSoundtrackBusy(next);
   };
   const runVoicePrompt = async (text) => {
     if (!text.trim()) return 'I did not catch an instruction.';
@@ -1053,7 +1062,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
 
   // Make a clip the target of the next edit.
   const selectMedia = async (item) => {
-    if (!item || isCallingAPI || skillsBusyRef.current) return false;
+    if (!item || isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current) return false;
     try {
       let bytes = mediaBytesRef.current.get(item.id);
       if (!bytes) {
@@ -1129,7 +1138,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   };
 
   const removeMedia = (item) => {
-    if (isCallingAPI || skillsBusyRef.current) return;
+    if (isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current) return;
     setMessages(prev => prev.map(msg => msg.id === item.id ? { ...msg, mediaRemoved: true } : msg));
     setUploadedVideos(prev => prev.filter(video => video.id !== item.id));
     mediaBytesRef.current.delete(item.id);
@@ -1150,7 +1159,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   // never goes stale; it only calls the same handlers the buttons use.
   const agentBridgeRef = useRef(null);
   agentBridgeRef.current = {
-    busy: () => isCallingAPI || skillsBusyRef.current,
+    busy: () => isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current,
     messages: () => messagesRef.current
       .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
       .map(m => ({ id: m.id, role: m.role, text: m.content })),
@@ -1409,7 +1418,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       activateMedia(activeClip.id);
     }
     setShowLanding(false);
-    setView(record.view === 'captions' || record.view === 'library' || record.view === 'transcript' || record.view === 'skills' ? record.view : 'editor');
+    setView(record.view === 'captions' || record.view === 'library' || record.view === 'transcript' || record.view === 'skills' || record.view === 'soundtrack' ? record.view : 'editor');
     return true;
   };
 
@@ -1431,6 +1440,9 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     setExportConfirm(null);
     setExportSheet(null);
     setBranchResetKey((key) => key + 1);
+    setSoundtrackResetKey((key) => key + 1);
+    setSoundtrackBusy(false);
+    soundtrackBusyRef.current = false;
     toast('Started a new project');
   };
 
@@ -1721,7 +1733,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           <span className="brand-name">FinalCap</span> <small>AI Video Editor</small>
         </div>
         <nav className="nav">
-          {[['editor', 'Editor'], ['captions', 'Captions'], ['transcript', 'Transcript'], ['library', 'Library'], ['skills', 'Skills']].map(([id, label]) => (
+          {[['editor', 'Editor'], ['captions', 'Captions'], ['transcript', 'Transcript'], ['soundtrack', 'Music'], ['library', 'Library'], ['skills', 'Skills']].map(([id, label]) => (
             <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}>{label}</button>
           ))}
         </nav>
@@ -1966,6 +1978,20 @@ export default function App({ skipLanding = false, startWithSample = false } = {
             />
           )}
 
+          <div className="soundtrack-host" hidden={view !== 'soundtrack'}>
+            <SoundtrackPanel
+              bytes={videoFileData}
+              mimeType={activeMedia?.mimeType || fileMimeType}
+              label={activeMedia?.label}
+              isAudio={Boolean(activeMedia?.isAudio)}
+              disabled={editorBusy}
+              resetKey={soundtrackResetKey}
+              setVideoFileData={setWorkingVideoFileData}
+              addMessage={addMessage}
+              onBusyChange={handleSoundtrackBusyChange}
+            />
+          </div>
+
           {view === 'library' && (
             <div className="view">
               <h2>Library</h2>
@@ -2051,7 +2077,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                     onClick={(e) => { e.stopPropagation(); handleSampleClick(soundtrackPrompt(previewElsRef.current.get(activeMediaIdRef.current)?.duration)); }}>🎵</button>
                 )}
                 <VoiceButton runPrompt={runVoicePrompt} disabled={false} onNotice={toast} />
-                <button className="send-btn" title={isCallingAPI ? 'Stop' : 'Send'} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); isCallingAPI ? cancelRunning() : handleSend(); }} disabled={!isCallingAPI && (!chatInput.trim() || skillsBusy)}>
+                <button className="send-btn" title={isCallingAPI ? 'Stop' : 'Send'} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); isCallingAPI ? cancelRunning() : handleSend(); }} disabled={!isCallingAPI && (!chatInput.trim() || skillsBusy || soundtrackBusy)}>
                   {isCallingAPI ? '■' : '↑'}
                 </button>
               </div>
