@@ -211,6 +211,30 @@ export function createMediaIndexStore({
       return record;
     },
 
+    /**
+     * Every evidence-entry id in this user's persisted indexes for one media
+     * fingerprint (#228): lets other stores resolve cited `ev_` ids against a
+     * real index instead of trusting the string shape.
+     */
+    async evidenceIdsForUser(userId, fingerprint) {
+      const ids = new Set();
+      if (userId == null || !fingerprint) return ids;
+      const records = await listJobRecords();
+      for (const record of records) {
+        if (String(record.userId ?? '') !== String(userId)) continue;
+        if (record.fingerprint !== fingerprint) continue;
+        const index = record.mediaIndex;
+        if (!index || typeof index !== 'object') continue;
+        for (const value of Object.values(index)) {
+          if (!Array.isArray(value)) continue;
+          for (const item of value) {
+            if (item && typeof item.id === 'string') ids.add(item.id);
+          }
+        }
+      }
+      return ids;
+    },
+
     cleanup,
   };
 }

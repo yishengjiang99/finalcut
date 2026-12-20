@@ -116,16 +116,40 @@ export function createEditBranchesClient({
     return found[0]?.fingerprint || await fingerprintClip(bytes);
   }
 
+  /**
+   * Fingerprint for steps taken from the last applied plan (#228): those
+   * steps belong to the clip the plan ran on, never to whatever clip happens
+   * to be open now. If that clip is no longer in the session, refuse the
+   * save instead of manufacturing a match against the open clip.
+   */
+  async function resolvePlanSaveFingerprint({ bytes, project }) {
+    const found = await sessionFingerprints({ bytes, project });
+    if (lastBaseFingerprint) {
+      if (found.some((row) => row.fingerprint === lastBaseFingerprint)) {
+        return lastBaseFingerprint;
+      }
+      throw new Error(
+        'The last edit plan ran on a clip that is no longer open, so its steps cannot be saved as a branch of the open clip. Re-run the plan on this clip first. Nothing was saved.',
+      );
+    }
+    return found[0]?.fingerprint || await fingerprintClip(bytes);
+  }
+
   return {
     fingerprintClip,
     findMatchingClip,
 
     async saveBranch({ bytes, project, name, steps, citedEvidenceIds, summary, parentBranchId }) {
-      const baseFingerprint = await resolveSaveFingerprint({ bytes, project });
-      const planSteps = Array.isArray(steps) && steps.length ? steps : lastAppliedPlanSteps();
+      const hasExplicitSteps = Array.isArray(steps) && steps.length > 0;
+      const planSteps = hasExplicitSteps ? steps : lastAppliedPlanSteps();
       if (!planSteps?.length) {
         throw new Error('save_edit_branch needs plan steps, or a run_edit_plan that already ran in this session.');
       }
+      // Implicit steps (the last applied plan) bind to the plan's own clip;
+      // explicit steps are the caller's, bound to the open clip (#228).
+      const baseFingerprint = hasExplicitSteps
+        ? await resolveSaveFingerprint({ bytes, project })
+        : await resolvePlanSaveFingerprint({ bytes, project });
       const body = await api('/api/edit-branches', {
         method: 'POST',
         body: {

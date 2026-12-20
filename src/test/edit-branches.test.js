@@ -404,3 +404,115 @@ describe('edit branch offering and web executor', () => {
     setEditBranchStoreForTests(null);
   });
 });
+
+describe('#228 branch plan allowlist and evidence resolution', () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-branches-228-'));
+  });
+
+  it('rejects invented and meta tools in a stored plan, accepts real edit tools', async () => {
+    const store = createEditBranchStore({ dir });
+    await expect(store.createBranch({
+      userId: 1, name: 'bogus', baseFingerprint: FP_A,
+      plan: { steps: [{ id: 's1', tool: 'delete_branch_everything', arguments: {} }] },
+    })).rejects.toThrow(/not available on this build/);
+    await expect(store.createBranch({
+      userId: 1, name: 'nested', baseFingerprint: FP_A,
+      plan: { steps: [{ id: 's1', tool: 'commit_director_edit', arguments: {} }] },
+    })).rejects.toThrow(/cannot be nested/);
+    const ok = await store.createBranch({
+      userId: 1, name: 'real', baseFingerprint: FP_A,
+      plan: { steps: [
+        { id: 's1', tool: 'trim_video', arguments: { start: 0, end: 8 } },
+        { id: 's2', tool: 'adjust_brightness', arguments: { brightness: 0.1 } },
+        { id: 's3', tool: 'remove_range', arguments: { start: 1, end: 2 } },
+      ] },
+    });
+    expect(ok.plan.steps).toHaveLength(3);
+  });
+
+  it('refuses cited evidence ids that do not resolve, accepts ones that do', async () => {
+    const known = new Set(['ev_0123456789abcdef']);
+    const store = createEditBranchStore({
+      dir,
+      resolveEvidenceIds: async () => known,
+    });
+    await expect(store.createBranch({
+      userId: 1, name: 'fabricated', baseFingerprint: FP_A, plan: plan(),
+      citedEvidenceIds: ['ev_aaaaaaaaaaaaaaaa'],
+    })).rejects.toThrow(/do not resolve/);
+    const created = await store.createBranch({
+      userId: 1, name: 'grounded', baseFingerprint: FP_A, plan: plan(),
+      citedEvidenceIds: ['ev_0123456789abcdef'],
+    });
+    expect(created.citedEvidenceIds).toEqual(['ev_0123456789abcdef']);
+    // A fork inheriting the parent's citations is not re-checked (the index
+    // may have expired since); a fork supplying new citations is.
+    known.clear();
+    const fork = await store.forkBranch({ userId: 1, branchId: created.id, name: 'fork' });
+    expect(fork.citedEvidenceIds).toEqual(['ev_0123456789abcdef']);
+    await expect(store.forkBranch({
+      userId: 1, branchId: created.id, name: 'fork2',
+      citedEvidenceIds: ['ev_bbbbbbbbbbbbbbbb'],
+    })).rejects.toThrow(/do not resolve/);
+  });
+
+  it('rejects malformed evidence ids even without a resolver', async () => {
+    const store = createEditBranchStore({ dir });
+    await expect(store.createBranch({
+      userId: 1, name: 'bad id', baseFingerprint: FP_A, plan: plan(),
+      citedEvidenceIds: ['ev_NOT-HEX-AT-ALL!!'],
+    })).rejects.toThrow(/ev_ evidence IDs/);
+  });
+});
+
+describe('#228 client save binding', () => {
+  beforeEach(() => {
+    resetEditBranchSession();
+  });
+
+  function stubClient(store, calls) {
+    const fetchImpl = async (url, init = {}) => {
+      calls.push({ url, init });
+      const body = JSON.parse(init.body);
+      const branch = await store.createBranch({ userId: 1, ...body });
+      return { ok: true, status: 201, json: async () => ({ ok: true, branch }) };
+    };
+    return createEditBranchesClient({ fetch: fetchImpl, fingerprint: fingerprintBytes });
+  }
+
+  it('refuses to save the last plan when its clip is no longer in the session', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-branches-228-client-'));
+    const store = createEditBranchStore({ dir });
+    const calls = [];
+    const client = stubClient(store, calls);
+    const clipA = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const clipB = new Uint8Array([9, 9, 9, 9, 9, 9, 9, 9]);
+    const fpA = await fingerprintBytes(clipA);
+    // Plan ran on clip A; only clip B is open now. Before the fix this saved
+    // clip A's steps bound to clip B's fingerprint.
+    noteEditPlanApplied(plan().steps, fpA);
+    await expect(client.saveBranch({ bytes: clipB, name: 'wrong clip' }))
+      .rejects.toThrow(/no longer open/);
+    expect(calls).toHaveLength(0);
+    expect(await store.listBranches({ userId: 1 })).toHaveLength(0);
+  });
+
+  it('binds the last plan to its own clip when that clip is still in the project', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-branches-228-client2-'));
+    const store = createEditBranchStore({ dir });
+    const calls = [];
+    const client = stubClient(store, calls);
+    const clipA = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const clipB = new Uint8Array([9, 9, 9, 9, 9, 9, 9, 9]);
+    const fpA = await fingerprintBytes(clipA);
+    const project = {
+      listClips: () => [{ id: 'clip-a' }],
+      loadClips: async () => [{ bytes: clipA }],
+    };
+    noteEditPlanApplied(plan().steps, fpA);
+    const saved = await client.saveBranch({ bytes: clipB, project, name: 'right clip' });
+    expect(saved.baseFingerprint).toBe(fpA);
+  });
+});

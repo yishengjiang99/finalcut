@@ -14,6 +14,13 @@ import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import { EDIT_PLAN_MAX_STEPS, validatePlanStructure } from '../editPlan.js';
+import { tools } from '../tools.js';
+import { MEDIA_ANALYSIS_TOOLS } from './mediaAnalysisTools.js';
+import { DIRECTOR_TOOLS } from './directorTools.js';
+import { EDIT_BRANCH_TOOLS } from './editBranchTools.js';
+import { TRANSCRIPT_EDIT_TOOLS } from './transcriptEditTools.js';
+import { STABILIZE_VIDEO_TOOL, REMOVE_SILENCES_TOOL } from './iosHeavyEdits.js';
+import { getMediaIndexStore } from './mediaIndexStore.js';
 
 export const EDIT_BRANCH_SCHEMA_VERSION = 1;
 export const EDIT_BRANCH_STORE_MAX_RECORDS = 80;
@@ -25,7 +32,7 @@ export const EDIT_BRANCH_MAX_EVIDENCE_IDS = 40;
 
 const BRANCH_ID_RE = /^br_[a-f0-9]{16,32}$/;
 const FINGERPRINT_RE = /^[A-Za-z0-9._-]{8,128}$/;
-const EVIDENCE_ID_RE = /^ev_[A-Za-z0-9]{8,32}$/;
+const EVIDENCE_ID_RE = /^ev_[a-f0-9]{16}$/;
 const SAFE_USER_RE = /^[A-Za-z0-9._-]{1,80}$/;
 
 export function defaultEditBranchStoreDir(cwd = process.cwd()) {
@@ -76,6 +83,51 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+/**
+ * Every tool name a branch plan step may reference (#228): the registered
+ * tool catalogs a web client can be offered. Before this allowlist, any
+ * invented tool name was accepted into a persisted plan (validatePlanStructure
+ * only rejected the known meta/read tools when knownTools was null); a stored
+ * name that later became a real tool would have replayed with no
+ * re-confirmation. Web-only definitions that live in v2.js (importing v2.js
+ * here would cycle) are listed by name.
+ */
+const WEB_ONLY_PLAN_TOOL_NAMES = [
+  'apply_edits', 'concat_videos', 'remove_range',
+  'run_ffmpeg', 'search_ffmpeg_capabilities', 'youtube_search', 'recolor_text',
+  'undo_last_edit',
+];
+/**
+ * Legacy op names the web executor (src/toolFunctions.js) dispatches directly
+ * as plan steps even though they are not in the model-facing catalogs (the
+ * apply_edits op set and the audio-op family). A drift-guard test asserts
+ * every toolFunctions key is covered by BRANCH_PLAN_KNOWN_TOOLS.
+ */
+const EXECUTOR_OP_TOOL_NAMES = [
+  'adjust_volume', 'adjust_audio_volume', 'audio_fade',
+  'highpass_filter', 'lowpass_filter', 'audio_highpass', 'audio_lowpass',
+  'echo_effect', 'audio_echo', 'delay_audio', 'audio_delay',
+  'bass_adjustment', 'adjust_bass', 'treble_adjustment', 'adjust_treble',
+  'equalizer', 'audio_equalizer', 'normalize_audio',
+  'audio_compressor', 'audio_dynamic_normalize', 'audio_gate', 'audio_limiter',
+  'audio_chorus', 'audio_flanger', 'audio_phaser', 'audio_tremolo', 'audio_vibrato',
+  'audio_stereo_widen', 'audio_reverse', 'audio_silence_remove', 'audio_pan',
+  'adjust_brightness', 'adjust_contrast', 'adjust_hue', 'adjust_saturation',
+  'apply_color_filter', 'convert_to_format', 'resize_to_aspect_ratio',
+  'get_video_info', 'ffmpeg_cli',
+];
+export const BRANCH_PLAN_KNOWN_TOOLS = new Set([
+  ...tools.map((tool) => tool.function.name),
+  ...MEDIA_ANALYSIS_TOOLS.map((tool) => tool.function.name),
+  ...DIRECTOR_TOOLS.map((tool) => tool.function.name),
+  ...EDIT_BRANCH_TOOLS.map((tool) => tool.function.name),
+  ...TRANSCRIPT_EDIT_TOOLS.map((tool) => tool.function.name),
+  STABILIZE_VIDEO_TOOL.function.name,
+  REMOVE_SILENCES_TOOL.function.name,
+  ...WEB_ONLY_PLAN_TOOL_NAMES,
+  ...EXECUTOR_OP_TOOL_NAMES,
+]);
+
 /** Normalize a run_edit_plan payload to `{ steps }` and reject invalid plans. */
 export function normalizeBranchPlan(plan) {
   let steps = null;
@@ -93,7 +145,7 @@ export function normalizeBranchPlan(plan) {
       : {};
     return { id, tool, arguments: cloneJson(args) };
   });
-  const issue = validatePlanStructure({ steps: normalized }, { surface: 'web' });
+  const issue = validatePlanStructure({ steps: normalized }, { surface: 'web', knownTools: BRANCH_PLAN_KNOWN_TOOLS });
   if (issue) throw fail(issue);
   return { steps: normalized };
 }
@@ -253,6 +305,9 @@ async function readJson(file) {
     return JSON.parse(await fs.readFile(file, 'utf8'));
   } catch (error) {
     if (error && error.code === 'ENOENT') return null;
+    // Same isolation as the media index store (#227): a corrupt record reads
+    // as missing instead of poisoning every list/cleanup for the user.
+    if (error instanceof SyntaxError) return null;
     throw error;
   }
 }
@@ -279,6 +334,12 @@ export function createEditBranchStore({
   maxAgeMs = EDIT_BRANCH_STORE_MAX_AGE_MS,
   maxBytes = EDIT_BRANCH_STORE_MAX_BYTES,
   now = () => Date.now(),
+  // Optional async ({ userId, baseFingerprint }) => Set<string> of evidence
+  // ids that actually exist for that user+clip (#228). When wired, a branch
+  // citing an unresolvable ev_ id is refused at save time instead of storing
+  // fabricated evidence. The production singleton wires the media index
+  // store; bare stores (unit tests) leave it null.
+  resolveEvidenceIds = null,
 } = {}) {
   const root = path.resolve(dir);
 
@@ -312,8 +373,22 @@ export function createEditBranchStore({
       if (!name.endsWith('.json') || name.endsWith('.tmp')) continue;
       const id = name.slice(0, -5);
       if (!isBranchId(id)) continue;
-      const record = await readJson(path.join(folder, name));
-      if (record && typeof record === 'object' && record.id === id) records.push(record);
+      const file = path.join(folder, name);
+      let record = null;
+      try {
+        record = await readJson(file);
+      } catch {
+        record = null;
+      }
+      if (record && typeof record === 'object' && record.id === id) {
+        records.push(record);
+        continue;
+      }
+      if (record === null) {
+        // Corrupt record file: quarantine it so it cannot fail every future
+        // list/cleanup for this user.
+        await fs.unlink(file).catch(() => {});
+      }
     }
     return records;
   }
@@ -381,14 +456,27 @@ export function createEditBranchStore({
       plan,
       citedEvidenceIds = [],
       summary = '',
+      _skipEvidenceCheck = false,
     } = {}) {
       sanitizeUserId(userId);
+      const fingerprint = normalizeFingerprint(baseFingerprint);
+      const evidenceIds = normalizeEvidenceIds(citedEvidenceIds);
       if (parentBranchId != null && parentBranchId !== '') {
         if (!isBranchId(parentBranchId)) throw fail('parentBranchId is invalid');
         const parent = await readOwned(userId, parentBranchId);
         if (!parent) throw fail('parent branch not found', 'not_found');
-        if (parent.baseFingerprint !== normalizeFingerprint(baseFingerprint)) {
+        if (parent.baseFingerprint !== fingerprint) {
           throw fail('parent branch belongs to a different baseFingerprint', 'fingerprint_mismatch');
+        }
+      }
+      if (!_skipEvidenceCheck && resolveEvidenceIds && evidenceIds.length) {
+        const known = await resolveEvidenceIds({ userId, baseFingerprint: fingerprint });
+        const missing = evidenceIds.filter((id) => !known || !known.has(id));
+        if (missing.length) {
+          throw fail(
+            `citedEvidenceIds do not resolve to a saved media index for this clip: ${missing.join(', ')}`,
+            'invalid_arguments',
+          );
         }
       }
       const stamp = nowIso(now);
@@ -397,10 +485,10 @@ export function createEditBranchStore({
         id: mintId(),
         userId: String(userId),
         name: normalizeName(name),
-        baseFingerprint: normalizeFingerprint(baseFingerprint),
+        baseFingerprint: fingerprint,
         parentBranchId: parentBranchId || null,
         plan: normalizeBranchPlan(plan),
-        citedEvidenceIds: normalizeEvidenceIds(citedEvidenceIds),
+        citedEvidenceIds: evidenceIds,
         summary: normalizeSummary(summary),
         createdAt: stamp,
         updatedAt: stamp,
@@ -426,6 +514,9 @@ export function createEditBranchStore({
         plan: plan == null ? parent.plan : plan,
         citedEvidenceIds: citedEvidenceIds == null ? parent.citedEvidenceIds : citedEvidenceIds,
         summary: summary == null ? parent.summary : summary,
+        // Inherited citations were resolved when the parent was created; only
+        // re-resolve when the fork supplies new ones.
+        _skipEvidenceCheck: citedEvidenceIds == null,
       });
     },
 
@@ -488,7 +579,15 @@ export function getEditBranchStore() {
     const storeDir = process.env.VITEST === 'true'
       ? path.join(process.env.FINALCUT_TMP_DIR || os.tmpdir(), 'finalcut-edit-branches-test')
       : defaultEditBranchStoreDir();
-    defaultStore = createEditBranchStore({ dir: storeDir });
+    defaultStore = createEditBranchStore({
+      dir: storeDir,
+      // Production resolves cited ev_ ids against the user's persisted media
+      // indexes (#228). Under VITEST the singleton points at throwaway dirs
+      // and tests inject their own stores/resolvers.
+      resolveEvidenceIds: process.env.VITEST === 'true'
+        ? null
+        : ({ userId, baseFingerprint }) => getMediaIndexStore().evidenceIdsForUser(userId, baseFingerprint),
+    });
   }
   return defaultStore;
 }
