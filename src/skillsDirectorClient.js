@@ -109,6 +109,7 @@ const EVIDENCE_ID = /^ev_[0-9a-f]{16}$/;
 
 export const SKILL_BLOCK_REASONS = Object.freeze({
   align_music_to_video: 'Requires a music track in project',
+  align_music_no_beats: 'Your project has a music track, but the panel has no beat grid for it yet. Ask in chat to sync cuts to the beat.',
   compose_render_graph: 'Use chat to supply a custom render graph',
 });
 
@@ -189,6 +190,23 @@ export function findProjectMusic({ project, media } = {}) {
   return null;
 }
 
+/**
+ * Find the project's music TRACK in the shapes the app actually provides:
+ * a media item that is audio (isAudio / audio MIME / music-ish kind), or the
+ * App bridge's getMusicTrack(). Returns the item as-is, or null. A track is
+ * not a usable align input by itself — it carries no beat grid (#237).
+ */
+export function findProjectMusicTrack({ project, media } = {}) {
+  if (typeof project?.getMusicTrack === 'function') {
+    const track = project.getMusicTrack();
+    if (isPlainObject(track)) return track;
+  }
+  for (const item of Array.isArray(media) ? media : []) {
+    if (looksLikeMusicTrack(item)) return item;
+  }
+  return null;
+}
+
 /** Find a render graph or migrate spec already attached to the project. */
 export function findProjectRenderInput(project) {
   if (!isPlainObject(project)) return null;
@@ -197,6 +215,14 @@ export function findProjectRenderInput(project) {
   if (isPlainObject(project.renderSpec)) return { spec: project.renderSpec };
   if (isPlainObject(project.spec) && (project.spec.plan || project.spec.steps || project.spec.inputs || project.spec.clips)) {
     return { spec: project.spec };
+  }
+  // The App bridge exposes the session's actually-applied plan steps as a
+  // single-chain migrate spec (#237). Only a non-empty step list counts.
+  if (typeof project.getRenderSpec === 'function') {
+    const spec = project.getRenderSpec();
+    if (isPlainObject(spec) && Array.isArray(spec.steps) && spec.steps.length > 0) {
+      return { spec };
+    }
   }
   return null;
 }
@@ -213,6 +239,12 @@ export function skillRunReadiness(skillId, context = {}) {
   if (skillId === 'align_music_to_video') {
     const music = isUsableMusicInput(extra.music) ? extra.music : findProjectMusic(context);
     if (!music) {
+      // Distinguish "no music at all" from "a music track exists but the
+      // panel has no beat grid for it" — the two states need different
+      // user actions, and the second must not claim music is missing (#237).
+      if (findProjectMusicTrack(context)) {
+        return { canRun: false, reason: SKILL_BLOCK_REASONS.align_music_no_beats, extra };
+      }
       return { canRun: false, reason: SKILL_BLOCK_REASONS.align_music_to_video, extra };
     }
     extra.music = music;
@@ -625,10 +657,30 @@ export function createSkillsDirectorClient({
   fetch: fetchImpl = (...args) => fetch(...args),
   headers = () => ({}),
   planDirector = dryRunDirectorEdit,
+  timeoutMs = 30000,
 } = {}) {
+  // Every skills request carries a deadline: a hung fetch must reject so
+  // callers' finally blocks clear their busy state instead of leaving the
+  // panel (and chat send) blocked until reload (#237).
+  async function fetchWithTimeout(url, options = {}) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || typeof AbortController === 'undefined') {
+      return fetchImpl(url, options);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetchImpl(url, { ...options, signal: controller.signal });
+    } catch (error) {
+      if (error?.name === 'AbortError' && !error.code) error.code = 'network';
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function listSkills() {
     try {
-      const response = await fetchImpl(SKILLS_MANIFEST_PATH, {
+      const response = await fetchWithTimeout(SKILLS_MANIFEST_PATH, {
         method: 'GET',
         headers: { ...headers() },
       });
@@ -657,7 +709,7 @@ export function createSkillsDirectorClient({
       error.code = 'invalid_input';
       throw error;
     }
-    const response = await fetchImpl(`/api/skills/${encodeURIComponent(id)}/invoke`, {
+    const response = await fetchWithTimeout(`/api/skills/${encodeURIComponent(id)}/invoke`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

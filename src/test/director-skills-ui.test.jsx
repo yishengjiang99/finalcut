@@ -626,7 +626,7 @@ describe('DirectorSkillsPanel', () => {
       />,
     );
     await waitFor(() => expect(screen.getByText('Align music to picture')).toBeInTheDocument());
-    expect(screen.getByText(SKILL_BLOCK_REASONS.align_music_to_video)).toBeInTheDocument();
+    expect(screen.getByText(SKILL_BLOCK_REASONS.align_music_no_beats)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Run Skill' })).toBeDisabled();
   });
 

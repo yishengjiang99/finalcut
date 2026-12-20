@@ -10,6 +10,7 @@ import CaptionCueEditor from './CaptionCueEditor.jsx';
 import BranchBar from './BranchBar.jsx';
 import ReframeControls, { SafeAreaOverlay } from './ReframeControls.jsx';
 import { soundtrackPrompt } from './soundtrackPrompt.js';
+import { lastAppliedPlanSteps, resetEditBranchSession } from './editBranchesClient.js';
 
 // Timeline strip switch. (It was briefly set false on 2026-10-27 under a
 // misread instruction and restored the same day — the feature ordered off
@@ -719,6 +720,29 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       pendingResultBytesRef.current = bytes;
     },
     undoLastEdit: async (targetId) => undoLastEdit(targetId),
+    // Skills-panel inputs derived from the state this bridge actually owns.
+    // A media item is only a music track descriptor: it does not carry the
+    // beat grid align_music_to_video requires, and readiness says so rather
+    // than pretending the track is absent.
+    getMusicTrack: () => {
+      const item = mediaListRef.current.find((candidate) => candidate.isAudio
+        || String(candidate.mimeType || '').startsWith('audio/')
+        || ['music', 'soundtrack', 'audio'].includes(String(candidate.kind || '').toLowerCase()));
+      return item ? {
+        id: String(item.id),
+        label: item.label,
+        mimeType: item.mimeType,
+        isAudio: Boolean(item.isAudio),
+        kind: item.kind || null,
+        parentId: item.parentId ?? null,
+      } : null;
+    },
+    // The single-chain render spec is the plan actually applied in this
+    // session, not a graph invented from project metadata.
+    getRenderSpec: () => {
+      const steps = lastAppliedPlanSteps();
+      return Array.isArray(steps) && steps.length ? { steps } : null;
+    },
   };
 
   const getVideoTitle = (videoType) => {
@@ -748,6 +772,11 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const handleUpload = async (e) => {
     const files = Array.from(e.target.files);
     if (!files || files.length === 0) return;
+    if (isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current || reframeBusyRef.current) {
+      toast('Wait for the current edit to finish before opening another file.');
+      e.target.value = '';
+      return;
+    }
 
     try {
       const newVideos = [];
@@ -1497,6 +1526,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     mediaBytesRef.current = new Map();
     pendingResultBytesRef.current = null;
     resetEditUndoState({ editHistoryRef, removedMediaIdsRef, lastEditRef });
+    resetEditBranchSession();
     restoreTriedRef.current = new Set();
     projectCreatedAtRef.current = Date.now();
     messageIdCounterRef.current = 1;
