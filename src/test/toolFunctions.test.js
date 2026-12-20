@@ -95,13 +95,16 @@ describe('toolFunctions', () => {
 
   describe('crop_video', () => {
     it('should allow x=0 and y=0 as valid coordinates', async () => {
+      vi.spyOn(engine, 'probeMedia')
+        .mockResolvedValueOnce({ format: { duration: 10 }, streams: [{ codec_type: 'video', width: 1920, height: 1080 }] })
+        .mockResolvedValueOnce({ format: { duration: 10 }, streams: [{ codec_type: 'video', width: 100, height: 100 }] });
       const result = await toolFunctions.crop_video(
         { x: 0, y: 0, width: 100, height: 100 },
         mockVideoFileData,
         mockSetVideoFileData,
         mockAddMessage
       );
-      expect(result).toBe('Video cropped successfully.');
+      expect(result).toMatch(/^Video cropped successfully/);
     });
 
     it('should validate all required parameters', async () => {
@@ -143,17 +146,20 @@ describe('toolFunctions', () => {
         mockSetVideoFileData,
         mockAddMessage
       );
-      expect(result).toBe('Video rotated successfully.');
+      expect(result).toMatch(/^Video rotated successfully/);
     });
 
     it('should handle negative angles', async () => {
+      vi.spyOn(engine, 'probeMedia')
+        .mockResolvedValueOnce({ format: { duration: 10 }, streams: [{ codec_type: 'video', width: 1920, height: 1080 }] })
+        .mockResolvedValueOnce({ format: { duration: 10 }, streams: [{ codec_type: 'video', width: 1080, height: 1920 }] });
       const result = await toolFunctions.rotate_video(
         { angle: -90 },
         mockVideoFileData,
         mockSetVideoFileData,
         mockAddMessage
       );
-      expect(result).toBe('Video rotated successfully.');
+      expect(result).toMatch(/^Video rotated successfully/);
     });
   });
 

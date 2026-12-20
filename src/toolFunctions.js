@@ -25,6 +25,15 @@ import { createMediaAnalysisExecutor, formatAnalyzeSummary, formatSearchResults 
 import { dedupeSrtCues, translatedTrackWithoutDuplicates, parseSrtCues } from './server/captionHelpers.js';
 import { listEffects, resolveApplyEffect, resolveClearEffect } from './effects/effectModel.js';
 import { resolveTargetColor, regionsToPixels, refineInkColor } from './textRecolor.js';
+import { aliasCropArgs } from './wasm/ops/process.js';
+import {
+  parseSilenceDetectLog,
+  silenceDetectFilter,
+  silenceCutOptions,
+  silenceRangesToKeepRanges,
+  keepRangesAreWholeClip,
+} from './server/silenceCut.js';
+import { STABILIZE_VIDEO_TOOL_NAME, REMOVE_SILENCES_TOOL_NAME } from './server/iosHeavyEdits.js';
 
 // Aspect ratio presets for social media platforms
 const ASPECT_RATIO_PRESETS = {
@@ -221,6 +230,46 @@ export async function probeDurationSeconds(bytes, mimeType) {
   } catch {
     return null;
   }
+}
+
+async function probeFrameSize(bytes, mimeType) {
+  try {
+    const { width, height } = engine.summarizeProbe(await engine.probeMedia(bytes, mimeType));
+    return width && height ? { width, height } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Effect ledger for the web editor: apply_effect bakes onto a remembered base
+// so clear_effect can drop one effect and re-render the rest (Dec 12 bugs 2.4 / 2.6).
+let effectLedger = { base: null, rendered: null, stack: [] };
+
+export function resetEffectLedgerForTests() {
+  effectLedger = { base: null, rendered: null, stack: [] };
+}
+
+function ledgerBaseFor(bytes) {
+  if (effectLedger.rendered && bytes === effectLedger.rendered && effectLedger.base) return effectLedger.base;
+  return bytes;
+}
+
+function ledgerStackFor(bytes) {
+  if (effectLedger.rendered && bytes === effectLedger.rendered) return effectLedger.stack.slice();
+  return [];
+}
+
+async function renderEffectStack(base, stack) {
+  let current = base;
+  for (const entry of stack) {
+    current = await processMedia(entry.operation, entry.args, current);
+  }
+  return current;
+}
+
+function rangesOverlap(a, b) {
+  if (!a || !b) return false;
+  return a.start < b.end && b.start < a.end;
 }
 
 /**
@@ -836,19 +885,28 @@ export const toolFunctions = {
   
   crop_video: async (args, videoFileData, setVideoFileData, addMessage) => {
     try {
+      const crop = aliasCropArgs(args || {});
+      if (crop.x === null || crop.x === undefined) crop.x = 0;
+      if (crop.y === null || crop.y === undefined) crop.y = 0;
       // Validate inputs - use strict equality to allow 0 values
-      if (args.x === null || args.x === undefined || args.y === null || args.y === undefined || args.width === null || args.width === undefined || args.height === null || args.height === undefined) {
-        throw new Error('x, y, width, and height are required for cropping');
+      if (crop.width === null || crop.width === undefined || crop.height === null || crop.height === undefined) {
+        throw new Error('width and height are required for cropping');
       }
-      if (args.x < 0 || args.y < 0 || args.width <= 0 || args.height <= 0) {
+      if (crop.x < 0 || crop.y < 0 || crop.width <= 0 || crop.height <= 0) {
         throw new Error('Crop dimensions must be valid positive numbers');
       }
 
-      const data = await processMedia('crop_video', args, videoFileData);
+      const before = await probeFrameSize(videoFileData, currentFileMimeType || 'video/mp4');
+      const data = await processMedia('crop_video', crop, videoFileData);
+      const after = await probeFrameSize(data, lastResultContentType || 'video/mp4');
+      if (before && after && before.width === after.width && before.height === after.height
+        && (before.width !== Number(crop.width) || before.height !== Number(crop.height))) {
+        throw new Error(`crop did not change the frame size (still ${after.width}×${after.height})`);
+      }
       setVideoFileData(data); // Update video data for subsequent edits
       const videoUrl = URL.createObjectURL(new Blob([data], { type: 'video/mp4' }));
       addMessage({ text: 'Processed video (cropped):', videoUrl: videoUrl, mimeType: 'video/mp4' });
-      return 'Video cropped successfully.';
+      return `Video cropped successfully${after ? ` (${after.width}×${after.height})` : ''}.`;
     } catch (error) {
       addMessage({ text: 'Error cropping video: ' + error.message });
       return 'Failed to crop video: ' + error.message;
@@ -861,11 +919,17 @@ export const toolFunctions = {
         throw new Error('Angle is required for rotation');
       }
 
+      const before = await probeFrameSize(videoFileData, currentFileMimeType || 'video/mp4');
       const data = await processMedia('rotate_video', args, videoFileData);
+      const after = await probeFrameSize(data, lastResultContentType || 'video/mp4');
+      const quarter = Math.abs(Number(args.angle)) % 180 === 90;
+      if (quarter && before && after && before.width === after.width && before.height === after.height && before.width !== before.height) {
+        throw new Error(`rotate did not change the frame size (still ${after.width}×${after.height})`);
+      }
       setVideoFileData(data); // Update video data for subsequent edits
       const videoUrl = URL.createObjectURL(new Blob([data], { type: 'video/mp4' }));
       addMessage({ text: 'Processed video (rotated):', videoUrl: videoUrl, mimeType: 'video/mp4' });
-      return 'Video rotated successfully.';
+      return `Video rotated successfully${after ? ` (${after.width}×${after.height})` : ''}.`;
     } catch (error) {
       addMessage({ text: 'Error rotating video: ' + error.message });
       return 'Failed to rotate video: ' + error.message;
@@ -1739,9 +1803,32 @@ export const toolFunctions = {
   audio_pan: async (args, videoFileData, setVideoFileData, addMessage) =>
     runVisualEdit('audio_pan', args, videoFileData, setVideoFileData, addMessage, 'stereo pan'),
   apply_edits: async (args, videoFileData, setVideoFileData, addMessage) => {
-    const edits = Array.isArray(args?.edits) ? args.edits : [];
+    const edits = (Array.isArray(args?.edits) ? args.edits : []).map(step => (
+      step?.op === 'crop_video' ? { ...step, ...aliasCropArgs(step) } : step
+    ));
     const label = edits.map(e => e?.op === 'resize_video' && e.preset ? `resize ${e.preset}` : String(e?.op || '').replace(/_/g, ' ')).join(' + ') || 'edits';
-    return runVisualEdit('apply_edits', { edits }, videoFileData, setVideoFileData, addMessage, label);
+    try {
+      const before = await probeFrameSize(videoFileData, currentFileMimeType || 'video/mp4');
+      const data = await processMedia('apply_edits', { edits }, videoFileData);
+      const after = await probeFrameSize(data, lastResultContentType || 'video/mp4');
+      const crop = edits.find(e => e?.op === 'crop_video');
+      const rotate = edits.find(e => e?.op === 'rotate_video');
+      if (before && after && crop && before.width === after.width && before.height === after.height
+        && (Number(crop.width) !== before.width || Number(crop.height) !== before.height)) {
+        throw new Error(`crop did not change the frame size (still ${after.width}×${after.height})`);
+      }
+      if (before && after && rotate && Math.abs(Number(rotate.angle)) % 180 === 90
+        && before.width === after.width && before.height === after.height && before.width !== before.height) {
+        throw new Error(`rotate did not change the frame size (still ${after.width}×${after.height})`);
+      }
+      setVideoFileData(data);
+      const resultType = (lastResultContentType || 'video/mp4').split(';')[0].trim();
+      addMessage({ text: `Processed video (${label}):`, videoUrl: URL.createObjectURL(new Blob([data], { type: resultType })), mimeType: resultType });
+      return `${label.charAt(0).toUpperCase()}${label.slice(1)} applied successfully${after ? ` (${after.width}×${after.height})` : ''}.`;
+    } catch (error) {
+      addMessage({ text: `Error applying ${label}: ` + error.message });
+      return `Failed to apply ${label}: ` + error.message;
+    }
   },
   resize_video_preset: async (args, videoFileData, setVideoFileData, addMessage) => {
     try {
@@ -1943,19 +2030,42 @@ export const toolFunctions = {
         ? ` (clamped ${Object.entries(resolved.clamped).map(([name, span]) => `${name} ${span.from}→${span.to}`).join(', ')})`
         : '';
       const label = `${resolved.summary}${note}`;
-      const clipId = resolved.target.scope === 'clip' ? String(resolved.target.clipId) : null;
       const clips = typeof project?.listClips === 'function' ? project.listClips() : [];
-      if (clipId && clips.length > 1) {
+      const entry = { effect: resolved.effect, operation: resolved.operation, args: callArgs, range: resolved.range };
+
+      const applyToBytes = async (sourceBytes, sourceLabel) => {
+        const base = ledgerBaseFor(sourceBytes);
+        const stack = [...ledgerStackFor(sourceBytes), entry];
+        const data = await renderEffectStack(base, stack);
+        effectLedger = { base, rendered: data, stack };
+        setVideoFileData(data);
+        const resultType = (lastResultContentType || 'video/mp4').split(';')[0].trim();
+        addMessage({ text: `Processed video (${sourceLabel}):`, videoUrl: URL.createObjectURL(new Blob([data], { type: resultType })), mimeType: resultType });
+        return data;
+      };
+
+      if (resolved.target.scope === 'project' && clips.length > 1 && typeof project?.loadClips === 'function') {
+        const loaded = await project.loadClips(clips.map(clip => clip.id));
+        let openResult = null;
+        for (let i = 0; i < clips.length; i += 1) {
+          const data = await applyToBytes(loaded[i].bytes, `${label} on ${clips[i].label || clips[i].id}`);
+          if (loaded[i].bytes === videoFileData) openResult = data;
+        }
+        if (openResult) setVideoFileData(openResult);
+        return `${label} applied successfully to all ${clips.length} clips.`;
+      }
+
+      const clipId = resolved.target.scope === 'clip' ? String(resolved.target.clipId) : null;
+      if (clipId && clips.length && typeof project?.loadClips === 'function') {
         const clip = clips.find(item => String(item.id) === clipId);
         if (!clip) throw Object.assign(new Error(`clip ${clipId} is not in the clips list; use one of: ${clips.map(item => item.id).join(', ')}`), { code: 'invalid_arguments' });
         const [loaded] = await project.loadClips([clip.id]);
-        return await runVisualEdit(resolved.operation, callArgs, loaded.bytes, setVideoFileData, addMessage, `${label} on ${clip.label || clip.id}`);
+        await applyToBytes(loaded.bytes, `${label} on ${clip.label || clip.id}`);
+        return `${label} applied successfully on ${clip.label || clip.id}.`;
       }
-      const text = await runVisualEdit(resolved.operation, callArgs, videoFileData, setVideoFileData, addMessage, label);
-      if (resolved.target.scope === 'project' && clips.length > 1 && !/^Failed\b/i.test(text)) {
-        return `${text} It was applied to the open clip only: in this editor each clip is edited on its own, so call apply_effect with target { clipId } for each other clip the user means.`;
-      }
-      return text;
+
+      await applyToBytes(videoFileData, label);
+      return `${label.charAt(0).toUpperCase()}${label.slice(1)} applied successfully.`;
     } catch (error) {
       lastExecution.errorCode = lastExecution.errorCode || error?.code || null;
       addMessage({ text: 'Error applying effect: ' + error.message });
@@ -1963,16 +2073,98 @@ export const toolFunctions = {
     }
   },
 
-  clear_effect: async (args, _videoFileData, _setVideoFileData, addMessage) => {
+  clear_effect: async (args, videoFileData, setVideoFileData, addMessage) => {
     try {
       const resolved = resolveClearEffect(args || {});
-      const text = resolved.effect ? `Cleared ${resolved.effect}.` : 'Cleared effects.';
-      addMessage({ text });
-      return text;
+      if (!effectLedger.stack.length || (effectLedger.rendered && videoFileData !== effectLedger.rendered && videoFileData !== effectLedger.base)) {
+        throw new Error('no tracked effects to remove from the current clip');
+      }
+      const nextStack = effectLedger.stack.filter((entry) => {
+        if (resolved.effect && entry.effect !== resolved.effect) return true;
+        if (resolved.range) {
+          if (!entry.range) return true;
+          return !rangesOverlap(entry.range, resolved.range);
+        }
+        return false;
+      });
+      if (nextStack.length === effectLedger.stack.length) {
+        throw new Error(resolved.effect ? `effect ${resolved.effect} is not on the current clip` : 'no matching effects to clear');
+      }
+      const data = nextStack.length ? await renderEffectStack(effectLedger.base, nextStack) : effectLedger.base;
+      effectLedger = { base: effectLedger.base, rendered: data, stack: nextStack };
+      setVideoFileData(data);
+      const resultType = (lastResultContentType || 'video/mp4').split(';')[0].trim();
+      addMessage({
+        text: resolved.effect ? `Cleared ${resolved.effect} and re-rendered the clip:` : 'Cleared effects and restored the clip:',
+        videoUrl: URL.createObjectURL(new Blob([data], { type: resultType })),
+        mimeType: resultType,
+      });
+      return resolved.effect ? `Cleared ${resolved.effect} and re-rendered the clip.` : 'Cleared effects and re-rendered the clip.';
     } catch (error) {
       lastExecution.errorCode = lastExecution.errorCode || error?.code || null;
       addMessage({ text: 'Error clearing effect: ' + error.message });
-      return 'Failed to clear effect: ' + error.message;
+      return `Failed to clear effect: ${error.message}. Nothing was changed.`;
+    }
+  },
+
+  [STABILIZE_VIDEO_TOOL_NAME]: async (args, videoFileData, setVideoFileData, addMessage) => {
+    try {
+      const data = await processMedia('stabilize_video', args || {}, videoFileData);
+      setVideoFileData(data);
+      addMessage({ text: 'Processed video (stabilized):', videoUrl: URL.createObjectURL(new Blob([data], { type: 'video/mp4' })), mimeType: 'video/mp4' });
+      return 'Video stabilized successfully.';
+    } catch (error) {
+      addMessage({ text: 'Error stabilizing video: ' + error.message });
+      return 'Failed to stabilize video: ' + error.message;
+    }
+  },
+
+  [REMOVE_SILENCES_TOOL_NAME]: async (args, videoFileData, setVideoFileData, addMessage) => {
+    try {
+      const options = silenceCutOptions(args || {});
+      const mimeType = currentFileMimeType || 'video/mp4';
+      const total = await probeDurationSeconds(videoFileData, mimeType);
+      if (total === null) throw new Error('The clip length could not be measured, so silences cannot be removed safely');
+      let log = '';
+      try {
+        log = await engine.captureAnalysisLog(videoFileData, mimeType, ({ input }) => [
+          '-hide_banner', '-nostdin', '-i', input, '-af', silenceDetectFilter(options), '-vn', '-f', 'null', '-',
+        ]);
+        lastExecution.executedOn = 'browser';
+      } catch (error) {
+        if (!['unsupported_in_browser', 'wasm_load_failed', 'wasm_timeout'].includes(error?.code)) throw error;
+        const data = await processVideoOnServer('remove_silences', args || {}, videoFileData);
+        setVideoFileData(data);
+        addMessage({ text: 'Processed video (silences removed):', videoUrl: URL.createObjectURL(new Blob([data], { type: 'video/mp4' })), mimeType: 'video/mp4' });
+        return 'Removed silent gaps and joined the remaining parts.';
+      }
+      const parsed = parseSilenceDetectLog(log);
+      const silences = parsed.ranges.slice();
+      if (parsed.openStart != null) silences.push({ start: parsed.openStart, end: total });
+      const keep = silenceRangesToKeepRanges(silences, total, options);
+      if (keepRangesAreWholeClip(keep, total)) {
+        return 'No silent gaps long enough to cut; the clip was left unchanged.';
+      }
+      const parts = [];
+      for (const segment of keep) {
+        parts.push(await processMedia('trim_video', { start: segment.start, end: segment.end, precise: true }, videoFileData));
+      }
+      let data = parts[0];
+      if (parts.length > 1) {
+        data = await engine.concatClips(parts.map(bytes => ({ bytes, mimeType: lastResultContentType || mimeType })));
+      }
+      const expected = keep.reduce((sum, s) => sum + (s.end - s.start), 0);
+      const actual = await probeDurationSeconds(data, lastResultContentType || mimeType);
+      const mismatch = durationMismatch(actual, expected, { floor: 1.5, ratio: 0.08 });
+      if (mismatch) {
+        throw new Error(`the result is ${round1(mismatch.actual)}s but the kept parts add up to ${round1(mismatch.expected)}s`);
+      }
+      setVideoFileData(data);
+      addMessage({ text: 'Processed video (silences removed):', videoUrl: URL.createObjectURL(new Blob([data], { type: lastResultContentType || 'video/mp4' })), mimeType: lastResultContentType || 'video/mp4' });
+      return `Removed silent gaps and joined the remaining parts${actual !== null ? ` (${round1(actual)}s)` : ''}.`;
+    } catch (error) {
+      addMessage({ text: 'Error removing silences: ' + error.message });
+      return 'Failed to remove silences: ' + error.message;
     }
   },
 

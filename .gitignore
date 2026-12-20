@@ -34,3 +34,6 @@ __pycache__/
 # Artifact-graded eval: generated media and run output. The generator is tracked.
 evals/fixtures/cache/
 evals/results/
+
+# Persisted media-analysis indexes (survive process restarts; not source).
+data/

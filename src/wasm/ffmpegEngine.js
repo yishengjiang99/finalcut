@@ -117,7 +117,7 @@ async function run(job) {
   setState({ phase: 'running', progress: null, etaSeconds: null, error: null });
   try {
     const result = await getHost().runJob({ signal: getFetchAbortSignal() || undefined, ...job });
-    if (!result.data?.length) throw Object.assign(new Error('FFmpeg produced an empty file'), { code: 'wasm_exec_failed' });
+    if (!job.allowNoOutput && !result.data?.length) throw Object.assign(new Error('FFmpeg produced an empty file'), { code: 'wasm_exec_failed' });
     setState({ phase: 'ready', progress: 1, etaSeconds: 0 });
     return result;
   } catch (error) {
@@ -404,6 +404,20 @@ export async function thumbnail(videoBytes, mime, { at = 0, width = 320 } = {}) 
     buildArgv: ({ inputs, output }) => buildThumbnailArgs({ input: inputs[0], output, at, width }),
   });
   return data;
+}
+
+/**
+ * Run a read-only analysis pass (silencedetect, etc.) and return ffmpeg's log.
+ * The wasm host keeps the last log lines; this is how interior silence is
+ * measured in the browser without uploading the clip.
+ */
+export async function captureAnalysisLog(bytes, mime, buildArgv) {
+  const { stderr } = await run({
+    inputs: [toFile(bytes, mime)],
+    allowNoOutput: true,
+    buildArgv: ({ inputs }) => buildArgv({ input: inputs[0] }),
+  });
+  return String(stderr || '');
 }
 
 /** Run a model-written `ffmpeg -i input … output.<ext>` command. Errors carry `stderr`. */

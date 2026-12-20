@@ -172,6 +172,7 @@ export function buildMediaIndex({
     featureMap[name] = {
       status: feature.status,
       ...(typeof feature.detail === 'string' && feature.detail ? { detail: feature.detail.slice(0, MAX_RATIONALE_LENGTH) } : {}),
+      ...(typeof feature.provenance === 'string' && feature.provenance ? { provenance: feature.provenance.slice(0, 64) } : {}),
     };
   }
   const measuredNumber = (value) => (isFiniteNumber(value) ? round3(value) : value);

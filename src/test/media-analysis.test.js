@@ -437,6 +437,7 @@ describe('analyzeMediaFile (injected runner)', () => {
       run: fakeRun(),
       probe,
       transcriptSegments: [{ start: 1, end: 2, text: 'hello world' }],
+      transcribe: null,
     });
     expect(validateMediaIndex(index)).toEqual([]);
     expect(index.status).toBe('complete');
@@ -447,6 +448,8 @@ describe('analyzeMediaFile (injected runner)', () => {
     expect(index.features.black.status).toBe('complete');
     expect(index.loudness.integratedLufs).toBe(-14);
     expect(index.transcript).toHaveLength(1);
+    expect(index.transcript[0].provenance).toBe('supplied_captions');
+    expect(index.features.transcript.provenance).toBe('supplied_captions');
     expect(index.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     for (const name of VISION_FEATURES) {
       expect(index.features[name]).toEqual({ status: 'skipped', detail: SERVER_VISION_SKIP_DETAIL });
@@ -461,7 +464,7 @@ describe('analyzeMediaFile (injected runner)', () => {
   });
 
   it('marks one failed pass as a partial index, not a failed one', async () => {
-    const index = await analyzeMediaFile({ inputPath: file, run: fakeRun({ failScenes: true }), probe });
+    const index = await analyzeMediaFile({ inputPath: file, run: fakeRun({ failScenes: true }), probe, transcribe: null });
     expect(index.status).toBe('partial');
     expect(index.features.scenes.status).toBe('failed');
     expect(index.features.silence.status).toBe('complete');
@@ -479,10 +482,60 @@ describe('analyzeMediaFile (injected runner)', () => {
   });
 
   it('skips transcript honestly when no segments are supplied', async () => {
-    const index = await analyzeMediaFile({ inputPath: file, run: fakeRun(), probe });
+    const index = await analyzeMediaFile({ inputPath: file, run: fakeRun(), probe, transcribe: null });
     expect(index.features.transcript.status).toBe('skipped');
     expect(index.features.transcript.detail).toContain('no transcript supplied');
     expect(index.transcript).toEqual([]);
+  });
+
+  it('records supplied_captions provenance on caller-supplied segments', async () => {
+    const index = await analyzeMediaFile({
+      inputPath: file,
+      run: fakeRun(),
+      probe,
+      transcriptSegments: [{ start: 1, end: 2, text: 'hello from captions' }],
+    });
+    expect(index.features.transcript).toMatchObject({ status: 'complete', provenance: 'supplied_captions' });
+    expect(index.transcript[0].provenance).toBe('supplied_captions');
+    expect(JSON.stringify(summarizeMediaIndex(index))).not.toContain('hello from captions');
+  });
+
+  it('records asr provenance when the transcriber returns segments', async () => {
+    const index = await analyzeMediaFile({
+      inputPath: file,
+      run: fakeRun(),
+      probe,
+      transcribe: async () => [{ start: 1.5, end: 3, text: 'spoken by the actor' }],
+    });
+    expect(index.features.transcript).toMatchObject({ status: 'complete', provenance: 'asr' });
+    expect(index.transcript).toHaveLength(1);
+    expect(index.transcript[0]).toMatchObject({ text: 'spoken by the actor', provenance: 'asr' });
+    expect(JSON.stringify(summarizeMediaIndex(index))).not.toContain('spoken by the actor');
+  });
+
+  it('skips transcript when the media has no audio track', async () => {
+    const index = await analyzeMediaFile({
+      inputPath: file,
+      run: fakeRun(),
+      probe: async () => ({ duration: 10, hasAudio: false }),
+      transcribe: async () => { throw new Error('transcriber should not run without audio'); },
+    });
+    expect(index.features.transcript).toMatchObject({ status: 'skipped', detail: 'no audio track' });
+    expect(index.transcript).toEqual([]);
+  });
+
+  it('marks transcript failed and the index partial when the transcriber throws', async () => {
+    const index = await analyzeMediaFile({
+      inputPath: file,
+      run: fakeRun(),
+      probe,
+      transcribe: async () => { throw new Error('asr backend unavailable'); },
+    });
+    expect(index.status).toBe('partial');
+    expect(index.features.transcript.status).toBe('failed');
+    expect(index.features.transcript.detail).toMatch(/asr backend unavailable/);
+    expect(index.transcript).toEqual([]);
+    expect(index.features.scenes.status).toBe('complete');
   });
 
   it('honors a source-time range: window offsets and transcript clipping', async () => {
@@ -495,6 +548,7 @@ describe('analyzeMediaFile (injected runner)', () => {
         { start: 0, end: 1, text: 'outside the window' },
         { start: 3, end: 4, text: 'inside the window' },
       ],
+      transcribe: null,
     });
     expect(index.range).toEqual({ start: 2, end: 9 });
     expect(index.shots.map(s => [s.start, s.end])).toEqual([[2, 6], [6, 9]]);
@@ -530,7 +584,7 @@ describe.skipIf(!ffmpegAvailable)('analyzeMediaFile (real ffmpeg fixture)', () =
   afterAll(async () => { await fs.rm(dir, { recursive: true, force: true }); });
 
   it('detects the scene cut, the silence gap and the loudness of a known fixture', async () => {
-    const index = await analyzeMediaFile({ inputPath: fixture });
+    const index = await analyzeMediaFile({ inputPath: fixture, transcribe: null });
     expect(validateMediaIndex(index)).toEqual([]);
     expect(index.durationSeconds).toBeGreaterThan(3.9);
     expect(index.hasAudio).toBe(true);
@@ -583,7 +637,7 @@ describe.skipIf(!ffmpegAvailable)('analyzeMediaFile silence positions (real ffmp
   }
 
   it('stores a MID-CLIP silence at its true position (8–14s of 24s)', async () => {
-    const index = await analyzeMediaFile({ inputPath: fixtures.mid });
+    const index = await analyzeMediaFile({ inputPath: fixtures.mid, transcribe: null });
     expect(index.features.silence.status).toBe('complete');
     expectSilenceNear(index, 8, 14);
     // No spurious silence at the start of the clip (the fabricated shape).
@@ -593,13 +647,13 @@ describe.skipIf(!ffmpegAvailable)('analyzeMediaFile silence positions (real ffmp
   }, 60_000);
 
   it('stores a START-OF-CLIP silence at 0–3s', async () => {
-    const index = await analyzeMediaFile({ inputPath: fixtures.start });
+    const index = await analyzeMediaFile({ inputPath: fixtures.start, transcribe: null });
     expect(index.features.silence.status).toBe('complete');
     expectSilenceNear(index, 0, 3);
   }, 60_000);
 
   it('stores an END-OF-CLIP silence running to the duration (open-ended pairing)', async () => {
-    const index = await analyzeMediaFile({ inputPath: fixtures.end });
+    const index = await analyzeMediaFile({ inputPath: fixtures.end, transcribe: null });
     expect(index.features.silence.status).toBe('complete');
     const hit = expectSilenceNear(index, 5, 8);
     expect(Math.abs(hit.end - index.durationSeconds)).toBeLessThanOrEqual(0.6);
@@ -641,7 +695,7 @@ describe.skipIf(!ffmpegAvailable)('analyzeMediaFile black segments (real ffmpeg)
   afterAll(async () => { await fs.rm(dir, { recursive: true, force: true }); });
 
   it('finds the black segment at its true position (8–14s), alongside the silence', async () => {
-    const index = await analyzeMediaFile({ inputPath: withBlack });
+    const index = await analyzeMediaFile({ inputPath: withBlack, transcribe: null });
     expect(validateMediaIndex(index)).toEqual([]);
     expect(index.features.black.status).toBe('complete');
     const hit = index.blackSegments.find(s => Math.abs(s.start - 8) <= 0.5 && Math.abs(s.end - 14) <= 0.5);
@@ -657,7 +711,7 @@ describe.skipIf(!ffmpegAvailable)('analyzeMediaFile black segments (real ffmpeg)
   }, 60_000);
 
   it('reports no black segments for a clip with none (dark background is not black)', async () => {
-    const index = await analyzeMediaFile({ inputPath: noBlack });
+    const index = await analyzeMediaFile({ inputPath: noBlack, transcribe: null });
     expect(index.features.black.status).toBe('complete');
     expect(index.blackSegments).toEqual([]);
   }, 60_000);

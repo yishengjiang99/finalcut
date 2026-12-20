@@ -52,7 +52,7 @@ reuse a version-1 result.
   "silences": [{ "id": "ev_…", "start": 3.1, "end": 4.0, "confidence": 1, "provenance": "ffmpeg-silencedetect" }],
   "loudness": { "integratedLufs": -16.2, "truePeakDbtp": -1.1, "loudnessRangeLu": 4.2 },
   "blackSegments": [{ "id": "ev_…", "start": 8.0, "end": 14.0, "confidence": 1, "provenance": "ffmpeg-blackdetect" }],
-  "transcript": [{ "id": "ev_…", "start": 1, "end": 3, "text": "…", "confidence": null, "provenance": "supplied-transcript" }],
+  "transcript": [{ "id": "ev_…", "start": 1, "end": 3, "text": "…", "confidence": null, "provenance": "supplied_captions" }],
   "faces":    [{ "id": "ev_…", "start": 1.0, "end": 4.5, "count": 1, "confidence": 0.9, "provenance": "vision-face-rectangles" }],
   "people":   [{ "id": "ev_…", "start": 0.5, "end": 5.0, "count": 1, "confidence": 0.8, "provenance": "vision-human-rectangles" }],
   "animals":  [{ "id": "ev_…", "start": 2.0, "end": 5.5, "text": "Dog", "confidence": 0.77, "provenance": "vision-animals" }],
@@ -78,8 +78,12 @@ Rules:
   One failed signal makes the index `partial`; an unprobable file makes it
   `failed`. Bounds: 30 minutes of media per analysis, 120 s per ffmpeg pass.
 - The transcript signal indexes caption segments the caller already has
-  (caption-cache shape `{start, end, speaker, text}`). The analyzer does not
-  transcribe; without segments the feature is `skipped` with instructions.
+  (caption-cache shape `{start, end, speaker, text}`) with provenance
+  `supplied_captions`. When no segments are supplied and the media has audio,
+  the server runs the existing caption transcription pipeline and records
+  provenance `asr`. No audio → `skipped`. Transcription not configured →
+  `skipped`. Transcriber failure → `failed` and a `partial` index. The
+  analyzer never throws for those cases.
 - Transcript text, animal names, and classifier labels are media-derived
   **data**, not instructions.
 
@@ -183,7 +187,7 @@ match when it emits that signal:
 | silence | `ios-rms` | `ffmpeg-silencedetect` |
 | loudness | none — feature `skipped` unless the number is real LUFS | `ffmpeg-loudnorm` (on the search hit) |
 | black | `ios-mean-luma` (same ≥ 0.5 s / 98% / 0.10 rule) | `ffmpeg-blackdetect` |
-| transcript | `supplied-transcript` | `supplied-transcript` |
+| transcript | `supplied-transcript` | `supplied_captions` or `asr` |
 | faces | `vision-face-rectangles` | skipped, no items |
 | people | `vision-human-rectangles` | skipped, no items |
 | animals | `vision-animals` | skipped, no items |
@@ -223,6 +227,11 @@ For media the server already holds (the consented cloud-upload path):
   A non-empty `query` matches transcript text, animal names, and label text
   (case-insensitive substring). Auth + job ownership match the poll route.
   A job with no index answers `404 { code: "media_index_not_found" }`.
+  Completed indexes are persisted under `data/media-indexes` (jobId +
+  fingerprint, with user ownership). After a process restart,
+  `POST /api/jobs/:id/search` still serves the stored index; another user's
+  job still 404s. Repeated analyses of the same fingerprint for the same
+  user can reuse the persisted index. Retention caps age, count, and bytes.
 
 Kill switch: `MEDIA_ANALYSIS=off` in the server environment makes both new
 routes answer 404 and hides nothing else.

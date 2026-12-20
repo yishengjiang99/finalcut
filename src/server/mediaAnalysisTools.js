@@ -44,7 +44,7 @@ export const ANALYZE_MEDIA_TOOL = Object.freeze({
   function: Object.freeze({
     name: ANALYZE_MEDIA_TOOL_NAME,
     description: 'Analyze the current media (or the target clip) and build its media index: scene/shot boundaries, ' +
-      'silence intervals, loudness, black-frame segments, and transcript segments when captions already exist. ' +
+      'silence intervals, loudness, black-frame segments, and transcript segments (supplied captions, or server ASR when none are supplied). ' +
       'On device the index can also include face intervals, people, animals (cat and dog), image labels, aesthetic scores (iOS 18+), and horizon angle. ' +
       'Read-only — it never changes the media. ' +
       'Returns a summary only: per-signal status (complete, partial, failed, skipped), counts, the silence and black intervals, and loudness. ' +
@@ -61,7 +61,7 @@ export const ANALYZE_MEDIA_TOOL = Object.freeze({
         features: Object.freeze({
           type: 'array',
           items: Object.freeze({ type: 'string', enum: MEDIA_FEATURES }),
-          description: 'Signals to (re)analyze. Omit for all of them. "transcript" only indexes caption segments that already exist; it does not transcribe. ' +
+          description: 'Signals to (re)analyze. Omit for all of them. "transcript" uses supplied caption segments when present, otherwise server ASR when the media has audio. ' +
             '"faces", "people", "animals", "label", "aesthetic" and "horizon" are measured on device with Vision. Where Vision is unavailable they are skipped, never estimated. "aesthetic" requires iOS 18 or newer on device.',
         }),
       }),
