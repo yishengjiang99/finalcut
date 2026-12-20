@@ -105,6 +105,135 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+const EVIDENCE_ID = /^ev_[0-9a-f]{16}$/;
+
+export const SKILL_BLOCK_REASONS = Object.freeze({
+  align_music_to_video: 'Requires a music track in project',
+  compose_render_graph: 'Use chat to supply a custom render graph',
+});
+
+function beatTime(beat) {
+  if (typeof beat === 'number') return beat;
+  if (isPlainObject(beat) && Number.isFinite(beat.time)) return beat.time;
+  return NaN;
+}
+
+function beatHasEvidence(beat, fingerprint) {
+  if (isPlainObject(beat) && typeof beat.id === 'string' && EVIDENCE_ID.test(beat.id)) return true;
+  return Boolean(fingerprint);
+}
+
+/** True when a music object can be sent to align_music_to_video without failing validation. */
+export function isUsableMusicInput(music) {
+  if (!isPlainObject(music)) return false;
+  if (typeof music.assetId !== 'string' || !music.assetId.trim()) return false;
+  if (!Number.isFinite(music.durationSeconds) || music.durationSeconds <= 0) return false;
+  if (!Array.isArray(music.beats) || music.beats.length === 0) return false;
+  const fingerprint = typeof music.fingerprint === 'string' && music.fingerprint.trim()
+    ? music.fingerprint.trim()
+    : '';
+  return music.beats.every((beat) => {
+    const time = beatTime(beat);
+    return Number.isFinite(time) && time >= 0 && beatHasEvidence(beat, fingerprint);
+  });
+}
+
+function musicFromCandidate(candidate) {
+  if (!isPlainObject(candidate)) return null;
+  if (isUsableMusicInput(candidate.music)) return candidate.music;
+  const music = {
+    assetId: String(candidate.assetId || candidate.id || '').trim(),
+    durationSeconds: Number(candidate.durationSeconds ?? candidate.duration),
+    beats: candidate.beats,
+    ...(typeof candidate.fingerprint === 'string' && candidate.fingerprint
+      ? { fingerprint: candidate.fingerprint }
+      : {}),
+    ...(Array.isArray(candidate.energySections) ? { energySections: candidate.energySections } : {}),
+  };
+  if (isUsableMusicInput(music)) return music;
+  if (Array.isArray(candidate.clips)) {
+    for (const clip of candidate.clips) {
+      const nested = musicFromCandidate({ ...clip, kind: candidate.kind || clip?.kind });
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function looksLikeMusicTrack(item) {
+  if (!isPlainObject(item)) return false;
+  const kind = String(item.kind || item.type || item.role || '').toLowerCase();
+  if (kind === 'music' || kind === 'soundtrack' || kind === 'audio') return true;
+  if (item.isAudio) return true;
+  return String(item.mimeType || '').startsWith('audio/');
+}
+
+/** Find a music object with beats on the active project or media list. */
+export function findProjectMusic({ project, media } = {}) {
+  if (isUsableMusicInput(project?.music)) return project.music;
+  const tracks = [
+    ...(Array.isArray(project?.audioTracks) ? project.audioTracks : []),
+    ...(Array.isArray(project?.musicTracks) ? project.musicTracks : []),
+  ];
+  for (const track of tracks) {
+    const music = musicFromCandidate(track);
+    if (music) return music;
+  }
+  for (const item of Array.isArray(media) ? media : []) {
+    if (!looksLikeMusicTrack(item) && !isUsableMusicInput(item?.music) && !Array.isArray(item?.beats)) {
+      continue;
+    }
+    const music = musicFromCandidate(item);
+    if (music) return music;
+  }
+  return null;
+}
+
+/** Find a render graph or migrate spec already attached to the project. */
+export function findProjectRenderInput(project) {
+  if (!isPlainObject(project)) return null;
+  if (isPlainObject(project.renderGraph)) return { graph: project.renderGraph };
+  if (isPlainObject(project.graph)) return { graph: project.graph };
+  if (isPlainObject(project.renderSpec)) return { spec: project.renderSpec };
+  if (isPlainObject(project.spec) && (project.spec.plan || project.spec.steps || project.spec.inputs || project.spec.clips)) {
+    return { spec: project.spec };
+  }
+  return null;
+}
+
+/**
+ * Decide whether a skill can run from the Skills panel with the inputs
+ * currently on the clip/project. Missing required extras disable the button
+ * instead of letting a guaranteed invoke error through.
+ */
+export function skillRunReadiness(skillId, context = {}) {
+  const extra = isPlainObject(context.extra) ? { ...context.extra } : {};
+  if (context.phrase && extra.phrase == null) extra.phrase = context.phrase;
+
+  if (skillId === 'align_music_to_video') {
+    const music = isUsableMusicInput(extra.music) ? extra.music : findProjectMusic(context);
+    if (!music) {
+      return { canRun: false, reason: SKILL_BLOCK_REASONS.align_music_to_video, extra };
+    }
+    extra.music = music;
+    return { canRun: true, reason: '', extra };
+  }
+
+  if (skillId === 'compose_render_graph') {
+    if (isPlainObject(extra.graph) || isPlainObject(extra.spec)) {
+      return { canRun: true, reason: '', extra };
+    }
+    const derived = findProjectRenderInput(context.project);
+    if (!derived) {
+      return { canRun: false, reason: SKILL_BLOCK_REASONS.compose_render_graph, extra };
+    }
+    Object.assign(extra, derived);
+    return { canRun: true, reason: '', extra };
+  }
+
+  return { canRun: true, reason: '', extra };
+}
+
 function round3(n) {
   return Math.round(n * 1000) / 1000;
 }

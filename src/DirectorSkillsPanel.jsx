@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createSkillsDirectorClient,
   friendlySkillsError,
+  skillRunReadiness,
 } from './skillsDirectorClient.js';
 import {
   ensureClipTranscript,
@@ -45,6 +46,8 @@ export default function DirectorSkillsPanel({
   setVideoFileData,
   addMessage,
   project,
+  media,
+  onBusyChange,
   client = defaultClient,
   loadIndex = loadClipMediaIndex,
   analyzeClip = ensureClipTranscript,
@@ -65,10 +68,17 @@ export default function DirectorSkillsPanel({
   const [previewing, setPreviewing] = useState(false);
   const [applying, setApplying] = useState(false);
   const [preview, setPreview] = useState(null);
+  const [previewedPrompt, setPreviewedPrompt] = useState('');
   const [directorError, setDirectorError] = useState('');
   const [directorStatus, setDirectorStatus] = useState('');
+  const onBusyChangeRef = useRef(onBusyChange);
+  onBusyChangeRef.current = onBusyChange;
 
   const busy = disabled || Boolean(runningId) || previewing || applying;
+
+  const markAppBusy = (value) => {
+    if (typeof onBusyChangeRef.current === 'function') onBusyChangeRef.current(Boolean(value));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -91,13 +101,15 @@ export default function DirectorSkillsPanel({
 
   useEffect(() => {
     setPreview(null);
+    setPreviewedPrompt('');
     setDirectorError('');
     setDirectorStatus('');
     setSkillStatus('');
     setSkillError('');
   }, [bytes]);
 
-  const canApply = Boolean(preview?.ok && preview?.preview?.proposalId);
+  const briefChanged = Boolean(preview?.preview) && prompt.trim() !== previewedPrompt;
+  const canApply = Boolean(preview?.ok && preview?.preview?.proposalId) && !briefChanged;
 
   const criticText = useMemo(() => preview?.criticNote || '', [preview]);
 
@@ -106,9 +118,21 @@ export default function DirectorSkillsPanel({
       setSkillError('Add a video or audio file, then run a skill on it.');
       return;
     }
+    const readiness = skillRunReadiness(skill.id, {
+      project,
+      media,
+      phrase,
+      extra: phrase ? { phrase } : {},
+    });
+    if (!readiness.canRun) {
+      setSkillStatus('');
+      setSkillError(readiness.reason);
+      return;
+    }
     setRunningId(skill.id);
     setSkillError('');
     setSkillStatus(`Running ${skill.title}…`);
+    markAppBusy(true);
     try {
       const mediaIndex = skill.id === 'manage_edit_branches'
         ? await loadIndex(bytes)
@@ -117,7 +141,7 @@ export default function DirectorSkillsPanel({
         skillId: skill.id,
         mediaIndex,
         phrase,
-        extra: phrase ? { phrase } : {},
+        extra: readiness.extra,
       });
       setSkillStatus(ran.summary || `${skill.title} finished.`);
     } catch (error) {
@@ -125,6 +149,7 @@ export default function DirectorSkillsPanel({
       setSkillError(friendlySkillsError(error, `${skill.title} could not run. Try again.`));
     } finally {
       setRunningId('');
+      markAppBusy(false);
     }
   };
 
@@ -133,14 +158,18 @@ export default function DirectorSkillsPanel({
       setDirectorError('Add a video or audio file, then preview a Director Mode plan.');
       return;
     }
+    const brief = prompt;
     setPreviewing(true);
     setDirectorError('');
     setDirectorStatus('Previewing storyboard…');
     setPreview(null);
+    setPreviewedPrompt('');
+    markAppBusy(true);
     try {
       const index = await ensureIndex({ bytes, mimeType, label, loadIndex, analyzeClip });
-      const planned = await client.previewDirectorEdit({ prompt, index });
+      const planned = await client.previewDirectorEdit({ prompt: brief, index });
       setPreview(planned);
+      setPreviewedPrompt(String(brief || '').trim());
       if (planned.ok) {
         setDirectorStatus('Storyboard preview is ready. The clip has not been changed.');
       } else {
@@ -152,6 +181,7 @@ export default function DirectorSkillsPanel({
       setDirectorError(friendlySkillsError(error, 'Could not preview this Director Mode plan.'));
     } finally {
       setPreviewing(false);
+      markAppBusy(false);
     }
   };
 
@@ -160,6 +190,7 @@ export default function DirectorSkillsPanel({
     setApplying(true);
     setDirectorError('');
     setDirectorStatus('Applying the approved plan…');
+    markAppBusy(true);
     try {
       const result = await commitDirector(
         { proposalId: preview.preview.proposalId },
@@ -175,11 +206,13 @@ export default function DirectorSkillsPanel({
       }
       setDirectorStatus(String(result || 'Director plan applied.'));
       setPreview(null);
+      setPreviewedPrompt('');
     } catch (error) {
       setDirectorStatus('');
       setDirectorError(friendlySkillsError(error, 'The director plan could not be applied. Nothing was changed.'));
     } finally {
       setApplying(false);
+      markAppBusy(false);
     }
   };
 
@@ -227,28 +260,39 @@ export default function DirectorSkillsPanel({
               />
             </label>
             <ul className="ds-skill-list">
-              {skills.map((skill) => (
-                <li key={skill.id} className="ds-skill">
-                  <div className="ds-skill-copy">
-                    <div className="ds-skill-title">{skill.title}</div>
-                    <p className="ds-skill-desc">{skill.description}</p>
-                    <div className="ds-tags">
-                      <span className="ds-tag">{skill.category}</span>
-                      {(skill.tags || []).map((tag) => (
-                        <span key={tag} className="ds-tag dim">{tag}</span>
-                      ))}
+              {skills.map((skill) => {
+                const readiness = skillRunReadiness(skill.id, {
+                  project,
+                  media,
+                  phrase,
+                  extra: phrase ? { phrase } : {},
+                });
+                return (
+                  <li key={skill.id} className="ds-skill">
+                    <div className="ds-skill-copy">
+                      <div className="ds-skill-title">{skill.title}</div>
+                      <p className="ds-skill-desc">{skill.description}</p>
+                      {!readiness.canRun && (
+                        <p className="ds-skill-need">{readiness.reason}</p>
+                      )}
+                      <div className="ds-tags">
+                        <span className="ds-tag">{skill.category}</span>
+                        {(skill.tags || []).map((tag) => (
+                          <span key={tag} className="ds-tag dim">{tag}</span>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="chip-btn primary"
-                    disabled={busy}
-                    onClick={() => runSkill(skill)}
-                  >
-                    {runningId === skill.id ? 'Running…' : 'Run Skill'}
-                  </button>
-                </li>
-              ))}
+                    <button
+                      type="button"
+                      className="chip-btn primary"
+                      disabled={busy || !readiness.canRun}
+                      onClick={() => runSkill(skill)}
+                    >
+                      {runningId === skill.id ? 'Running…' : 'Run Skill'}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
             {skillStatus && <p className="ds-ok" role="status">{skillStatus}</p>}
             {skillError && <p className="ds-error" role="alert">{skillError}</p>}
@@ -295,6 +339,9 @@ export default function DirectorSkillsPanel({
                 {applying ? 'Applying…' : 'Apply Plan'}
               </button>
             </div>
+            {briefChanged && (
+              <p className="ds-stale" role="status">Brief changed — preview again to apply</p>
+            )}
             {preview?.preview && (
               <div className="ds-storyboard" data-testid="director-storyboard">
                 <h3>Storyboard</h3>
