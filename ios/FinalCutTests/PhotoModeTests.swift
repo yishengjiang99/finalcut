@@ -284,6 +284,7 @@ final class PhotoModeTests: XCTestCase {
         // Conversion happens before transcription (the still has no speech).
         XCTAssertFalse(model.isPhoto)
         XCTAssertEqual(result.error, "no_speech")
+        XCTAssertEqual(model.messages.last?.content, UXCopy.captionsNoSpeechOnPhoto)
     }
 
     @MainActor
@@ -306,6 +307,8 @@ final class PhotoModeTests: XCTestCase {
         XCTAssertEqual(EditFailureKind.unsupportedImageFormat.copy, "Couldn't open this photo. Try a different one.")
         XCTAssertEqual(UXCopy.chooseAnother, "Choose another")
         XCTAssertEqual(UXCopy.exportPhotoTitle, "Save photo")
+        XCTAssertEqual(UXCopy.stillVideoFailed, "Couldn't turn this photo into a video. Try the photo again, or import a video.")
+        XCTAssertTrue(UXCopy.captionsNoSpeechOnPhoto.contains("no spoken audio"))
     }
 
     func testCodeMappingAndRetryRules() {

@@ -88,6 +88,41 @@ final class UndoRedoTests: XCTestCase {
         XCTAssertTrue(stack.canUndo)
     }
 
+    func testTimelineCloudRebaseCollapsesProjectAndUndoRestoresIt() throws {
+        let url = try clip()
+        var stack = EditStack(base: url, baseCanvas: videoCanvas)
+        var project = stack.makeProject(name: "clip.mp4")
+        project.videoClips[0].sourceEnd = .seconds(3)
+        stack.project = project
+        stack.projectMirror = nil
+        XCTAssertTrue(stack.isTimelineProject)
+        let beforeID = project.id
+        let cloud = URL(fileURLWithPath: "/tmp/timeline-cloud.mp4")
+        stack.rebase(onto: cloud, canvas: videoCanvas)
+        XCTAssertEqual(stack.base, cloud)
+        XCTAssertEqual(stack.project?.id, beforeID)
+        XCTAssertEqual(stack.project?.videoClips.count, 1)
+        XCTAssertEqual(stack.project?.videoClips.first?.sourceEnd.seconds ?? 0, videoCanvas.duration, accuracy: 0.01)
+        XCTAssertTrue(stack.undo())
+        XCTAssertEqual(stack.base, url)
+        XCTAssertEqual(stack.project?.videoClips.first?.sourceEnd.seconds ?? 0, 3, accuracy: 0.01)
+        XCTAssertTrue(stack.isTimelineProject)
+    }
+
+    func testSoundtrackMixRestoresMutedOriginalAudio() {
+        let muted = SoundtrackMix.originalAudio(enabled: false, gain: 0.4, originalVolume: 0.3)
+        XCTAssertTrue(muted.enabled)
+        XCTAssertEqual(muted.gain ?? -1, 0.3, accuracy: 0.0001)
+
+        let kept = SoundtrackMix.originalAudio(enabled: true, gain: 0.8, originalVolume: 0.3)
+        XCTAssertTrue(kept.enabled)
+        XCTAssertEqual(kept.gain ?? -1, 0.24, accuracy: 0.0001)
+
+        let replaced = SoundtrackMix.originalAudio(enabled: false, gain: 1, originalVolume: 0)
+        XCTAssertFalse(replaced.enabled)
+        XCTAssertNil(replaced.gain)
+    }
+
     // MARK: Editor model (buttons + UndoManager)
 
     private func model(base: URL, canvas: NativeCanvas) -> EditorViewModel {

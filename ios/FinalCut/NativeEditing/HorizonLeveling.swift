@@ -16,7 +16,9 @@ enum HorizonEditPlan {
 enum HorizonLeveling {
     static func measure(stack: EditStack) async -> HorizonLevel.Outcome {
         if stack.isPhoto {
-            return await measureStill(url: stack.base, geometry: HorizonLevel.geometryOps(stack.ops))
+            // Measure the picture the user sees: crop, rotate, and other frame edits
+            // change which horizon is in frame.
+            return await measureRenderedPhoto(stack)
         }
         if let composed = try? await NativeComposer.compose(stack) {
             return await measureComposed(composed, start: 0, end: max(0, composed.duration))
@@ -56,7 +58,7 @@ enum HorizonLeveling {
             }
             if asset.mediaType == .image {
                 let url = NativeComposer.resolveAssetURL(asset, in: project)
-                rows.append((id, await measureStill(url: url, geometry: HorizonLevel.geometryOps(clip.effects.map(\.nativeOp)))))
+                rows.append((id, await measureStill(url: url, geometry: clip.effects.map(\.nativeOp))))
                 continue
             }
             if asset.mediaType != .video {
@@ -153,6 +155,29 @@ enum HorizonLeveling {
                 return HorizonLevel.Outcome.failed(HorizonLevel.unreadableDetail)
             }
             guard let angle = HorizonLeveling.horizonRadians(in: image) else {
+                return HorizonLevel.decide(radians: [])
+            }
+            return HorizonLevel.decide(radians: [angle])
+        }.value
+    }
+
+    /// Photo stack: render every frame edit, then measure that bitmap.
+    private static func measureRenderedPhoto(_ stack: EditStack) async -> HorizonLevel.Outcome {
+        await Task.detached(priority: .utility) {
+            guard var image = try? PhotoRenderer.render(stack) else {
+                return HorizonLevel.Outcome.failed(HorizonLevel.unreadableDetail)
+            }
+            image = image.transformed(by: CGAffineTransform(translationX: -image.extent.origin.x, y: -image.extent.origin.y))
+            let longest = max(image.extent.width, image.extent.height)
+            if longest > HorizonLevel.analysisLongSide {
+                let scale = HorizonLevel.analysisLongSide / longest
+                image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            }
+            let context = CIContext(options: [.cacheIntermediates: false])
+            guard let cgImage = context.createCGImage(image, from: image.extent) else {
+                return HorizonLevel.Outcome.failed(HorizonLevel.unreadableDetail)
+            }
+            guard let angle = HorizonLeveling.horizonRadians(in: cgImage) else {
                 return HorizonLevel.decide(radians: [])
             }
             return HorizonLevel.decide(radians: [angle])

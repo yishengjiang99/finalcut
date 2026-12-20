@@ -66,11 +66,12 @@ struct EditStack: Equatable, Sendable {
         var history: [HistoryState]
         var project: EditorProject?
         var projectHistory: ProjectHistory
+        var projectMirror: ProjectMirror?
     }
 
     private var snapshot: Snapshot {
         Snapshot(base: base, baseCanvas: baseCanvas, entries: entries, history: history,
-                 project: project, projectHistory: projectHistory)
+                 project: project, projectHistory: projectHistory, projectMirror: projectMirror)
     }
 
     private mutating func restore(_ state: Snapshot) {
@@ -80,12 +81,16 @@ struct EditStack: Equatable, Sendable {
         history = state.history
         project = state.project
         projectHistory = state.projectHistory
+        projectMirror = state.projectMirror
     }
 
     struct HistoryState: Equatable, Sendable {
         var base: URL
         var baseCanvas: NativeCanvas
         var entries: [EditEntry]
+        var project: EditorProject? = nil
+        var projectHistory: ProjectHistory = ProjectHistory()
+        var projectMirror: ProjectMirror? = nil
     }
 
     var isPhoto: Bool { baseCanvas.isPhoto }
@@ -158,6 +163,9 @@ struct EditStack: Equatable, Sendable {
             base = previous.base
             baseCanvas = previous.baseCanvas
             entries = previous.entries
+            project = previous.project
+            projectHistory = previous.projectHistory
+            projectMirror = previous.projectMirror
         } else if let currentProject = project, let restored = projectHistory.undo(current: currentProject) {
             project = restored
         } else {
@@ -187,11 +195,44 @@ struct EditStack: Equatable, Sendable {
     }
 
     /// A cloud step's result becomes the new base; the old state stays in history for undo.
+    /// Timeline projects collapse onto that flattened file so preview/export, which compose
+    /// from `project` once the timeline drives them, show the cloud result.
     mutating func rebase(onto url: URL, canvas: NativeCanvas) {
-        history.append(HistoryState(base: base, baseCanvas: baseCanvas, entries: entries))
+        history.append(HistoryState(
+            base: base, baseCanvas: baseCanvas, entries: entries,
+            project: project, projectHistory: projectHistory, projectMirror: projectMirror
+        ))
+        let previous = project
         base = url
         baseCanvas = canvas
         entries = []
+        redoStates.removeAll()
+        guard let previous, !canvas.isPhoto else { return }
+        var rebuilt = makeProject(name: previous.name)
+        rebuilt.id = previous.id
+        rebuilt.revision = previous.revision + 1
+        rebuilt.isPinned = previous.isPinned
+        project = rebuilt
+        projectHistory.clear()
+        // The flattened file is the whole edit: preview can use the single-clip path
+        // until the next timeline command.
+        projectMirror = currentProjectMirror
+    }
+
+    /// Writes burned captions onto a timeline project so preview and export, which
+    /// compose from `project` rather than the single-clip stack, actually draw them.
+    mutating func commitProjectCaptions(cues: [CaptionCue], style: CaptionOverlayStyle?) {
+        guard isTimelineProject, var working = project else { return }
+        let before = working
+        working.captions = cues
+        working.captionStyle = style
+        for index in working.videoClips.indices {
+            working.videoClips[index].captions = []
+        }
+        working.revision = before.revision + 1
+        projectHistory.record(before: before)
+        project = working
+        projectMirror = nil
         redoStates.removeAll()
     }
 
@@ -265,6 +306,13 @@ struct EditStack: Equatable, Sendable {
         }
     }
 
+    /// Captions the preview is drawing: the timeline project once it drives preview,
+    /// otherwise the single-clip stack.
+    var visibleCaptionCues: [CaptionCue] {
+        if isTimelineProject, let project { return project.projectCaptions() }
+        return captionCues
+    }
+
     /// Burned-in captions on the final timeline: the latest captions entry, remapped through
     /// any trims/speed changes made after it. Empty when the latest captions are lyric captions.
     var captionCues: [CaptionCue] {
@@ -295,7 +343,13 @@ struct EditStack: Equatable, Sendable {
 
     /// True when the preview is drawing caption lines right now.
     var hasVisibleCaptions: Bool {
-        !captionCues.isEmpty || !(lyricTrack?.lines.isEmpty ?? true)
+        if isTimelineProject, let project { return !project.projectCaptions().isEmpty }
+        return !captionCues.isEmpty || !(lyricTrack?.lines.isEmpty ?? true)
+    }
+
+    /// True when this session began as a photo or a photo slideshow (silent still audio).
+    var startedFromStillPhoto: Bool {
+        baseCanvas.isPhoto || history.contains { $0.baseCanvas.isPhoto }
     }
 
     private func styleOverride(after index: Int) -> CaptionOverlayStyle? {

@@ -204,7 +204,8 @@ function photoStillVideoHints(effectIndex) {
   return photoToolHints(effectIndex) + ' ' +
     'If the user asks for a caption (text overlay or lyric captions), a soundtrack, a trim, a speed change, or any other edit that needs a timeline, call that tool: ' +
     'the client first turns the photo into a still video. Duration is what they asked for, else the soundtrack length, else 10 seconds, and export is a video. ' +
-    'Do not say captions or soundtracks are unavailable for photos.';
+    'Do not say captions or soundtracks are unavailable for photos. ' +
+    'A still photo or photo slideshow has no spoken audio, so captions fail until the user adds a video with speech or a soundtrack with vocals.';
 }
 
 function photoRefuseTimelineHints(effectIndex) {
