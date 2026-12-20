@@ -15,8 +15,10 @@ import {
   applyReframeDisabledReason,
   buildReframeApplyArgs,
   buildReframePrompt,
+  containedMediaRect,
   friendlyReframeError,
   isVideoClip,
+  measureSafeAreaBox,
   planLocalReframe,
   requestReframePlan,
   safeAreaMargins,
@@ -50,6 +52,46 @@ describe('reframeClient presets and safe areas', () => {
     expect(REFRAME_ASPECT_PRESETS.map((item) => item.id)).toEqual(['9:16', '1:1', '4:5', '16:9']);
     expect(REFRAME_ASPECT_PRESETS[0].hint).toMatch(/TikTok/);
     expect(DEFAULT_REFRAME_PRESET).toBe('9:16');
+  });
+
+  it('computes the letterboxed content rect for a 16:9 source in a wider box', () => {
+    expect(containedMediaRect(
+      { width: 920, height: 270 },
+      { width: 1920, height: 1080 },
+    )).toEqual({
+      left: 220,
+      top: 0,
+      width: 480,
+      height: 270,
+    });
+  });
+
+  it('places the safe-area box on the visible 16:9 picture, not the full preview chrome', () => {
+    const root = document.createElement('div');
+    const video = document.createElement('video');
+    Object.defineProperty(video, 'videoWidth', { value: 1920 });
+    Object.defineProperty(video, 'videoHeight', { value: 1080 });
+    video.getBoundingClientRect = () => ({ left: 100, top: 50, width: 1, height: 1, right: 101, bottom: 51 });
+    const canvas = document.createElement('canvas');
+    canvas.width = 1920;
+    canvas.height = 1080;
+    canvas.style.objectFit = 'contain';
+    root.appendChild(video);
+    root.appendChild(canvas);
+    document.body.appendChild(root);
+    root.getBoundingClientRect = () => ({ left: 100, top: 50, width: 920, height: 318, right: 1020, bottom: 368 });
+    canvas.getBoundingClientRect = () => ({ left: 100, top: 50, width: 920, height: 270, right: 1020, bottom: 320 });
+    const seek = document.createElement('input');
+    seek.setAttribute('aria-label', 'Seek');
+    seek.getBoundingClientRect = () => ({ left: 110, top: 292, width: 900, height: 22, right: 1010, bottom: 314 });
+    root.appendChild(seek);
+    expect(measureSafeAreaBox(root)).toEqual({
+      left: 220,
+      top: 0,
+      width: 480,
+      height: 242,
+    });
+    root.remove();
   });
 
   it('uses Phase D platform HUD insets, including TikTok/Reels top bottom and right zones', () => {
@@ -155,6 +197,34 @@ describe('applyIntelligentReframe', () => {
       text: expect.stringMatching(/reframed to 9:16/i),
     }));
     expect(result.ok).toBe(true);
+    expect(result.summary).toMatch(/centered/);
+  });
+
+  it('describes the applied local plan even if a remote skill preview disagrees', async () => {
+    const processReframe = vi.fn(async () => new Uint8Array([9, 9, 9]));
+    const client = {
+      invokeSkill: vi.fn(async () => ({
+        result: { plan: { mode: 'tracked', keyframes: [{ t: 0 }] } },
+      })),
+    };
+    const result = await applyIntelligentReframe({
+      bytes: VIDEO_BYTES,
+      mimeType: 'video/mp4',
+      preset: '9:16',
+      safeArea: true,
+      isVideo: true,
+      probeSize: async () => ({ width: 1920, height: 1080 }),
+      loadIndex: async () => ({ schemaVersion: 2, faces: [], people: [], animals: [], durationSeconds: 4 }),
+      processReframe,
+      planRemote: true,
+      client,
+      setVideoFileData: vi.fn(),
+      addMessage: vi.fn(),
+    });
+    expect(client.invokeSkill).toHaveBeenCalled();
+    expect(result.plan.mode).toBe('static_fallback');
+    expect(result.summary).toMatch(/centered/);
+    expect(result.summary).not.toMatch(/kept the subject/);
   });
 
   it('refuses to run while the editor is busy or the clip is not video', async () => {
@@ -231,6 +301,43 @@ describe('ReframeControls', () => {
     expect(overlay.querySelector('.safe-area-top')).toHaveStyle({ height: '12%' });
     expect(overlay.querySelector('.safe-area-bottom')).toHaveStyle({ height: '18%' });
     expect(overlay.querySelector('.safe-area-right')).toHaveStyle({ width: '6%' });
+  });
+
+  it('sizes the visible overlay to a letterboxed 16:9 canvas', async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1920;
+    canvas.height = 1080;
+    const { container } = render(
+      <div className="preview-stage-picture">
+        <canvas
+          width={1920}
+          height={1080}
+          ref={(el) => {
+            if (!el) return;
+            el.getBoundingClientRect = () => ({
+              left: 100, top: 50, width: 920, height: 270, right: 1020, bottom: 320,
+            });
+          }}
+        />
+        <SafeAreaOverlay visible preset="9:16" />
+      </div>,
+    );
+    const root = container.querySelector('.preview-stage-picture');
+    root.getBoundingClientRect = () => ({
+      left: 100, top: 50, width: 920, height: 318, right: 1020, bottom: 368,
+    });
+    window.dispatchEvent(new Event('resize'));
+    await waitFor(() => {
+      const overlay = screen.getByTestId('safe-area-overlay');
+      expect(overlay).toHaveStyle({
+        left: '220px',
+        top: '0px',
+        width: '480px',
+        height: '270px',
+        pointerEvents: 'none',
+      });
+    });
+    expect(canvas).toBeTruthy();
   });
 
   it('dispatches Apply Reframe on a video clip', async () => {

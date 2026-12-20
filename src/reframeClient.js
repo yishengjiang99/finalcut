@@ -63,7 +63,94 @@ export function reframePreset(value) {
   return PRESET_BY_ID.get(String(value || '')) || PRESET_BY_ID.get(DEFAULT_REFRAME_PRESET);
 }
 
-/** Fractional HUD insets for the chosen output frame (Phase D PLATFORM_SAFE_AREAS). */
+/**
+ * Visible picture rect inside an element that uses object-fit: contain.
+ * Coordinates are relative to the element's content box.
+ */
+export function containedMediaRect(box = {}, media = {}) {
+  const boxWidth = Number(box.width);
+  const boxHeight = Number(box.height);
+  const mediaWidth = Number(media.width);
+  const mediaHeight = Number(media.height);
+  if (!(boxWidth > 0) || !(boxHeight > 0) || !(mediaWidth > 0) || !(mediaHeight > 0)) return null;
+  const scale = Math.min(boxWidth / mediaWidth, boxHeight / mediaHeight);
+  const width = mediaWidth * scale;
+  const height = mediaHeight * scale;
+  return {
+    left: (boxWidth - width) / 2,
+    top: (boxHeight - height) / 2,
+    width,
+    height,
+  };
+}
+
+function videoAspectSize(root, fallbackEl) {
+  const video = root?.querySelector?.('video');
+  if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+    return { width: video.videoWidth, height: video.videoHeight };
+  }
+  if (!fallbackEl) return { width: 0, height: 0 };
+  if (fallbackEl.tagName === 'CANVAS') {
+    return { width: fallbackEl.width || 0, height: fallbackEl.height || 0 };
+  }
+  if (fallbackEl.tagName === 'VIDEO') {
+    return { width: fallbackEl.videoWidth || 0, height: fallbackEl.videoHeight || 0 };
+  }
+  if (fallbackEl.tagName === 'IMG') {
+    return { width: fallbackEl.naturalWidth || 0, height: fallbackEl.naturalHeight || 0 };
+  }
+  return { width: 0, height: 0 };
+}
+
+function objectFitOf(el) {
+  if (!el || typeof getComputedStyle !== 'function') return 'contain';
+  try {
+    return getComputedStyle(el).objectFit || 'contain';
+  } catch {
+    return 'contain';
+  }
+}
+
+/**
+ * Overlay box for the displayed video picture, relative to `root`.
+ * Uses the expanded player canvas (not the control strip) and the
+ * `<video>` element's videoWidth/videoHeight aspect ratio.
+ */
+export function measureSafeAreaBox(root) {
+  if (!root || typeof root.querySelector !== 'function') return null;
+  const canvas = root.querySelector('canvas');
+  const video = root.querySelector('video');
+  const picture = (canvas && canvas.getBoundingClientRect().width > 2)
+    ? canvas
+    : (video && video.getBoundingClientRect().width > 2 ? video : null)
+      || root.querySelector('img.preview-stage-still')
+      || root.querySelector('img');
+  if (!picture || typeof picture.getBoundingClientRect !== 'function') return null;
+  const rootRect = root.getBoundingClientRect();
+  const mediaRect = picture.getBoundingClientRect();
+  if (!(mediaRect.width > 0) || !(mediaRect.height > 0)) return null;
+  const fit = objectFitOf(picture);
+  const intrinsic = videoAspectSize(root, picture);
+  const content = fit === 'cover'
+    ? { left: 0, top: 0, width: mediaRect.width, height: mediaRect.height }
+    : containedMediaRect(mediaRect, intrinsic) || { left: 0, top: 0, width: mediaRect.width, height: mediaRect.height };
+  let height = content.height;
+  const seek = root.querySelector('input[aria-label="Seek"]');
+  if (seek && typeof seek.getBoundingClientRect === 'function') {
+    const seekTop = seek.getBoundingClientRect().top - rootRect.top;
+    const pictureTop = mediaRect.top - rootRect.top + content.top;
+    if (seekTop > pictureTop && seekTop < pictureTop + height) {
+      height = seekTop - pictureTop;
+    }
+  }
+  return {
+    left: mediaRect.left - rootRect.left + content.left,
+    top: mediaRect.top - rootRect.top + content.top,
+    width: content.width,
+    height,
+  };
+}
+
 export function safeAreaMargins(preset = DEFAULT_REFRAME_PRESET) {
   const key = isReframePreset(preset) ? preset : DEFAULT_REFRAME_PRESET;
   const inset = PLATFORM_SAFE_AREAS[key] || PLATFORM_SAFE_AREAS['9:16'];
@@ -282,16 +369,28 @@ export async function applyIntelligentReframe({
   }
 
   const duration = Number(mediaIndex?.durationSeconds) || 0;
-  const planned = await requestReframePlan({
+  const observations = observationsForPlan(mediaIndex, sourceWidth, sourceHeight);
+  // The executor re-plans from these same observations, so the summary must
+  // describe that local plan rather than a remote skill preview.
+  const appliedPlan = planLocalReframe({
     preset,
     sourceWidth,
     sourceHeight,
-    mediaIndex,
+    observations,
     safeArea,
     duration,
-    client: planRemote ? client : false,
   });
-  const observations = observationsForPlan(mediaIndex, sourceWidth, sourceHeight);
+  if (planRemote && mediaIndex) {
+    await requestReframePlan({
+      preset,
+      sourceWidth,
+      sourceHeight,
+      mediaIndex,
+      safeArea,
+      duration,
+      client,
+    });
+  }
   const args = buildReframeApplyArgs({
     preset,
     sourceWidth,
@@ -305,7 +404,7 @@ export async function applyIntelligentReframe({
 
   if (typeof setVideoFileData === 'function') setVideoFileData(data);
   const chosen = reframePreset(preset);
-  const tracked = planned.plan?.mode === 'tracked';
+  const tracked = appliedPlan.mode === 'tracked';
   const summary = tracked
     ? `Reframed to ${chosen.label} (${chosen.hint}) and kept the subject in frame.`
     : `Reframed to ${chosen.label} (${chosen.hint}).${scanNote || ' No subject was tracked, so the crop is centered.'}`;
@@ -317,5 +416,5 @@ export async function applyIntelligentReframe({
       mimeType: resultType,
     });
   }
-  return { ok: true, plan: planned.plan, source: planned.source, bytes: data, summary };
+  return { ok: true, plan: appliedPlan, source: 'local', bytes: data, summary };
 }

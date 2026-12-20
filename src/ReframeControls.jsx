@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_REFRAME_PRESET,
   REFRAME_ASPECT_PRESETS,
@@ -6,6 +6,7 @@ import {
   applyReframeDisabledReason,
   friendlyReframeError,
   isVideoClip,
+  measureSafeAreaBox,
   reframePreset,
   safeAreaMargins,
 } from './reframeClient.js';
@@ -21,16 +22,75 @@ export function SafeAreaOverlay({
   visible = false,
   preset = DEFAULT_REFRAME_PRESET,
 } = {}) {
+  const overlayRef = useRef(null);
+  const [box, setBox] = useState(null);
+
+  useEffect(() => {
+    if (!visible) {
+      setBox(null);
+      return undefined;
+    }
+    const root = overlayRef.current?.parentElement;
+    if (!root) return undefined;
+
+    const update = () => {
+      const next = measureSafeAreaBox(root);
+      setBox((prev) => {
+        if (!next) return prev;
+        if (prev
+          && Math.abs(prev.left - next.left) < 0.5
+          && Math.abs(prev.top - next.top) < 0.5
+          && Math.abs(prev.width - next.width) < 0.5
+          && Math.abs(prev.height - next.height) < 0.5) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    update();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+    observer?.observe(root);
+    const media = root.querySelector('canvas, video, img');
+    if (media) observer?.observe(media);
+    const canvas = root.querySelector('canvas');
+    if (canvas) observer?.observe(canvas);
+    const video = root.querySelector('video');
+    video?.addEventListener('loadedmetadata', update);
+    video?.addEventListener('loadeddata', update);
+    window.addEventListener('resize', update);
+    const timer = window.setInterval(update, 400);
+    return () => {
+      observer?.disconnect();
+      video?.removeEventListener('loadedmetadata', update);
+      video?.removeEventListener('loadeddata', update);
+      window.removeEventListener('resize', update);
+      window.clearInterval(timer);
+    };
+  }, [visible, preset]);
+
   if (!visible) return null;
   const inset = safeAreaMargins(preset);
   const chosen = reframePreset(preset);
+  const placed = box && box.width > 0 && box.height > 0;
   return (
     <div
+      ref={overlayRef}
       className="safe-area-overlay"
       data-testid="safe-area-overlay"
       data-preset={chosen.id}
       aria-hidden="true"
-      style={{ pointerEvents: 'none' }}
+      style={{
+        pointerEvents: 'none',
+        ...(placed ? {
+          left: `${box.left}px`,
+          top: `${box.top}px`,
+          width: `${box.width}px`,
+          height: `${box.height}px`,
+          right: 'auto',
+          bottom: 'auto',
+        } : { visibility: 'hidden' }),
+      }}
     >
       <div className="safe-area-band safe-area-top" style={{ height: `${inset.top * 100}%` }} />
       <div className="safe-area-band safe-area-bottom" style={{ height: `${inset.bottom * 100}%` }} />
