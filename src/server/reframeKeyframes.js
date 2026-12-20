@@ -102,7 +102,12 @@ function parseAspect(preset, customAspect) {
     const [a, b] = token.split(':').map(Number);
     if (a > 0 && b > 0) return { key: 'custom', width: a, height: b, ratio: a / b };
   }
-  return { key: '9:16', width: 9, height: 16, ratio: 9 / 16 };
+  // An unrecognized preset is a caller error, not a request for 9:16 (#230):
+  // the legacy planner throws invalid_arguments, and silently reframing to
+  // the wrong aspect is a false-success. Only an absent preset defaults.
+  const error = new Error(`unknown reframe preset: ${token}`);
+  error.code = 'invalid_arguments';
+  throw error;
 }
 
 function outputSizeFor(aspect, sourceWidth, sourceHeight) {
@@ -223,7 +228,7 @@ function pushObservation(out, item, defaults, sourceWidth, sourceHeight) {
         subjectId,
         evidenceId,
         kind,
-        confidence: confidence === null ? 1 : clamp(confidence, 0, 1),
+        confidence: confidence === null ? 0 : clamp(confidence, 0, 1),
         box: pixels,
         cx: pixels.x + pixels.w / 2,
         cy: pixels.y + pixels.h / 2,
@@ -567,14 +572,27 @@ function staticCropPlan({
 }
 
 function sanitizeSource(input) {
-  const sourceWidth = Math.max(2, Math.round(asNumber(input.sourceWidth ?? input.width) || 1920));
-  const sourceHeight = Math.max(2, Math.round(asNumber(input.sourceHeight ?? input.height) || 1080));
-  return { sourceWidth, sourceHeight };
+  const rawWidth = asNumber(input.sourceWidth ?? input.width);
+  const rawHeight = asNumber(input.sourceHeight ?? input.height);
+  // Missing source dimensions are a caller error (#230): defaulting to
+  // 1920×1080 planned crops for a frame that does not exist. The legacy
+  // planner throws invalid_arguments; match it.
+  if (!rawWidth || !rawHeight || rawWidth < 2 || rawHeight < 2) {
+    const error = new Error('sourceWidth and sourceHeight are required to plan a reframe');
+    error.code = 'invalid_arguments';
+    throw error;
+  }
+  return {
+    sourceWidth: Math.round(rawWidth),
+    sourceHeight: Math.round(rawHeight),
+  };
 }
 
 /**
- * Plan a bounded, smoothed crop path. Never throws: bad or missing input
- * becomes a static center-crop plan.
+ * Plan a bounded, smoothed crop path. Missing observations degrade to a
+ * static center-crop plan, but caller errors — an unrecognized preset or
+ * missing source dimensions — throw invalid_arguments instead of silently
+ * planning against invented defaults (#230).
  */
 export function planReframeKeyframes(raw = {}) {
   const input = raw && typeof raw === 'object' ? raw : {};
