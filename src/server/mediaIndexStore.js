@@ -52,6 +52,9 @@ async function readJson(file) {
     return JSON.parse(await fs.readFile(file, 'utf8'));
   } catch (error) {
     if (error && error.code === 'ENOENT') return null;
+    // A corrupt record reads as missing. One bad file must never poison
+    // every save/cleanup/lookup that touches the store (#227).
+    if (error instanceof SyntaxError) return null;
     throw error;
   }
 }
@@ -90,8 +93,20 @@ export function createMediaIndexStore({
     const records = [];
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
-      const record = await readJson(path.join(dir, 'jobs', name));
-      if (record && typeof record === 'object') records.push(record);
+      const file = path.join(dir, 'jobs', name);
+      let record = null;
+      try {
+        record = await readJson(file);
+      } catch {
+        record = null;
+      }
+      if (record && typeof record === 'object') {
+        records.push(record);
+        continue;
+      }
+      // Unreadable/corrupt record: quarantine it so a single bad file cannot
+      // fail every subsequent save() via cleanup(), and does not linger.
+      await fs.unlink(file).catch(() => {});
     }
     return records;
   }

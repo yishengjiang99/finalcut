@@ -99,6 +99,27 @@ describe('mediaIndexStore', () => {
     expect(await store.getByFingerprint({ userId: 2, fingerprint: index.fingerprint, transcriptKey: 'asr' })).toBeNull();
   });
 
+  it('isolates a corrupt record instead of poisoning every save (#227)', async () => {
+    const store = createMediaIndexStore({ dir });
+    await store.save({ jobId: 'jabc_good0000-0000-0000-0000-000000000001', userId: 1, mediaIndex: sampleIndex('f'.repeat(64)) });
+    // A truncated/corrupt record lands in the jobs directory (interrupted
+    // write, disk fault). Before the fix, readJson threw on it, so cleanup()
+    // — and therefore every subsequent save() — failed and route handlers
+    // could throw on lookup.
+    const corruptPath = path.join(dir, 'jobs', 'jabc_corrupt0-0000-0000-0000-000000000002.json');
+    fs.writeFileSync(corruptPath, '{"jobId":"jabc_corrupt0","mediaIndex":{');
+    await expect(store.save({
+      jobId: 'jabc_good0000-0000-0000-0000-000000000003',
+      userId: 1,
+      mediaIndex: sampleIndex('0'.repeat(64)),
+    })).resolves.toBeTruthy();
+    expect(await store.getByJobId('jabc_good0000-0000-0000-0000-000000000001')).toBeTruthy();
+    expect(await store.getByJobId('jabc_corrupt0-0000-0000-0000-000000000002')).toBeNull();
+    // The corrupt file is quarantined by the save's cleanup pass.
+    expect(fs.existsSync(corruptPath)).toBe(false);
+    await expect(store.cleanup()).resolves.toBeUndefined();
+  });
+
   it('drops expired records during cleanup so disk use stays bounded', async () => {
     let now = 1_000_000;
     const store = createMediaIndexStore({ dir, maxRecords: 2, maxAgeMs: 1000, now: () => now });

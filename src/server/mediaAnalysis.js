@@ -244,13 +244,15 @@ export function normalizeTranscriptSegments(segments, windowStart, windowEnd, pr
   return out.sort((a, b) => a.start - b.start);
 }
 
-async function defaultTranscribe(inputPath) {
+async function defaultTranscribe(inputPath, { windowStart = 0, windowEnd = null, timeoutMs = null } = {}) {
   if (!transcriptionConfigured()) {
     const error = new Error('transcription is not configured');
     error.code = 'transcription_not_configured';
     throw error;
   }
-  return transcribeMediaFile(inputPath);
+  // Bounded by the same budget as the ffmpeg passes (#227) and limited to the
+  // requested window instead of transcribing the whole file.
+  return transcribeMediaFile(inputPath, { windowStart, windowEnd, timeoutMs });
 }
 
 function applyServerVisionSkips(featureResults) {
@@ -461,7 +463,9 @@ export async function analyzeMediaFile({
         detail: 'no transcript supplied and transcription was not requested',
       };
     } else {
-      const runTranscribe = typeof transcribe === 'function' ? transcribe : defaultTranscribe;
+      const runTranscribe = typeof transcribe === 'function'
+        ? transcribe
+        : (p, opts) => defaultTranscribe(p, { ...opts, timeoutMs });
       try {
         const segments = await runTranscribe(inputPath, { windowStart, windowEnd });
         transcript = normalizeTranscriptSegments(segments, windowStart, windowEnd, TRANSCRIPT_PROVENANCE_ASR);

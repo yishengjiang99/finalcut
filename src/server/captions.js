@@ -38,9 +38,12 @@ import {
  * Extract audio from a video/audio file as mono WAV at 16 kHz.
  * 16 kHz is the preferred sample rate for OpenAI Whisper-family transcription models.
  */
-export async function extractAudioToWav(inputPath, outputPath) {
+export async function extractAudioToWav(inputPath, outputPath, { startSec = 0, durationSec = null } = {}) {
   return new Promise((resolve, reject) => {
-    ffmpeg(inputPath)
+    let command = ffmpeg(inputPath);
+    if (Number.isFinite(startSec) && startSec > 0) command = command.setStartTime(startSec);
+    if (Number.isFinite(durationSec) && durationSec > 0) command = command.setDuration(durationSec);
+    command
       .audioFrequency(16000)
       .audioChannels(1)
       .audioCodec('pcm_s16le')
@@ -111,7 +114,7 @@ export async function splitAudioIfNeeded(wavPath) {
  * Returns normalized segments: Array<{ start, end, speaker, text }>
  * (start/end in seconds; speaker may be null for non-diarizing models)
  */
-export async function transcribeWithOpenAI(filePath, timestampOffsetSec = 0, languageCode = null, { preferDiarization = false } = {}) {
+export async function transcribeWithOpenAI(filePath, timestampOffsetSec = 0, languageCode = null, { preferDiarization = false, timeoutMs = null } = {}) {
   // Caption generate: prefer reliable timestamp models first (diarize model is slower / often unavailable).
   // Diarized endpoint: try diarize model first, then fall back.
   const MODELS = preferDiarization
@@ -154,7 +157,7 @@ export async function transcribeWithOpenAI(filePath, timestampOffsetSec = 0, lan
             Authorization: `Bearer ${OPENAI_API_KEY}`,
             ...form.getHeaders(),
           },
-          timeout: 300_000,
+          timeout: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 300_000,
           maxBodyLength: Infinity,
           maxContentLength: Infinity,
         }
@@ -213,28 +216,50 @@ export function transcriptionConfigured() {
  * Throws when transcription is not configured or the pipeline fails —
  * callers that must not throw (media analysis) catch and record a status.
  */
-export async function transcribeMediaFile(inputPath, { languageCode = null } = {}) {
+export async function transcribeMediaFile(inputPath, { languageCode = null, windowStart = 0, windowEnd = null, timeoutMs = null } = {}) {
   if (!OPENAI_API_KEY) {
     const error = new Error('transcription is not configured');
     error.code = 'transcription_not_configured';
     throw error;
   }
+  const start = Number.isFinite(windowStart) && windowStart > 0 ? windowStart : 0;
+  const duration = Number.isFinite(windowEnd) && windowEnd > start ? windowEnd - start : null;
+  const deadline = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Date.now() + timeoutMs : null;
+  const remainingMs = () => (deadline == null ? null : deadline - Date.now());
+  const timeoutError = () => {
+    const error = new Error('transcription timed out');
+    error.code = 'transcription_timeout';
+    error.timedOut = true;
+    return error;
+  };
   const tmpFiles = [];
   const track = (p) => { tmpFiles.push(p); return p; };
   try {
     const tmpWavPath = track(path.join(TMP_DIR, `analyze-audio-${randomUUID()}.wav`));
-    await extractAudioToWav(inputPath, tmpWavPath);
+    // Transcribe only the requested window (#227): a ranged analysis used to
+    // send the whole file to the ASR API and discard out-of-window segments.
+    await extractAudioToWav(inputPath, tmpWavPath, { startSec: start, durationSec: duration });
+    if (remainingMs() != null && remainingMs() <= 0) throw timeoutError();
     const audioChunks = await splitAudioIfNeeded(tmpWavPath);
     for (const chunk of audioChunks) {
       if (chunk.path !== tmpWavPath) track(chunk.path);
     }
     const chunkSegments = await Promise.all(
-      audioChunks.map(chunk => transcribeWithOpenAI(
-        chunk.path,
-        chunk.startSec,
-        languageCode,
-        { preferDiarization: false },
-      )),
+      audioChunks.map(chunk => {
+        const budget = remainingMs();
+        if (budget != null && budget <= 0) throw timeoutError();
+        return transcribeWithOpenAI(
+          chunk.path,
+          // Chunks are relative to the extracted WAV, which starts at the
+          // window start; segment times must land in source time.
+          start + chunk.startSec,
+          languageCode,
+          { preferDiarization: false, timeoutMs: budget },
+        ).catch(error => {
+          if (deadline != null && Date.now() >= deadline) throw timeoutError();
+          throw error;
+        });
+      }),
     );
     return mergeDiarizedSegmentsWithOffsets(chunkSegments);
   } finally {
