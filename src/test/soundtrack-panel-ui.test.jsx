@@ -2,6 +2,7 @@
 // busy gating, non-video disabling, plain-English errors, and mix dispatch.
 // Pure/mocked — this file never shells out to ffmpeg via child_process.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useState } from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -335,6 +336,35 @@ describe('SoundtrackPanel', () => {
       duckUnderSpeech: true,
     }));
     expect(await screen.findByRole('status')).toHaveTextContent(/Cinematic soundtrack added/);
+    expect(screen.getByTestId('soundtrack-score-summary')).toHaveTextContent(/90 BPM/);
+    expect(screen.getByTestId('soundtrack-score-summary')).toHaveTextContent(/ducked under 1 speech stretch/);
+  });
+
+  it('keeps the success status and score summary after the mixed clip replaces bytes', async () => {
+    const mixed = new Uint8Array([9, 9, 9, 9]);
+    function Harness() {
+      const [bytes, setBytes] = useState(VIDEO_BYTES);
+      return (
+        <SoundtrackPanel
+          bytes={bytes}
+          mimeType="video/mp4"
+          label="clip.mp4"
+          setVideoFileData={setBytes}
+          generateMix={async ({ setVideoFileData }) => {
+            setVideoFileData(mixed);
+            return {
+              bytes: mixed,
+              summary: 'Cinematic soundtrack added and ducked under speech.',
+              scoreSummary: '90 BPM · classical · cinematic · music ducked under 1 speech stretch',
+            };
+          }}
+        />
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cinematic' }));
+    fireEvent.click(screen.getByTestId('generate-mix-soundtrack'));
+    expect(await screen.findByText(/Cinematic soundtrack added/)).toBeInTheDocument();
     expect(screen.getByTestId('soundtrack-score-summary')).toHaveTextContent(/90 BPM/);
     expect(screen.getByTestId('soundtrack-score-summary')).toHaveTextContent(/ducked under 1 speech stretch/);
   });

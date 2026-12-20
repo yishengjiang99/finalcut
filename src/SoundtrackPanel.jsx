@@ -88,6 +88,7 @@ export default function SoundtrackPanel({
   const [scoreSummary, setScoreSummary] = useState('');
   const onBusyChangeRef = useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
+  const lastGeneratedBytesRef = useRef(null);
 
   const hasClip = Boolean(bytes);
   const video = isVideoClip({ mimeType, isAudio });
@@ -103,6 +104,7 @@ export default function SoundtrackPanel({
   };
 
   useEffect(() => {
+    lastGeneratedBytesRef.current = null;
     setMood(DEFAULT_SOUNDTRACK_MOOD);
     setCustomStyle('');
     setDuckUnderSpeech(DEFAULT_DUCK_UNDER_SPEECH);
@@ -117,6 +119,8 @@ export default function SoundtrackPanel({
   }, [resetKey]);
 
   useEffect(() => {
+    if (bytes && bytes === lastGeneratedBytesRef.current) return;
+    lastGeneratedBytesRef.current = null;
     setStatus('');
     setError('');
     setScoreSummary('');
@@ -141,12 +145,16 @@ export default function SoundtrackPanel({
         customStyle,
         duckUnderSpeech,
         busy: false,
-        setVideoFileData,
+        setVideoFileData: (data) => {
+          lastGeneratedBytesRef.current = data ?? null;
+          if (typeof setVideoFileData === 'function') setVideoFileData(data);
+        },
         addMessage,
         loadIndex,
         analyzeClip,
         onProgress: (labelText) => setProgress(labelText),
       });
+      if (result?.bytes) lastGeneratedBytesRef.current = result.bytes;
       setProgress('');
       setStatus(result?.summary || `${chosen.label} soundtrack added.`);
       setScoreSummary(result?.scoreSummary || '');
