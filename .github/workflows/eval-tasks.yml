@@ -1,4 +1,7 @@
 name: Artifact-graded tasks
+# Push runs show their scope (smoke) in the run title; the nightly schedule
+# run is labelled as the full run so the two are distinguishable at a glance.
+run-name: Artifact-graded tasks — ${{ github.event_name == 'schedule' && 'full (nightly)' || github.event_name }}
 
 on:
   push:
@@ -13,6 +16,11 @@ on:
       - 'src/editPlan.js'
       - 'src/test/eval-tasks-checks.test.js'
       - '.github/workflows/eval-tasks.yml'
+  # Full set once a night: 10:30 UTC is 02:30 America/Los_Angeles while PST
+  # is in effect. GitHub cron is UTC-only and does not follow DST, so during
+  # PDT the run fires at 03:30 local instead — still a quiet hour.
+  schedule:
+    - cron: '30 10 * * *'
   workflow_dispatch:
     inputs:
       task_id:
@@ -20,6 +28,14 @@ on:
         required: false
         type: string
         default: ''
+      scope:
+        description: 'Which set to run when task_id is empty. Push runs always use smoke.'
+        required: false
+        type: choice
+        options:
+          - full
+          - smoke
+        default: full
 
 jobs:
   eval-tasks:
@@ -45,6 +61,8 @@ jobs:
         env:
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
           EVAL_TASK_ID: ${{ github.event.inputs.task_id }}
+          EVAL_SCOPE: ${{ github.event.inputs.scope }}
+          EVAL_RUN_CONTEXT: ${{ github.event_name == 'schedule' && 'nightly' || '' }}
         run: |
           if [ -z "$XAI_API_KEY" ]; then
             echo "eval:tasks skipped: XAI_API_KEY is not set."
@@ -55,6 +73,8 @@ jobs:
           fi
           if [ -n "$EVAL_TASK_ID" ]; then
             npm run eval:tasks -- --only "$EVAL_TASK_ID"
+          elif [ "${{ github.event_name }}" = "push" ] || [ "$EVAL_SCOPE" = "smoke" ]; then
+            npm run eval:tasks -- --smoke
           else
             npm run eval:tasks
           fi

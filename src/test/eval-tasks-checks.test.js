@@ -14,7 +14,7 @@ import {
   stubUnavailableYouTube,
 } from '../../evals/executor.mjs';
 import { ensureFixtures, SILENCE } from '../../evals/fixtures/generate-fixtures.mjs';
-import { loadTaskFiles, selectTasks, validateTask } from '../../evals/load-tasks.mjs';
+import { loadSmokeTaskIds, loadTaskFiles, selectTasks, validateTask } from '../../evals/load-tasks.mjs';
 import { audioCorrelation, AUDIO_REPLACED_MAX_CORR, detectBlack, detectSilence } from '../../evals/media.mjs';
 
 const ffmpeg = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0;
@@ -84,6 +84,36 @@ describe('task catalog', () => {
     expect(selectTasks(tasks, { live: true }).selected.map(task => task.id)).toContain('dead-youtube-live');
     expect(selectTasks(tasks, { only: 'remove-middle' }).selected.map(task => task.id)).toEqual(['remove-middle']);
     expect(selectTasks(tasks, { only: 'no-such-task' }).missing).toBe(true);
+  });
+
+  it('smoke subset selects exactly the curated ids and nothing else', async () => {
+    const tasks = await loadTaskFiles();
+    const smokeIds = await loadSmokeTaskIds();
+    expect(smokeIds.length).toBeGreaterThanOrEqual(10);
+    expect(smokeIds.length).toBeLessThanOrEqual(12);
+    expect(new Set(smokeIds).size).toBe(smokeIds.length);
+    const byId = Object.fromEntries(tasks.map(task => [task.id, task]));
+    for (const id of smokeIds) {
+      // Every curated id must exist in the catalog and be runnable in CI:
+      // a live:true pick would be skipped, not smoked.
+      expect(byId[id], `smoke id ${id} must be in the catalog`).toBeDefined();
+      expect(byId[id].live, `smoke id ${id} must not be live:true`).not.toBe(true);
+    }
+    const smoke = selectTasks(tasks, { smoke: smokeIds });
+    expect(smoke.selected.map(task => task.id).sort()).toEqual([...smokeIds].sort());
+    expect(smoke.skipped).toEqual([]);
+    expect(smoke.smokeExcluded).toBe(tasks.length - smokeIds.length);
+    expect(smoke.smokeMissing).toEqual([]);
+    // Full mode is untouched by the smoke list.
+    const full = selectTasks(tasks, { live: false, only: '' });
+    expect(full.selected.length).toBe(tasks.length - full.skipped.length);
+    expect(full.smokeExcluded).toBe(0);
+    // --only wins over the smoke subset.
+    expect(selectTasks(tasks, { only: 'remove-middle', smoke: smokeIds }).selected.map(task => task.id)).toEqual(['remove-middle']);
+    // An unknown id in the smoke list is reported, not silently dropped.
+    const bogus = selectTasks(tasks, { smoke: ['no-such-task'] });
+    expect(bogus.smokeMissing).toEqual(['no-such-task']);
+    expect(bogus.selected).toEqual([]);
   });
 
   it('parses timestamp ranges and ignores a bare claim', () => {

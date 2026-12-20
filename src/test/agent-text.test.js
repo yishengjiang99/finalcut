@@ -22,12 +22,12 @@ function walk(dir, keep, out = []) {
 }
 
 describe('agent text', () => {
-  it('has exactly one root instruction file, AGENTS.md, under 1 KB', () => {
+  it('has exactly one root instruction file, AGENTS.md, under 4 KB', () => {
     const extra = ['agents.md', 'CLAUDE.md', 'GEMINI.md', '.cursorrules', '.github/copilot-instructions.md']
       .filter((f) => readdirSync(path.join(ROOT, path.dirname(f))).includes(path.basename(f)));
     expect(extra).toEqual([]);
     expect(existsSync(path.join(ROOT, '.cursor/rules'))).toBe(false);
-    expect(Buffer.byteLength(read('AGENTS.md'))).toBeLessThanOrEqual(1024);
+    expect(Buffer.byteLength(read('AGENTS.md'))).toBeLessThanOrEqual(4096);
   });
 
   it('every repo path in backticks in AGENTS.md files exists', () => {

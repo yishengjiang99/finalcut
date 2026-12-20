@@ -31,7 +31,7 @@ export const undoLastEditToolDefinition = {
     name: UNDO_LAST_EDIT_TOOL_NAME,
     description: 'Undo the last edit on the open clip: restore the clip that edit was made from, put that clip back as the edit target, and remove the undone result from Project Media. ' +
       'Use this whenever the user asks to undo, revert, or take back the last change ("undo that", "make it black and white, then undo"). ' +
-      'Do not rebuild the earlier version with other tools. If there is nothing to undo, the tool fails and nothing changes.',
+      'Do not rebuild the earlier version with other tools. If there is nothing to undo, or this tool fails or is unavailable, nothing changes: do not clear effects or restore colour as a substitute. Tell the user to tap the Undo button.',
     parameters: { type: 'object', properties: {}, required: [] },
   },
 };

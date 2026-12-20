@@ -32,6 +32,9 @@ import {
   argumentRetryMessage,
   missingCompoundEdits,
   completionCheckMessage,
+  undoRebuildCalls,
+  undoRecoveryMessage,
+  undoReplyNeedsRecovery,
   repeatedFailedCalls,
   repeatedCallMessage,
   validateMedia,
@@ -189,7 +192,9 @@ const UNDO_UNAVAILABLE =
 
 const UNDO_WITH_TOOL =
   'When the user asks to undo, revert, or take back the last edit, call undo_last_edit. ' +
-  'Only say an edit was reverted when that tool result confirms it. Do not rebuild an earlier version with other tools.';
+  'Only say an edit was reverted when that tool result confirms it. Do not rebuild an earlier version with other tools. ' +
+  'If undo_last_edit fails, is unavailable, or returns unsupported_on_device, nothing was changed: do not clear effects, restore colour, re-apply a look, or otherwise fake the undo. ' +
+  'Tell the user to tap the Undo button in the editor, mention undo, and say nothing was changed.';
 
 function photoToolHints(effectIndex) {
   const color = effectIndex
@@ -262,7 +267,9 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     effectIndex ? EFFECT_PARAMS_PROMPT : '',
     fallbackGuidance ? 'Looks the effect index does not list, such as vignette, blur, sharpen or reverse, are still available through run_ffmpeg (vignette: ffmpeg -i input -vf vignette -c:a copy output.mp4). Do not tell the user they are unsupported.' : '',
     'To mute or change the volume of only part of the clip, use apply_effect with effect "volume" (volume 0 to mute) and range { start, end } in seconds of the current timeline. ' +
-    'After a speed change, timestamps from the original request move: a moment at T seconds is at T / speed afterwards, so scale ranges given before the speed change.',
+    'After a speed change, the duration changes and later edits use the new timeline. Absolute timestamps from before the speed change move: a moment at T seconds is at T / speed afterwards. ' +
+    'A phrase like "the last 3 seconds" or "the first 2 seconds" means that span of the current timeline after earlier edits, so use the new duration and do not scale it. ' +
+    'When one request asks for speed, a look such as saturation, and a mute range, do every part: change speed first, then the look, then mute the requested span of the timeline that exists after the speed change.',
     'If an edit request leaves out something it needs, such as "shorten the video" or "trim it" without a length or times, do not guess a value: ask the user how much or which part, with a question, and make no edit. ' +
     'That ask-first rule does not apply when the user already identified the section to cut by content or position — a dead, silent, or black bit in the middle, or "cut out the middle and keep the rest". Those requests are complete: act immediately, using the clip duration from the media context, and never ask for timestamps. Honor explicit timestamps whenever they are provided.',
     'When a request needs several edits, emit one tool call per edit, in the order they should be applied. ' +
@@ -736,6 +743,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   let usageTotals = null;
   let argumentRetryAsked = false;
   let completionCheckAsked = false;
+  let undoRecoveryAsked = false;
   let repeatedCallAsked = false;
   for (let lookups = 0; ; lookups += 1) {
     requestBody.messages = modelMessages;
@@ -807,6 +815,34 @@ export async function handleClientExecution(req, res, userId, profile = null) {
       if (missing.length) {
         completionCheckAsked = true;
         modelMessages.push({ role: 'system', content: completionCheckMessage(missing) });
+        continue;
+      }
+    }
+    // Undo request: a failed undo is not a cue to rebuild the earlier look with
+    // clear_effect or another mutation. Ask once more, and drop those rebuild
+    // calls so they never reach the editor. Do not drop the forward edit in a
+    // "do X, then undo" request before undo has been tried.
+    if (!undoRecoveryAsked) {
+      const undoOffered = offeredTools.some(t => t.function.name === 'undo_last_edit');
+      const rebuild = undoRebuildCalls(conversation, modelToolCalls, { undoOffered });
+      if (rebuild.length) {
+        const kept = modelToolCalls.filter(call => !rebuild.includes(call));
+        if (kept.length) {
+          modelToolCalls = kept;
+        } else {
+          undoRecoveryAsked = true;
+          modelMessages.push({
+            role: 'system',
+            content: undoRecoveryMessage(conversation, { undoOffered }),
+          });
+          continue;
+        }
+      } else if (!modelToolCalls.length && undoReplyNeedsRecovery(conversation, choice.content)) {
+        undoRecoveryAsked = true;
+        modelMessages.push({
+          role: 'system',
+          content: undoRecoveryMessage(conversation, { undoOffered }),
+        });
         continue;
       }
     }

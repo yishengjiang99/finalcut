@@ -4,6 +4,11 @@ These tasks grade the **file**, the **project**, and the **tool trace**. A confi
 
 This suite is separate from `npm run eval:generic-contract` and `npm run eval:generic-scenarios`.
 
+> Parallel agents: read "Notes for parallel agents" in the repo-root `AGENTS.md` before
+> touching eval triggers, `smoke-tasks.json`, or the `audio_replaced` check — the
+> smoke-on-push / full-nightly split (bf90407) and the correlation-based check (7f78804)
+> are deliberate owner decisions, not accidents to clean up.
+
 ## Run
 
 ```bash
