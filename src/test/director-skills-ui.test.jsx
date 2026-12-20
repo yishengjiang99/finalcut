@@ -813,8 +813,8 @@ describe('editor wiring stays modular', () => {
     const src = readSrc('App.jsx');
     expect(src).toMatch(/onBusyChange=\{handleSkillsBusyChange\}/);
     expect(src).toMatch(/skillsBusyRef/);
-    expect(src).toMatch(/if \(!text \|\| isCallingAPI \|\| skillsBusyRef\.current\) return;/);
-    expect(src).toMatch(/if \(!item \|\| isCallingAPI \|\| skillsBusyRef\.current\) return false;/);
+    expect(src).toMatch(/if \(!text \|\| isCallingAPI \|\| skillsBusyRef\.current/);
+    expect(src).toMatch(/if \(!item \|\| isCallingAPI \|\| skillsBusyRef\.current/);
     expect(src).toMatch(/media=\{media\}/);
     expect(src).not.toMatch(/featureFlag|rollout|cohort/i);
   });

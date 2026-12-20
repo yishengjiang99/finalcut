@@ -5,6 +5,7 @@ import { buildTrimArgs } from './trim.js';
 import { X264 } from './encode.js';
 import { buildTextRecolorFilter } from '../../textRecolor.js';
 import { titleDrawCoord, titleDrawFontsize } from '../../titleOverlay.js';
+import { buildReframeFilter } from '../../server/reframeVideo.js';
 
 export class OpArgsError extends Error {
   constructor(message, code = 'invalid_arguments') {
@@ -23,7 +24,7 @@ export const PHOTO_OUTPUT_FORMATS = ['jpg', 'jpeg', 'png', 'webp'];
 export const PHOTO_SUPPORTED_OPS = [
   'resize_video', 'crop_video', 'rotate_video', 'flip_video_horizontal', 'flip_video_vertical',
   'add_text', 'adjust_brightness', 'adjust_contrast', 'adjust_hue', 'adjust_saturation',
-  'apply_color_filter', 'convert_image_format', 'apply_edits', 'recolor_text',
+  'apply_color_filter', 'convert_image_format', 'apply_edits', 'recolor_text', 'reframe_video',
 ];
 export const COLOR_FILTER_PRESETS = [
   'red', 'green', 'blue', 'yellow', 'cyan', 'magenta',
@@ -257,6 +258,12 @@ export function buildVisualFilter(operation, args = {}, { isPhoto = false, fontF
       return `eq=brightness=${num(args.brightness, 'brightness', { min: -1, max: 1 })}:contrast=${num(args.contrast, 'contrast', { min: 0, max: 2 })}:saturation=${num(args.saturation, 'saturation', { min: 0, max: 2 })}`;
     case 'apply_color_filter':
       return buildColorFilter(args);
+    case 'reframe_video':
+      try {
+        return buildReframeFilter(args);
+      } catch (error) {
+        throw new OpArgsError(error.message);
+      }
     case 'convert_image_format':
       return 'null';
     default:

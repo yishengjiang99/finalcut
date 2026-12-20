@@ -906,6 +906,51 @@ export async function loadClipMediaIndex(bytes) {
   return mediaAnalysisExecutor.loadIndexForClip({ bytes });
 }
 
+/**
+ * Load (or build) a MediaIndex that includes face/person/animal boxes for
+ * intelligent reframing. Upload consent still applies. Callers keep the
+ * index out of model context.
+ */
+export async function ensureClipVisionIndex({ bytes, mimeType, filename = 'clip' } = {}) {
+  if (!bytes) throw new Error('No clip is open');
+  let index = await mediaAnalysisExecutor.loadIndexForClip({ bytes });
+  const hasVision = Boolean(
+    index && (
+      (Array.isArray(index.faces) && index.faces.length)
+      || (Array.isArray(index.people) && index.people.length)
+      || (Array.isArray(index.animals) && index.animals.length)
+    ),
+  );
+  if (hasVision) return index;
+  await mediaAnalysisExecutor.analyzeClip({
+    bytes,
+    mimeType,
+    filename,
+    features: ['faces', 'people', 'animals'],
+  });
+  index = await mediaAnalysisExecutor.loadIndexForClip({ bytes });
+  return index;
+}
+
+/** Frame size of in-memory media, or null when it cannot be probed. */
+export async function probeClipFrameSize(bytes, mimeType) {
+  try {
+    const { width, height, duration } = engine.summarizeProbe(await engine.probeMedia(bytes, mimeType || currentFileMimeType));
+    return {
+      width: width || 0,
+      height: height || 0,
+      duration: Number.isFinite(duration) ? duration : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Run a Phase D reframe crop in the browser engine, with the usual server fallback. */
+export async function runReframeVideo(args, bytes) {
+  return processMedia('reframe_video', args, bytes);
+}
+
 let transcriptIndexLoaderForTests = null;
 
 /** Test seam: supply a MediaIndex without hitting the jobs API. */
