@@ -12,7 +12,7 @@ import {
   jobsRouter, _jobsForTests, _simulateRestartForTests, missingJobCode, newJobId, pendingJobCount, waitForJobsToSettle,
 } from '../server/jobs.js';
 import { issueSampleAccessToken, videoProcessLimiter, apiLimiter } from '../server/middleware.js';
-import { pollJob, runLyricCaptionsWeb, friendlyLyricCaptionsError, LYRIC_CAPTIONS_MESSAGES } from '../lyricCaptionsClient.js';
+import { pollJob, runLyricCaptionsWeb, friendlyLyricCaptionsError, LYRIC_CAPTIONS_MESSAGES, sameOriginJobUrl } from '../lyricCaptionsClient.js';
 
 const TRANSCRIPT = { language: 'english', segments: [{ start: 0, end: 1, text: 'Hello my friend' }], words: [{ w: 'Hello', start: 0, end: 0.4 }, { w: 'my', start: 0.4, end: 0.6 }, { w: 'friend', start: 0.6, end: 1 }] };
 const MODEL_REPLY = { mode: 'speech', language: 'en', song: null, lines: [{ i: 0, text: 'Hello my friend', translation: '你好，我的朋友' }] };
@@ -115,6 +115,11 @@ describe('server: a restart waits for pending jobs', () => {
 describe('web client', () => {
   const okResponse = (body) => ({ ok: true, status: 200, json: async () => body });
   const errResponse = (status, body = {}) => ({ ok: false, status, json: async () => body });
+
+  it('rewrites absolute job URLs onto the page origin path', () => {
+    expect(sameOriginJobUrl('http://localhost:3001/api/jobs/abc')).toBe('/api/jobs/abc');
+    expect(sameOriginJobUrl('/api/jobs/abc')).toBe('/api/jobs/abc');
+  });
 
   it('pollJob: 404 becomes code job_lost (also when the body has no code); 5xx/network blips are retried', async () => {
     const sleep = vi.fn(async () => {});

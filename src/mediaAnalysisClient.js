@@ -17,7 +17,7 @@
 // lyricCaptionsClient.js so tests can drive the real module against a real
 // server with only the browser seams replaced.
 
-import { pollJob } from './lyricCaptionsClient.js';
+import { pollJob, sameOriginJobUrl } from './lyricCaptionsClient.js';
 
 export const MEDIA_ANALYSIS_FEATURES = Object.freeze(['scenes', 'silence', 'loudness', 'black', 'transcript']);
 
@@ -268,7 +268,7 @@ export function createMediaAnalysisExecutor(deps = {}) {
       // is missing or when feature details are needed to report a partial or
       // failed analysis honestly. Only the summary form is kept.
       try {
-        const resultRes = await fetchImpl(started.resultUrl || `${baseUrl}/api/jobs/${started.jobId}/result`, { headers: headers() });
+        const resultRes = await fetchImpl(sameOriginJobUrl(started.resultUrl) || `${baseUrl}/api/jobs/${started.jobId}/result`, { headers: headers() });
         if (resultRes.ok) {
           const index = await resultRes.json();
           const local = summarizeIndex(index);
