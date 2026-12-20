@@ -9,11 +9,16 @@
 //   black     — ffmpeg blackdetect → segments where (nearly) the whole frame
 //               is near-black: black frames, fades to black, covered lens
 //   transcript— caller-supplied caption segments (the caption caches' shape:
-//               {start, end, speaker, text}); this module does not transcribe.
+//               {start, end, speaker, text}), or — when none are supplied and
+//               the media has audio — ASR via the existing caption pipeline.
 //   faces, people, animals, label, aesthetic, horizon — Vision signals.
 //               This process is Linux and cannot run Vision, so each of
 //               those features is recorded skipped with a detail. The index
 //               stays valid; nothing is estimated.
+//
+// Production runs ffmpeg 4.4.2; argv builders below use only options that
+// exist on that release (`scdet=threshold`, `loudnorm=print_format=json`,
+// `blackdetect=d:pix_th:pic_th`, `silencedetect=noise:d`).
 //
 // Every pass is independently bounded (timeout, duration cap) and fails into
 // its feature status instead of failing the whole index: one broken signal
@@ -26,6 +31,12 @@ import { runProcess, FFMPEG_BIN } from '../../server/ffmpeg/ffmpeg-executor.js';
 import { probeClip } from './cloudMediaEdits.js';
 import { parseSilenceDetectLog, silenceDetectFilter, SILENCE_DEFAULTS } from './silenceCut.js';
 import { buildMediaIndex, MEDIA_FEATURES, VISION_FEATURES } from './mediaIndex.js';
+import { transcribeMediaFile, transcriptionConfigured } from './captions.js';
+
+/** Provenance written on transcript evidence produced from caller-supplied captions. */
+export const TRANSCRIPT_PROVENANCE_SUPPLIED = 'supplied_captions';
+/** Provenance written on transcript evidence produced by server ASR. */
+export const TRANSCRIPT_PROVENANCE_ASR = 'asr';
 
 /**
  * Why the server index has no visual evidence. One detail for every Vision
@@ -77,6 +88,35 @@ export async function fingerprintFile(filePath, { readFile = fs.readFile } = {})
   }
   void readFile;
   return hash.digest('hex');
+}
+
+/**
+ * Argv builders pinned for ffmpeg 4.4.2 (production) and newer local builds.
+ * Filter option names used here (`scdet=threshold`, `loudnorm=print_format`,
+ * `blackdetect=d:pix_th:pic_th`, `silencedetect=noise:d`) exist on 4.4.2.
+ */
+export function sceneDetectFilter(threshold = SCENE_THRESHOLD) {
+  return `scdet=threshold=${threshold}`;
+}
+
+export function loudnormFilter() {
+  return 'loudnorm=print_format=json';
+}
+
+export function sceneDetectArgs(inputPath, seekArgs = []) {
+  return [...seekArgs, '-i', inputPath, '-vf', sceneDetectFilter(), '-an', '-f', 'null', '-'];
+}
+
+export function silenceDetectArgs(inputPath, seekArgs = []) {
+  return [...seekArgs, '-i', inputPath, '-af', silenceDetectFilter(SILENCE_DEFAULTS), '-vn', '-f', 'null', '-'];
+}
+
+export function loudnormArgs(inputPath, seekArgs = []) {
+  return [...seekArgs, '-i', inputPath, '-af', loudnormFilter(), '-vn', '-f', 'null', '-'];
+}
+
+export function blackDetectArgs(inputPath, seekArgs = []) {
+  return [...seekArgs, '-i', inputPath, '-vf', blackDetectFilter(), '-an', '-f', 'null', '-'];
 }
 
 /** Parse `lavfi.scd.score: N, lavfi.scd.time: T` lines from an scdet pass. */
@@ -181,8 +221,8 @@ export function shotsFromSceneCuts(cuts, windowStart, windowEnd) {
   return shots;
 }
 
-/** Normalize caller-supplied caption segments into the analyzed window. */
-export function normalizeTranscriptSegments(segments, windowStart, windowEnd) {
+/** Normalize caption segments into the analyzed window. */
+export function normalizeTranscriptSegments(segments, windowStart, windowEnd, provenance = TRANSCRIPT_PROVENANCE_SUPPLIED) {
   if (!Array.isArray(segments)) return [];
   const out = [];
   for (const raw of segments) {
@@ -198,10 +238,19 @@ export function normalizeTranscriptSegments(segments, windowStart, windowEnd) {
       text,
       ...(typeof raw.speaker === 'string' && raw.speaker ? { speaker: raw.speaker } : {}),
       confidence: null,
-      provenance: 'supplied-transcript',
+      provenance,
     });
   }
   return out.sort((a, b) => a.start - b.start);
+}
+
+async function defaultTranscribe(inputPath) {
+  if (!transcriptionConfigured()) {
+    const error = new Error('transcription is not configured');
+    error.code = 'transcription_not_configured';
+    throw error;
+  }
+  return transcribeMediaFile(inputPath);
 }
 
 function applyServerVisionSkips(featureResults) {
@@ -248,6 +297,7 @@ export async function analyzeMediaFile({
   features,
   range,
   transcriptSegments,
+  transcribe,
   run = runProcess,
   probe = probeClip,
   timeoutMs = MEDIA_ANALYSIS_TIMEOUT_MS,
@@ -316,11 +366,7 @@ export async function analyzeMediaFile({
 
   if (requested.includes('scenes')) {
     try {
-      const result = await runPass(run, [
-        ...seekArgs, '-i', inputPath,
-        '-vf', `scdet=threshold=${SCENE_THRESHOLD}`,
-        '-an', '-f', 'null', '-',
-      ], timeoutMs);
+      const result = await runPass(run, sceneDetectArgs(inputPath, seekArgs), timeoutMs);
       const cuts = parseSceneDetectLog(result.stderr);
       shots = shotsFromSceneCuts(cuts, windowStart, windowEnd);
       featureResults.scenes = { status: 'complete' };
@@ -334,11 +380,7 @@ export async function analyzeMediaFile({
       featureResults.silence = { status: 'skipped', detail: 'no audio track' };
     } else {
       try {
-        const result = await runPass(run, [
-          ...seekArgs, '-i', inputPath,
-          '-af', silenceDetectFilter(SILENCE_DEFAULTS),
-          '-vn', '-f', 'null', '-',
-        ], timeoutMs);
+        const result = await runPass(run, silenceDetectArgs(inputPath, seekArgs), timeoutMs);
         const parsed = parseSilenceDetectLog(result.stderr);
         silences = parsed.ranges.map(r => ({
           start: round3(windowStart + r.start),
@@ -367,11 +409,7 @@ export async function analyzeMediaFile({
       featureResults.loudness = { status: 'skipped', detail: 'no audio track' };
     } else {
       try {
-        const result = await runPass(run, [
-          ...seekArgs, '-i', inputPath,
-          '-af', 'loudnorm=print_format=json',
-          '-vn', '-f', 'null', '-',
-        ], timeoutMs);
+        const result = await runPass(run, loudnormArgs(inputPath, seekArgs), timeoutMs);
         loudness = parseLoudnormJson(result.stderr);
         featureResults.loudness = loudness
           ? { status: 'complete' }
@@ -384,11 +422,7 @@ export async function analyzeMediaFile({
 
   if (requested.includes('black')) {
     try {
-      const result = await runPass(run, [
-        ...seekArgs, '-i', inputPath,
-        '-vf', blackDetectFilter(),
-        '-an', '-f', 'null', '-',
-      ], timeoutMs);
+      const result = await runPass(run, blackDetectArgs(inputPath, seekArgs), timeoutMs);
       const parsed = parseBlackDetectLog(result.stderr);
       blackSegments = parsed.ranges.map(r => ({
         start: round3(windowStart + r.start),
@@ -413,13 +447,39 @@ export async function analyzeMediaFile({
 
   if (requested.includes('transcript')) {
     if (Array.isArray(transcriptSegments) && transcriptSegments.length) {
-      transcript = normalizeTranscriptSegments(transcriptSegments, windowStart, windowEnd);
-      featureResults.transcript = { status: 'complete', detail: 'segments supplied by the caller (caption cache)' };
-    } else {
+      transcript = normalizeTranscriptSegments(transcriptSegments, windowStart, windowEnd, TRANSCRIPT_PROVENANCE_SUPPLIED);
+      featureResults.transcript = {
+        status: 'complete',
+        detail: 'segments supplied by the caller (caption cache)',
+        provenance: TRANSCRIPT_PROVENANCE_SUPPLIED,
+      };
+    } else if (!clip.hasAudio) {
+      featureResults.transcript = { status: 'skipped', detail: 'no audio track' };
+    } else if (transcribe === null || transcribe === false) {
       featureResults.transcript = {
         status: 'skipped',
-        detail: 'no transcript supplied; caption the media first (generate_captions / read_speech) and re-analyze with its segments',
+        detail: 'no transcript supplied and transcription was not requested',
       };
+    } else {
+      const runTranscribe = typeof transcribe === 'function' ? transcribe : defaultTranscribe;
+      try {
+        const segments = await runTranscribe(inputPath, { windowStart, windowEnd });
+        transcript = normalizeTranscriptSegments(segments, windowStart, windowEnd, TRANSCRIPT_PROVENANCE_ASR);
+        featureResults.transcript = {
+          status: 'complete',
+          detail: 'transcribed on the server (ASR)',
+          provenance: TRANSCRIPT_PROVENANCE_ASR,
+        };
+      } catch (error) {
+        if (error?.code === 'transcription_not_configured') {
+          featureResults.transcript = {
+            status: 'skipped',
+            detail: 'no transcript supplied and transcription is not configured',
+          };
+        } else {
+          featureResults.transcript = featureFailure(error);
+        }
+      }
     }
   }
 

@@ -15,7 +15,7 @@ export const MAX_MT_THREADS = 4;
 // so the host terminates the worker (and reloads on the next job) instead.
 export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const CORE_ROOT = '/v2/ffmpeg-core';
-const LOG_TAIL_LINES = 40;
+const LOG_TAIL_LINES = 400;
 // One worker is reused for this many ffmpeg/ffprobe runs, then replaced. Measured on core-mt
 // 0.12.10: after a few dozen runs in the same worker a job can hang (the 44th job, an OGG encode,
 // never returned) and filters that read uninitialised memory start to fail (vibrato produced NaN
@@ -132,7 +132,7 @@ export class FFmpegHost {
    * `inputs` are Files mounted read-only; `files` ([{ name, data }]) are written to a MEMFS work
    * dir. buildArgv gets { inputs: string[], output, dir, threads }. `signal` cancels the job.
    */
-  async runJob({ inputs = [], files = [], buildArgv, outName = 'out.mp4', timeoutMs = DEFAULT_TIMEOUT_MS, signal, fresh = false } = {}) {
+  async runJob({ inputs = [], files = [], buildArgv, outName = 'out.mp4', timeoutMs = DEFAULT_TIMEOUT_MS, signal, fresh = false, allowNoOutput = false } = {}) {
     // `fresh` asks for a worker that has not run anything yet (see RECYCLE_AFTER_RUNS).
     if (fresh && this._runs > 0) this.terminate();
     return this._withFiles(inputs, files, async (ff, { paths, dir }) => {
@@ -155,9 +155,12 @@ export class FFmpegHost {
         if (/Aborted\(/.test(stderr) && this.ffmpeg === ff) this.terminate();
         throw Object.assign(new Error(`ffmpeg exited with ${exitCode}`), { code: 'wasm_exec_failed', exitCode, stderr, argv });
       }
+      if (allowNoOutput) {
+        return { data: null, stderr: this._logTail.join('\n'), execMs, exitCode, argv };
+      }
       const data = await ff.readFile(output);
       await ff.deleteFile(output).catch(() => {});
-      return { data, execMs, exitCode, argv };
+      return { data, stderr: this._logTail.join('\n'), execMs, exitCode, argv };
     });
   }
 

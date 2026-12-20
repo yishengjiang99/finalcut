@@ -201,6 +201,47 @@ export async function transcribeWithOpenAI(filePath, timestampOffsetSec = 0, lan
   throw lastError;
 }
 
+/** True when the batch transcription pipeline can run (OpenAI key present). */
+export function transcriptionConfigured() {
+  return Boolean(OPENAI_API_KEY);
+}
+
+/**
+ * Transcribe one media file the server already holds, using the same
+ * extract → split → OpenAI batch path as POST /api/generate-captions.
+ * Returns caption-cache segments `{start, end, speaker, text}`.
+ * Throws when transcription is not configured or the pipeline fails —
+ * callers that must not throw (media analysis) catch and record a status.
+ */
+export async function transcribeMediaFile(inputPath, { languageCode = null } = {}) {
+  if (!OPENAI_API_KEY) {
+    const error = new Error('transcription is not configured');
+    error.code = 'transcription_not_configured';
+    throw error;
+  }
+  const tmpFiles = [];
+  const track = (p) => { tmpFiles.push(p); return p; };
+  try {
+    const tmpWavPath = track(path.join(TMP_DIR, `analyze-audio-${randomUUID()}.wav`));
+    await extractAudioToWav(inputPath, tmpWavPath);
+    const audioChunks = await splitAudioIfNeeded(tmpWavPath);
+    for (const chunk of audioChunks) {
+      if (chunk.path !== tmpWavPath) track(chunk.path);
+    }
+    const chunkSegments = await Promise.all(
+      audioChunks.map(chunk => transcribeWithOpenAI(
+        chunk.path,
+        chunk.startSec,
+        languageCode,
+        { preferDiarization: false },
+      )),
+    );
+    return mergeDiarizedSegmentsWithOffsets(chunkSegments);
+  } finally {
+    for (const file of tmpFiles) fs.unlink(file).catch(() => {});
+  }
+}
+
 /**
  * Merge segment arrays from multiple transcribed chunks into a single sorted list.
  */

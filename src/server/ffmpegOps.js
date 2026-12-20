@@ -212,6 +212,11 @@ export function normalizeEditStep(step) {
     if (!size) throw new OpValidationError(`preset must be one of: ${Object.keys(ASPECT_PRESET_SIZES).join(', ')}`);
     return { op, args: { width: size[0], height: size[1], fit: args.fit === 'crop' ? 'crop' : 'pad' } };
   }
+  if (op === 'crop_video') {
+    const width = args.width ?? args.w ?? args.crop_width;
+    const height = args.height ?? args.h ?? args.crop_height;
+    return { op, args: { ...args, ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}) } };
+  }
   return { op, args };
 }
 

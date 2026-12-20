@@ -1,7 +1,7 @@
 import express from 'express';
 import { promises as fs } from 'fs';
 import path from 'path';
-import { randomBytes, randomUUID } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import { TMP_DIR, APP_BASE_URL } from './config.js';
 import {
   apiLimiter,
@@ -22,8 +22,9 @@ import {
   validateVideoOperation,
 } from './ffmpegOps.js';
 import { detectMediaType, MEDIA_TYPE_IMAGE, MEDIA_TYPE_VIDEO } from './mediaType.js';
-import { analyzeMediaFile, mediaAnalysisEnabled } from './mediaAnalysis.js';
+import { analyzeMediaFile, fingerprintFile, mediaAnalysisEnabled } from './mediaAnalysis.js';
 import { searchMediaIndex, summarizeMediaIndex } from './mediaIndex.js';
+import { getMediaIndexStore } from './mediaIndexStore.js';
 import { validateEditRange } from './editTarget.js';
 
 /** @type {Map<string, object>} */
@@ -222,6 +223,38 @@ export function mediaSearchForJob(job, args = {}) {
   return { status: 200, body: result };
 }
 
+function transcriptCacheKey(transcript) {
+  if (!Array.isArray(transcript) || !transcript.length) return 'asr';
+  return createHash('sha256').update(JSON.stringify(transcript)).digest('hex').slice(0, 16);
+}
+
+/** Rebuild a succeeded analyze-media job from a persisted index (after a restart). */
+export function jobFromPersistedIndex(record) {
+  if (!record?.mediaIndex) return null;
+  return {
+    id: record.jobId,
+    userId: record.userId ?? null,
+    operation: 'analyze_media',
+    status: 'succeeded',
+    progress: 1,
+    error: null,
+    mediaIndex: record.mediaIndex,
+    resultJson: record.mediaIndex,
+    resultContentType: 'application/json',
+    summary: record.summary || summarizeMediaIndex(record.mediaIndex),
+    createdAt: record.createdAt,
+    updatedAt: record.createdAt,
+    mediaType: 'video',
+  };
+}
+
+async function loadAnalyzeJob(id) {
+  const live = jobs.get(id);
+  if (live) return live;
+  const record = await getMediaIndexStore().getByJobId(id);
+  return jobFromPersistedIndex(record);
+}
+
 const router = express.Router();
 
 /**
@@ -414,6 +447,41 @@ router.post(
       }, async (j) => {
         // Read the path from the job, not the route-local variable: the
         // runner executes after the handler returns (and nulls its local).
+        const transcriptKey = transcriptCacheKey(transcript);
+        let fingerprint = null;
+        try {
+          fingerprint = await fingerprintFile(j.inputPath);
+        } catch {
+          fingerprint = null;
+        }
+        const store = getMediaIndexStore();
+        if (fingerprint) {
+          const cached = await store.getByFingerprint({
+            userId: j.userId,
+            fingerprint,
+            range: range ?? null,
+            features: features ?? null,
+            transcriptKey,
+          }).catch(() => null);
+          if (cached?.mediaIndex && cached.mediaIndex.status !== 'failed') {
+            j.mediaIndex = cached.mediaIndex;
+            j.resultJson = cached.mediaIndex;
+            j.resultContentType = 'application/json';
+            j.summary = cached.summary || summarizeMediaIndex(cached.mediaIndex);
+            await store.save({
+              jobId: j.id,
+              userId: j.userId,
+              mediaIndex: cached.mediaIndex,
+              summary: j.summary,
+              range: range ?? null,
+              features: features ?? null,
+              transcriptKey,
+            }).catch((error) => {
+              console.error('Failed to persist reused media index:', error?.message || error);
+            });
+            return;
+          }
+        }
         const index = await analyzeMediaFile({
           inputPath: j.inputPath,
           assetId,
@@ -425,6 +493,17 @@ router.post(
         j.resultJson = index;
         j.resultContentType = 'application/json';
         j.summary = summarizeMediaIndex(index);
+        await store.save({
+          jobId: j.id,
+          userId: j.userId,
+          mediaIndex: index,
+          summary: j.summary,
+          range: range ?? null,
+          features: features ?? null,
+          transcriptKey,
+        }).catch((error) => {
+          console.error('Failed to persist media index:', error?.message || error);
+        });
       });
       inputPath = null; // owned by the job now (deleted when it finishes)
       return res.status(202).json({
@@ -452,7 +531,7 @@ router.post(
   requireActiveSubscription,
   async (req, res) => {
     if (!mediaAnalysisEnabled()) return res.status(404).json({ error: 'Not found' });
-    const job = jobs.get(req.params.id);
+    const job = await loadAnalyzeJob(req.params.id);
     if (!job) {
       return res.status(404).json(jobNotFoundBody(req.params.id));
     }
@@ -478,7 +557,11 @@ router.get(
   requireAuthenticatedUser,
   requireActiveSubscription,
   async (req, res) => {
-    const job = jobs.get(req.params.id);
+    let job = jobs.get(req.params.id);
+    if (!job) {
+      const restored = await loadAnalyzeJob(req.params.id);
+      if (restored) job = restored;
+    }
     if (!job) {
       return res.status(404).json(jobNotFoundBody(req.params.id));
     }
@@ -500,7 +583,11 @@ router.get(
   requireAuthenticatedUser,
   requireActiveSubscription,
   async (req, res) => {
-    const job = jobs.get(req.params.id);
+    let job = jobs.get(req.params.id);
+    if (!job) {
+      const restored = await loadAnalyzeJob(req.params.id);
+      if (restored) job = restored;
+    }
     if (!job) return res.status(404).json(jobNotFoundBody(req.params.id, 'Result not available'));
     if (job.status !== 'succeeded' || (!job.resultPath && !job.resultJson)) {
       return res.status(404).json({ error: 'Result not available' });

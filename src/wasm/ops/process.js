@@ -145,7 +145,17 @@ export function normalizeEditStep(step) {
     if (!size) throw new OpArgsError(`preset must be one of: ${Object.keys(ASPECT_PRESET_SIZES).join(', ')}`);
     return { op, args: { width: size[0], height: size[1], fit: args.fit === 'crop' ? 'crop' : 'pad' } };
   }
+  if (op === 'crop_video') {
+    return { op, args: aliasCropArgs(args) };
+  }
   return { op, args };
+}
+
+/** Accept the crop size under the names models actually send (width/height, w/h). */
+export function aliasCropArgs(args = {}) {
+  const width = args.width ?? args.w ?? args.crop_width;
+  const height = args.height ?? args.h ?? args.crop_height;
+  return { ...args, ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}) };
 }
 
 // Color ops run before geometry so pad bars stay black (an invert or tint after a pad recolors them).
@@ -203,6 +213,11 @@ export function buildVisualFilter(operation, args = {}, { isPhoto = false, fontF
       const y = Math.round(opt(args.y, 'y', 0, { min: 0, max: 16384 }));
       const crop = `crop=${width}:${height}:${x}:${y}`;
       return isPhoto ? crop : `${crop},scale=trunc(iw/2)*2:trunc(ih/2)*2`;
+    }
+    case 'stabilize_video': {
+      const shakiness = Math.round(opt(args.shakiness, 'shakiness', 5, { min: 1, max: 10 }));
+      const reach = 16 + (shakiness - 1) * 4;
+      return `deshake=rx=${reach}:ry=${reach}:edge=3`;
     }
     case 'rotate_video': {
       const angle = num(args.angle, 'angle', { min: -3600, max: 3600 });

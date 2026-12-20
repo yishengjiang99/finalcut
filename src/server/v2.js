@@ -18,6 +18,7 @@ import { EDIT_PLAN_PROMPT } from '../editPlan.js';
 import { toolsForMediaType } from './toolsSchema.js';
 import { MEDIA_ANALYSIS_TOOLS } from './mediaAnalysisTools.js';
 import { mediaAnalysisEnabled } from './mediaAnalysis.js';
+import { STABILIZE_VIDEO_TOOL, REMOVE_SILENCES_TOOL } from './iosHeavyEdits.js';
 import { DIRECTOR_TOOLS, DIRECTOR_MODE_GUIDANCE } from './directorTools.js';
 import { splitAudioIfNeeded, transcribeWithOpenAI, mergeDiarizedSegmentsWithOffsets } from './captions.js';
 import { buildSrtAndVtt } from './utils.js';
@@ -484,7 +485,11 @@ export const WEB_COMPOUND_GUIDANCE =
 /** Tools offered to the web app: every tool in src/tools.js for the media type, then the FFmpeg fallback pair. */
 export function webToolsFor({ mediaType } = {}) {
   const typed = toolsForMediaType(mediaType).map(withWebResizePreset).map(withWebSoundtrackRange);
-  const withCompound = mediaType === 'audio' ? typed : mediaType === 'image' ? [...typed, applyEditsToolDefinition] : [...typed, applyEditsToolDefinition, concatToolDefinition, removeRangeToolDefinition];
+  const withCompound = mediaType === 'audio'
+    ? typed
+    : mediaType === 'image'
+      ? [...typed, applyEditsToolDefinition]
+      : [...typed, applyEditsToolDefinition, concatToolDefinition, removeRangeToolDefinition, STABILIZE_VIDEO_TOOL, REMOVE_SILENCES_TOOL];
   // Phase A media analysis (analyze_media / search_media): the browser executes these itself —
   // with the user's consent it uploads the open clip to the jobs API and answers from the
   // returned evidence (src/mediaAnalysisClient.js). This is the web path only: the iOS build

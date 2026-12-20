@@ -63,6 +63,9 @@ describe('Video Editing Chaining', () => {
   });
 
   it('should call setVideoFileData after crop_video', async () => {
+    vi.spyOn(engine, 'probeMedia')
+      .mockResolvedValueOnce({ format: { duration: 10 }, streams: [{ codec_type: 'video', width: 1920, height: 1080 }] })
+      .mockResolvedValueOnce({ format: { duration: 10 }, streams: [{ codec_type: 'video', width: 100, height: 100 }] });
     await toolFunctions.crop_video(
       { x: 0, y: 0, width: 100, height: 100 },
       mockVideoFileData,
@@ -133,6 +136,9 @@ describe('Video Editing Chaining', () => {
     
     const updatedVideoData = mockSetVideoFileData.mock.calls[0][0];
     
+    vi.spyOn(engine, 'probeMedia')
+      .mockResolvedValueOnce({ format: { duration: 10 }, streams: [{ codec_type: 'video', width: 640, height: 480 }] })
+      .mockResolvedValueOnce({ format: { duration: 10 }, streams: [{ codec_type: 'video', width: 320, height: 240 }] });
     await toolFunctions.crop_video(
       { x: 0, y: 0, width: 320, height: 240 },
       updatedVideoData,

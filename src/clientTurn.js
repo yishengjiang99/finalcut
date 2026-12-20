@@ -10,7 +10,7 @@ import { probeMedia, summarizeProbe, subscribeEngine } from './wasm/ffmpegEngine
 import { runEditPlan } from './editPlan.js';
 
 // Tools that read other clips of the project (the 5th argument is the project).
-const PROJECT_TOOLS = new Set(['concat_videos', 'analyze_media', 'search_media', 'apply_effect', 'plan_director_edit', 'commit_director_edit']);
+const PROJECT_TOOLS = new Set(['concat_videos', 'analyze_media', 'search_media', 'apply_effect', 'clear_effect', 'plan_director_edit', 'commit_director_edit']);
 
 export const MAX_CLIENT_ROUNDS = 15;
 const MAX_RESULT_TEXT = 600;
