@@ -542,16 +542,15 @@ async function captionsTranscriptLibrary(page) {
 
 async function optionalControls(page) {
   const notes = [];
+  await page.locator('nav.nav').getByRole('button', { name: 'Editor', exact: true }).click();
   const reframeTab = page.getByRole('button', { name: /^Reframe$/i });
   const applyReframe = page.getByRole('button', { name: /Apply Reframe/i });
+  const reframePanel = page.getByTestId('reframe-controls');
   if (await reframeTab.count()) {
     await reframeTab.first().click();
     notes.push('Reframe tab opened');
-  } else if (await applyReframe.count()) {
-    await page.locator('nav.nav').getByRole('button', { name: 'Editor', exact: true }).click();
-    if (!(await applyReframe.first().isVisible())) {
-      throw new Error('Reframe controls are present but not visible');
-    }
+  } else if (await applyReframe.count() || await reframePanel.count()) {
+    await applyReframe.first().waitFor({ state: 'visible', timeout: 10_000 });
     notes.push('Reframe controls visible');
   } else {
     notes.push('Reframe controls not present');
