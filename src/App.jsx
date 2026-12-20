@@ -4,6 +4,7 @@ import { setSampleModeAccessToken, setSampleModeEnabled, setCurrentFileMimeType,
 import VideoPreview from './VideoPreview.jsx';
 import TimelineStrip from './TimelineStrip.jsx';
 import TranscriptPanel from './TranscriptPanel.jsx';
+import DirectorSkillsPanel from './DirectorSkillsPanel.jsx';
 import CaptionCueEditor from './CaptionCueEditor.jsx';
 import { soundtrackPrompt } from './soundtrackPrompt.js';
 
@@ -1398,7 +1399,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       activateMedia(activeClip.id);
     }
     setShowLanding(false);
-    setView(record.view === 'captions' || record.view === 'library' || record.view === 'transcript' ? record.view : 'editor');
+    setView(record.view === 'captions' || record.view === 'library' || record.view === 'transcript' || record.view === 'skills' ? record.view : 'editor');
     return true;
   };
 
@@ -1708,7 +1709,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           <span className="brand-name">FinalCap</span> <small>AI Video Editor</small>
         </div>
         <nav className="nav">
-          {[['editor', 'Editor'], ['captions', 'Captions'], ['transcript', 'Transcript'], ['library', 'Library']].map(([id, label]) => (
+          {[['editor', 'Editor'], ['captions', 'Captions'], ['transcript', 'Transcript'], ['library', 'Library'], ['skills', 'Skills']].map(([id, label]) => (
             <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}>{label}</button>
           ))}
         </nav>
@@ -1911,6 +1912,18 @@ export default function App({ skipLanding = false, startWithSample = false } = {
               disabled={isCallingAPI}
               setVideoFileData={setWorkingVideoFileData}
               addMessage={addMessage}
+            />
+          )}
+
+          {view === 'skills' && (
+            <DirectorSkillsPanel
+              bytes={videoFileData}
+              mimeType={activeMedia?.mimeType || fileMimeType}
+              label={activeMedia?.label}
+              disabled={isCallingAPI}
+              setVideoFileData={setWorkingVideoFileData}
+              addMessage={addMessage}
+              project={project}
             />
           )}
 

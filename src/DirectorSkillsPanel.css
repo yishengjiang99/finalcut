@@ -1,0 +1,119 @@
+.director-skills-view .ds-section {
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+}
+
+.director-skills-view .ds-toggle {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  padding: 14px 16px;
+  cursor: pointer;
+}
+
+.director-skills-view .ds-body {
+  padding: 0 16px 16px;
+}
+
+.director-skills-view .ds-skill-list,
+.director-skills-view .ds-beats {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.director-skills-view .ds-skill {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.director-skills-view .ds-skill-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.director-skills-view .ds-skill-desc,
+.director-skills-view .ds-note,
+.director-skills-view .ds-evidence {
+  color: var(--text-dim);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.director-skills-view .ds-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.director-skills-view .ds-tag {
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  color: var(--text);
+}
+
+.director-skills-view .ds-tag.dim {
+  color: var(--text-dim);
+}
+
+.director-skills-view .ds-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 12px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.director-skills-view .ds-field input,
+.director-skills-view .ds-field textarea {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+}
+
+.director-skills-view .ds-ok {
+  margin: 12px 0 0;
+  color: var(--ok);
+  font-size: 13.5px;
+}
+
+.director-skills-view .ds-error {
+  margin: 12px 0 0;
+  color: var(--danger);
+  font-size: 13.5px;
+}
+
+.director-skills-view .ds-storyboard h3 {
+  margin-top: 16px;
+}
+
+.director-skills-view .ds-beats li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line-soft);
+  font-size: 13.5px;
+}
+
+@media (max-width: 720px) {
+  .director-skills-view .ds-skill {
+    flex-direction: column;
+  }
+}
