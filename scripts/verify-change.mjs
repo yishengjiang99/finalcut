@@ -757,6 +757,15 @@ async function main() {
   try {
     await waitForHttp(`http://127.0.0.1:${apiPort}/api/health`, {
       ok: (res) => res.status === 200,
+    }).catch(async (error) => {
+      let detail = '';
+      try {
+        const res = await fetch(`http://127.0.0.1:${apiPort}/api/health`);
+        detail = ` status=${res.status} body=${await res.text()}`;
+      } catch {
+        // Keep the original timeout message.
+      }
+      throw new Error(`${error.message}${detail}`);
     });
 
     staticServer = startStaticProxy(apiPort);
