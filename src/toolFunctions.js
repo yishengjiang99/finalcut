@@ -1175,7 +1175,7 @@ export const toolFunctions = {
       setVideoFileData(data); // Update video data for subsequent edits
       const videoUrl = URL.createObjectURL(new Blob([data], { type: 'video/mp4' }));
       addMessage({ text: 'Processed video (speed adjusted):', videoUrl: videoUrl, mimeType: 'video/mp4' });
-      return 'Video speed adjusted successfully.';
+      return 'Video speed adjusted successfully. Later ranges use the current timeline after this speed change: "the last 3 seconds" means the last 3 seconds of the new duration.';
     } catch (error) {
       addMessage({ text: 'Error adjusting video speed: ' + error.message });
       return 'Failed to adjust video speed: ' + error.message;

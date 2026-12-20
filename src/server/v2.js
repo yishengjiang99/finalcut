@@ -307,6 +307,7 @@ export const WEB_EXECUTION_INSTRUCTIONS =
   'Each tool result arrives as a role "tool" message whose content is JSON: ' +
   '{ ok, error?, message?, executedOn: "browser"|"server", output?: { type, duration, width, height, fps, hasAudio, sizeBytes } }. ' +
   'If ok is false, explain the error or try an alternative; do not repeat the same failing call. ' +
+  'A failed or unavailable undo_last_edit is not a cue to try an alternative: do not clear effects or rebuild the earlier version. Tell the user to tap the Undo button and say nothing was changed. ' +
   'error "skipped_by_user" means the user declined a step that would have uploaded their file: it is not a failure, ' +
   'do not call that tool again in this turn, and continue to the final answer. ' +
   'Use the output metadata (duration, width, height) from earlier results when planning later edits.';
@@ -517,7 +518,8 @@ export const WEB_COMPOUND_GUIDANCE =
   `When one request asks for two or more frame edits (color look, resize/aspect, crop, rotate, flip, brightness, contrast, hue, saturation), use a single ${APPLY_EDITS_TOOL_NAME} call listing them in order instead of separate tools. ` +
   'Edits that change timing or audio (trim, speed, volume, captions, audio effects) are not part of it: call their own tools, in the order the user wants, before or after it. ' +
   `${APPLY_EDITS_TOOL_NAME} only edits the open clip: when the user names another clip ("clip 1", "the first clip") or the whole project, all clips or every clip, use apply_effect with target { clipId } or { project: true } for each look instead. ` +
-  'Before the final answer, check every part of the request against the tool results: if a part failed or was skipped, retry it or say plainly which part did not happen.';
+  'Before the final answer, check every part of the request against the tool results: if a part failed or was skipped, retry it or say plainly which part did not happen. ' +
+  'A request such as "make it 2x speed, boost the saturation, and mute the last 3 seconds" needs all three edits. After the speed change, "the last 3 seconds" is the last 3 seconds of the new duration, not a timestamp from the original clip.';
 
 /** Tools offered to the web app: every tool in src/tools.js for the media type, then the FFmpeg fallback pair. */
 export function webToolsFor({ mediaType } = {}) {
@@ -558,7 +560,8 @@ export const WEB_TITLE_GUIDANCE =
   'If a title is already on the open clip and the user asks to resize, move, reword, or replace it ("make it bigger and move to centre"), call add_text again — that replaces the current title by re-rendering from the clip before the title. Never bake a second title on top of the first.';
 
 export const WEB_UNDO_GUIDANCE =
-  `When the user asks to undo, revert, or take back the last edit, call ${UNDO_LAST_EDIT_TOOL_NAME}. That restores the previous clip and removes the undone result from Project Media. Only say the edit was undone when the tool result confirms it. Do not rebuild the earlier version with other tools.`;
+  `When the user asks to undo, revert, or take back the last edit, call ${UNDO_LAST_EDIT_TOOL_NAME}. That restores the previous clip and removes the undone result from Project Media. Only say the edit was undone when the tool result confirms it. Do not rebuild the earlier version with other tools. ` +
+  `If ${UNDO_LAST_EDIT_TOOL_NAME} fails, is unavailable, or returns unsupported_on_device, nothing was changed: do not call clear_effect, apply_color_filter, or any other tool to fake the undo. Tell the user to tap the Undo button in the editor, mention undo, and say nothing was changed.`;
 
 export const WEB_CAPTION_SPEECH_GUIDANCE =
   'If generate_captions reports that no speech was detected, tell the user that plainly. Never claim captions were added, and never report caption lines, when the tool returned 0 caption lines.';

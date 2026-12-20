@@ -335,12 +335,25 @@ export function annotateToolResult(content, toolName, { ios = false } = {}) {
     });
   }
   if (isUnsupportedOnDevice(result)) {
+    if (name === 'undo_last_edit') {
+      return JSON.stringify({
+        ...result,
+        unsupportedOnDevice: true,
+        note: UNDO_FAILED_NOTE,
+      });
+    }
     return JSON.stringify({
       ...result,
       unsupportedOnDevice: true,
       note: `This edit (${name}) is not available on the phone yet, so nothing was changed. Do not call ${name} ` +
         'again in this turn and do not retry it with other arguments. Briefly tell the user this edit is not ' +
         'available on the phone yet, continue with any remaining steps, and then give the final answer.',
+    });
+  }
+  if (name === 'undo_last_edit' && result && result.ok === false) {
+    return JSON.stringify({
+      ...result,
+      note: UNDO_FAILED_NOTE,
     });
   }
   if (result && result.ok === false && result.error === PROJECT_REVISION_CONFLICT) {
@@ -632,11 +645,85 @@ function successfulEdits(messages) {
   return out;
 }
 
+const UNDO_FAILED_NOTE =
+  'Undo did not run, so nothing was changed. Do not call undo_last_edit again in this turn. ' +
+  'Do not clear effects, restore colour, apply a filter, or rebuild the earlier version with other tools. ' +
+  'Tell the user to tap the Undo button in the editor, mention undo, and say nothing was changed.';
+
+const UNDO_REQUEST_RE = /\b(undo|revert|take (that|it) back|go back)\b/i;
+const UNDO_KEEP_TOOLS = new Set([
+  ...INFO_TOOLS,
+  'undo_last_edit',
+  'list_effects',
+  'analyze_media',
+  'search_media',
+  'search_capabilities',
+]);
+
+function effectName(args) {
+  return String(args?.effect || '').toLowerCase();
+}
+
+function numericVolume(args) {
+  const raw = args?.params?.volume ?? args?.volume ?? args?.level ?? args?.value ?? args?.gain;
+  if (raw == null || raw === '') return null;
+  if (typeof raw === 'string') {
+    const pct = raw.trim().match(/^(\d+(?:\.\d+)?)\s*%$/);
+    if (pct) return Number(pct[1]) / 100;
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+function callCoversSaturation(call) {
+  if (call.name === 'adjust_saturation') return true;
+  if (call.name === 'apply_effect') {
+    const effect = effectName(call.args);
+    if (effect === 'saturation') return true;
+    if (effect === 'color_controls' && call.args?.params?.saturation != null && Number(call.args.params.saturation) !== 1) return true;
+    return false;
+  }
+  if (call.name === 'color_adjust') {
+    const adjusts = Array.isArray(call.args?.adjust) ? call.args.adjust.map(String) : [];
+    if (adjusts.some(item => /saturation|vibrance|vivid/.test(item))) return true;
+    return typeof call.args?.values?.saturation === 'number';
+  }
+  return call.name === 'run_filter_graph' || call.name === 'run_ffmpeg';
+}
+
+function callCoversMute(call) {
+  if (call.name === 'mute_audio_track') return call.args?.muted !== false;
+  if (call.name === 'audio_effect') {
+    return String(call.args?.effect || '') === 'mute' || numericVolume(call.args) === 0;
+  }
+  if (call.name === 'apply_effect') {
+    const effect = effectName(call.args);
+    if (effect === 'mute') return true;
+    return effect === 'volume' && numericVolume(call.args) === 0;
+  }
+  if (call.name === 'set_clip_original_audio') {
+    return call.args?.enabled === false || numericVolume(call.args) === 0;
+  }
+  if (call.name === 'adjust_audio_volume' || call.name === 'volume') {
+    return numericVolume(call.args) === 0;
+  }
+  return call.name === 'run_filter_graph' || call.name === 'run_ffmpeg';
+}
+
+function callCoversIntent(call, intent) {
+  if (!call?.name) return false;
+  if (intent.id === 'saturation') return callCoversSaturation(call);
+  if (intent.id === 'mute') return callCoversMute(call);
+  if (call.name === 'apply_edits') return false;
+  return intent.tools.includes(call.name);
+}
+
 /**
  * Compound request completion check. When the user's message asks for three or
  * more distinct edits and the model gives a final answer, return the requested
  * edits that no successful tool call covers. Conservative: only fires for 3+
  * detected edits, so single and two-part requests are never re-prompted.
+ * apply_effect covers saturation or mute only when the effect matches that edit.
  */
 export function missingCompoundEdits(messages) {
   const text = userText(messages);
@@ -644,14 +731,61 @@ export function missingCompoundEdits(messages) {
   const asked = EDIT_INTENTS.filter(intent => intent.re.test(text));
   if (asked.length < 3) return [];
   const done = successfulEdits(messages);
-  if (!done.length) return [];
-  return asked.filter(intent => !done.some(call => intent.tools.includes(call.name))).map(intent => intent.id);
+  return asked.filter(intent => !done.some(call => callCoversIntent(call, intent))).map(intent => intent.id);
 }
 
 export function completionCheckMessage(missing) {
   return 'Before you answer: this request asks for several edits, and these parts have no successful tool call in this turn: ' +
     missing.join(', ') + '. Do the missing edits now with the right tools. ' +
+    'If speed already ran, mute ranges such as "the last 3 seconds" use the current duration after that speed change. ' +
     'If a part cannot be done, tell the user plainly which part did not happen instead of saying it is done.';
+}
+
+export function undoRequested(messages) {
+  return UNDO_REQUEST_RE.test(userText(messages));
+}
+
+export function undoSucceededInTurn(messages) {
+  return successfulEdits(messages).some(call => call.name === 'undo_last_edit');
+}
+
+export function undoFailedInTurn(messages) {
+  const turn = currentTurn(messages);
+  const results = new Map();
+  for (const m of turn) if (m.role === 'tool') results.set(m.tool_call_id, parseToolResult(m.content));
+  for (const m of turn) {
+    for (const call of m.tool_calls || []) {
+      if (call.function?.name !== 'undo_last_edit') continue;
+      const res = results.get(call.id);
+      if (res && res.ok !== true) return true;
+    }
+  }
+  return false;
+}
+
+/** Mutating calls that would fake an undo when the user asked to undo and undo has not succeeded. */
+export function undoRebuildCalls(messages, calls) {
+  if (!undoRequested(messages) || undoSucceededInTurn(messages)) return [];
+  return (calls || []).filter(call => {
+    const name = call.function?.name ?? call.name;
+    return Boolean(name) && !UNDO_KEEP_TOOLS.has(name);
+  });
+}
+
+export function undoRecoveryMessage(messages, { undoOffered = true } = {}) {
+  if (undoFailedInTurn(messages) || !undoOffered) {
+    return 'The user asked to undo. undo_last_edit did not succeed, so nothing was changed. ' +
+      'Do not clear effects, restore colour, or rebuild the earlier version with other tools. ' +
+      'Tell the user to tap the Undo button in the editor, mention undo, and say nothing was changed.';
+  }
+  return 'The user asked to undo. Call undo_last_edit now. ' +
+    'Do not clear effects, restore colour, or rebuild the earlier version with other tools. ' +
+    'If undo_last_edit cannot run, tell the user to tap the Undo button in the editor, mention undo, and say nothing was changed.';
+}
+
+export function undoReplyNeedsRecovery(messages, reply) {
+  if (!undoRequested(messages) || undoSucceededInTurn(messages)) return false;
+  return !/\bundo\b/i.test(String(reply || ''));
 }
 
 function canonicalArgs(raw) {
