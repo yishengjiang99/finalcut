@@ -45,6 +45,13 @@ rsync -az --delete \
   --exclude "ios/FinalCut.xcodeproj/project.xcworkspace/xcuserdata/" \
   ./ "${HOST}:${APP_DIR}/"
 
+# The persisted stores (data/media-indexes, data/edit-branches) are written
+# by the service user at runtime, but the checkout dir is root-owned and not
+# writable by it — without this, the store's mkdir fails EACCES and records
+# silently never persist (#226). data/ itself is excluded from the rsync
+# above, so its contents survive deploys.
+ssh "${HOST}" "mkdir -p '${APP_DIR}/data' && chown finalcut:finalcut '${APP_DIR}/data'"
+
 if [[ "${PREBUILT}" == "1" ]]; then
   # Keep last week's hashed bundles reachable after the swap (stale cached index.html / open tabs).
   ssh "${HOST}" "cd '${APP_DIR}' && test -d dist.new && bash -s -- dist dist.new" < scripts/carry-hashed-assets.sh
