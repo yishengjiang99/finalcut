@@ -21,6 +21,7 @@ import { mediaAnalysisEnabled } from './mediaAnalysis.js';
 import { STABILIZE_VIDEO_TOOL, REMOVE_SILENCES_TOOL } from './iosHeavyEdits.js';
 import { DIRECTOR_TOOLS, DIRECTOR_MODE_GUIDANCE } from './directorTools.js';
 import { EDIT_BRANCH_TOOLS, EDIT_BRANCH_GUIDANCE } from './editBranchTools.js';
+import { TRANSCRIPT_EDIT_TOOLS, TRANSCRIPT_EDIT_GUIDANCE } from './transcriptEditTools.js';
 import { splitAudioIfNeeded, transcribeWithOpenAI, mergeDiarizedSegmentsWithOffsets } from './captions.js';
 import { buildSrtAndVtt } from './utils.js';
 import { normalizeLanguageCode, srtHasSpeech } from './captionHelpers.js';
@@ -508,7 +509,12 @@ export function webToolsFor({ mediaType } = {}) {
   const withBranches = mediaType !== 'image'
     ? [...withDirector, ...EDIT_BRANCH_TOOLS]
     : withDirector;
-  return mediaType === 'image' ? [...withBranches, recolorTextToolDefinition] : [...withBranches, searchCapabilitiesToolDefinition, youtubeSearchToolDefinition, runFfmpegToolDefinition];
+  // Phase E transcript-first editing: cite search_media evidence IDs, compile
+  // remove_range steps, verify duration. Web executor only.
+  const withTranscript = mediaType !== 'image' && mediaAnalysisEnabled()
+    ? [...withBranches, ...TRANSCRIPT_EDIT_TOOLS]
+    : withBranches;
+  return mediaType === 'image' ? [...withTranscript, recolorTextToolDefinition] : [...withTranscript, searchCapabilitiesToolDefinition, youtubeSearchToolDefinition, runFfmpegToolDefinition];
 }
 
 export const WEB_MEDIA_ANALYSIS_GUIDANCE =
@@ -519,7 +525,7 @@ export const WEB_MEDIA_ANALYSIS_GUIDANCE =
 export const WEB_PROFILE = {
   tools: webToolsFor,
   instructions: WEB_EXECUTION_INSTRUCTIONS,
-  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, DIRECTOR_MODE_GUIDANCE, EDIT_BRANCH_GUIDANCE, WEB_YOUTUBE_GUIDANCE, WEB_TEXT_RECOLOR_GUIDANCE, EDIT_PLAN_PROMPT],
+  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, DIRECTOR_MODE_GUIDANCE, EDIT_BRANCH_GUIDANCE, TRANSCRIPT_EDIT_GUIDANCE, WEB_YOUTUBE_GUIDANCE, WEB_TEXT_RECOLOR_GUIDANCE, EDIT_PLAN_PROMPT],
   serverTools: {
     [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args),
     // Answered on the server like the capabilities lookup: results go back to the model,

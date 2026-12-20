@@ -29,6 +29,7 @@ import {
   formatBranchList,
   noteEditPlanApplied,
 } from './editBranchesClient.js';
+import { compileTranscriptEditPlan, formatTranscriptEditResult } from './server/transcriptEdit.js';
 import { dedupeSrtCues, translatedTrackWithoutDuplicates, parseSrtCues } from './server/captionHelpers.js';
 import { listEffects, resolveApplyEffect, resolveClearEffect } from './effects/effectModel.js';
 import { resolveTargetColor, regionsToPixels, refineInkColor } from './textRecolor.js';
@@ -836,6 +837,46 @@ export function noteMediaAnalysisTurnStart() {
 /** Test seam: simulate a fresh page session for the analysis consent memory. */
 export function resetMediaAnalysisConsentMemory() {
   mediaAnalysisExecutor.resetConsentMemory();
+}
+
+/** Transcript segments for the open clip, when analyze_media has already run. Not for model context. */
+export async function loadClipTranscript(bytes) {
+  return mediaAnalysisExecutor.loadTranscriptForClip({ bytes });
+}
+
+/**
+ * Analyze the clip if needed (upload consent applies), then return its
+ * transcript segments for the editor panel. Never sent to the model.
+ */
+export async function ensureClipTranscript({ bytes, mimeType, filename = 'clip' } = {}) {
+  if (!bytes) throw new Error('No clip is open');
+  let transcript = await mediaAnalysisExecutor.loadTranscriptForClip({ bytes });
+  if (transcript?.segments?.length) return transcript;
+  await mediaAnalysisExecutor.analyzeClip({
+    bytes,
+    mimeType,
+    filename,
+    transcriptSegments: captionSegmentsFor(bytes),
+  });
+  transcript = await mediaAnalysisExecutor.loadTranscriptForClip({ bytes });
+  return transcript;
+}
+
+/** Full MediaIndex for a clip analyze_media already ran. Callers keep this out of model context. */
+export async function loadClipMediaIndex(bytes) {
+  return mediaAnalysisExecutor.loadIndexForClip({ bytes });
+}
+
+let transcriptIndexLoaderForTests = null;
+
+/** Test seam: supply a MediaIndex without hitting the jobs API. */
+export function setTranscriptIndexLoaderForTests(loader) {
+  transcriptIndexLoaderForTests = typeof loader === 'function' ? loader : null;
+}
+
+async function indexForTranscriptEdit(bytes) {
+  if (transcriptIndexLoaderForTests) return transcriptIndexLoaderForTests(bytes);
+  return mediaAnalysisExecutor.loadIndexForClip({ bytes });
 }
 
 /** Caption segments for exactly these bytes, when the clip already has a caption track. */
@@ -1978,6 +2019,105 @@ export const toolFunctions = {
       lastExecution = { executedOn: 'browser', errorCode: error?.code || null };
       addMessage({ text: 'Error committing director edit: ' + error.message });
       return 'Failed to commit director edit: ' + error.message;
+    }
+  },
+
+  // Transcript-first cut: resolve cited evidence IDs against the clip's
+  // MediaIndex, compile remove_range steps in descending time order, apply
+  // them as one plan, and verify the resulting duration.
+  delete_transcript_segments: async (args, videoFileData, setVideoFileData, addMessage, project) => {
+    const snapshot = videoFileData;
+    const previousMime = currentFileMimeType;
+    let editingOtherClip = false;
+    try {
+      if (args?.target?.project) {
+        lastExecution = { executedOn: 'browser', errorCode: 'invalid_arguments' };
+        const text = 'Failed to delete transcript segments: target.project is invalid — transcript evidence IDs belong to one clip\'s media index. Pass target.clipId or omit target. Nothing was changed.';
+        addMessage({ text });
+        return text;
+      }
+      if (args?.target?.trackId) {
+        lastExecution = { executedOn: 'browser', errorCode: 'invalid_arguments' };
+        const text = 'Failed to delete transcript segments: target.trackId is invalid — transcript edits apply to one clip. Nothing was changed.';
+        addMessage({ text });
+        return text;
+      }
+      const [target] = await resolveAnalysisClips(args || {}, videoFileData, project);
+      editingOtherClip = Boolean(args?.target?.clipId) && target.bytes !== videoFileData;
+      if (editingOtherClip && typeof project?.replaceClip !== 'function') {
+        lastExecution = { executedOn: 'browser', errorCode: 'invalid_arguments' };
+        const text = 'Failed to delete transcript segments: that clip cannot be written back in this editor. Nothing was changed.';
+        addMessage({ text });
+        return text;
+      }
+      let index = await indexForTranscriptEdit(target.bytes);
+      if (!index) {
+        await mediaAnalysisExecutor.analyzeClip({
+          bytes: target.bytes,
+          mimeType: target.mimeType,
+          filename: target.label,
+          assetId: target.id,
+          transcriptSegments: captionSegmentsFor(target.bytes),
+        });
+        index = await indexForTranscriptEdit(target.bytes);
+      }
+      if (!index) {
+        lastExecution = { executedOn: 'browser', errorCode: 'no_index' };
+        const text = 'Failed to delete transcript segments: this clip has not been analyzed yet. Nothing was changed.';
+        addMessage({ text });
+        return text;
+      }
+      const compiled = compileTranscriptEditPlan(index, args || {});
+      if (!compiled.ok) {
+        lastExecution = { executedOn: 'browser', errorCode: compiled.code || 'invalid_arguments' };
+        const text = `Failed to delete transcript segments: ${compiled.error}. Nothing was changed.`;
+        addMessage({ text });
+        return text;
+      }
+      if (target.mimeType) setCurrentFileMimeType(target.mimeType);
+      let current = target.bytes;
+      const setCurrent = (next) => {
+        current = next;
+        if (!editingOtherClip) setVideoFileData(next);
+      };
+      const stepAddMessage = editingOtherClip ? () => {} : addMessage;
+      const result = await runEditPlan(compiled.plan, {
+        allowTool: (name) => name === 'remove_range',
+        runStep: async (tool, stepArgs) => {
+          const text = await toolFunctions[tool](stepArgs, current, setCurrent, stepAddMessage);
+          if (!text || /^Failed\b/i.test(String(text))) {
+            return { ok: false, error: 'failed', message: String(text || 'failed') };
+          }
+          return { ok: true, output: { message: String(text) } };
+        },
+      });
+      if (!result.ok) {
+        if (!editingOtherClip) setVideoFileData(snapshot);
+        lastExecution = { executedOn: 'browser', errorCode: result.error || 'failed' };
+        return `Failed: ${result.message || 'the transcript edit failed'}. Nothing was changed.`;
+      }
+      const mimeType = target.mimeType || currentFileMimeType || 'video/mp4';
+      const actual = await probeDurationSeconds(current, mimeType);
+      const mismatch = durationMismatch(actual, compiled.expectedDurationSec);
+      if (mismatch) {
+        if (!editingOtherClip) setVideoFileData(snapshot);
+        lastExecution = { executedOn: 'browser', errorCode: 'duration_mismatch' };
+        const text = `Failed to delete transcript segments: the result is ${round1(mismatch.actual)}s but the plan expected ${round1(mismatch.expected)}s. Nothing was changed.`;
+        addMessage({ text });
+        return text;
+      }
+      if (editingOtherClip) project.replaceClip(target.id, current, mimeType);
+      lastExecution = { executedOn: 'browser', errorCode: null };
+      const done = formatTranscriptEditResult(compiled, { actualDurationSec: actual });
+      addMessage({ text: done });
+      return done;
+    } catch (error) {
+      if (!editingOtherClip) setVideoFileData(snapshot);
+      lastExecution = { executedOn: 'browser', errorCode: error?.code || null };
+      addMessage({ text: 'Error deleting transcript segments: ' + error.message });
+      return 'Failed to delete transcript segments: ' + error.message;
+    } finally {
+      setCurrentFileMimeType(previousMime);
     }
   },
 

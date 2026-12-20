@@ -3,6 +3,7 @@ import { systemPrompt } from './tools.js';
 import { setSampleModeAccessToken, setSampleModeEnabled, setCurrentFileMimeType, muxCaptionTrack, sampleAuthHeaders } from './toolFunctions.js';
 import VideoPreview from './VideoPreview.jsx';
 import TimelineStrip from './TimelineStrip.jsx';
+import TranscriptPanel from './TranscriptPanel.jsx';
 import { soundtrackPrompt } from './soundtrackPrompt.js';
 
 // Timeline strip switch. (It was briefly set false on 2026-10-27 under a
@@ -627,6 +628,16 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       }
       return { bytes, mimeType: item.mimeType };
     })),
+    // Write an edit back onto a named clip without changing which clip is open.
+    replaceClip: (id, bytes, mimeType) => {
+      const item = mediaListRef.current.find(m => String(m.id) === String(id));
+      if (!item) throw new Error(`Clip ${id} is not in the project.`);
+      mediaBytesRef.current.set(item.id, bytes);
+      const type = mimeType || item.mimeType || 'video/mp4';
+      const url = URL.createObjectURL(new Blob([bytes], { type }));
+      setMessages(prev => prev.map(msg => (msg.id === item.id ? { ...msg, videoUrl: url, mimeType: type } : msg)));
+      pendingResultBytesRef.current = bytes;
+    },
   };
 
   const getVideoTitle = (videoType) => {
@@ -1342,7 +1353,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           <span className="brand-name">FinalCap</span> <small>AI Video Editor</small>
         </div>
         <nav className="nav">
-          {[['editor', 'Editor'], ['captions', 'Captions'], ['library', 'Library']].map(([id, label]) => (
+          {[['editor', 'Editor'], ['captions', 'Captions'], ['transcript', 'Transcript'], ['library', 'Library']].map(([id, label]) => (
             <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}>{label}</button>
           ))}
         </nav>
@@ -1457,6 +1468,17 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                 </div>
               ))}
             </div>
+          )}
+
+          {view === 'transcript' && (
+            <TranscriptPanel
+              bytes={videoFileData}
+              mimeType={activeMedia?.mimeType || fileMimeType}
+              label={activeMedia?.label}
+              disabled={isCallingAPI}
+              setVideoFileData={setWorkingVideoFileData}
+              addMessage={addMessage}
+            />
           )}
 
           {view === 'library' && (
