@@ -118,16 +118,58 @@ function readStorage(storage) {
   }
 }
 
-function writeStorage(storage, workspace) {
+const UNKEYED_WORKSPACE = '';
+
+// Local branches live in per-clip workspaces keyed by base fingerprint
+// (#236): opening a different clip must not destroy the previous clip's
+// local-only branches — they are stashed under their own key and come back
+// when that clip is reopened. Storage v2: { version, currentKey, workspaces }.
+// The v1 shape (a single workspace) migrates to the keyed map on first read.
+function readWorkspaceMap(storage) {
+  const parsed = readStorage(storage);
+  if (!parsed) return { map: {}, currentKey: UNKEYED_WORKSPACE };
+  if (parsed.version === 2 && parsed.workspaces && typeof parsed.workspaces === 'object') {
+    const map = {};
+    for (const [key, ws] of Object.entries(parsed.workspaces)) {
+      if (!ws || !Array.isArray(ws.branches)) continue;
+      map[key] = {
+        baseFingerprint: ws.baseFingerprint || null,
+        activeBranchId: ws.activeBranchId || MAIN_BRANCH_ID,
+        branches: ws.branches.map(publicBranch),
+      };
+    }
+    return { map, currentKey: typeof parsed.currentKey === 'string' ? parsed.currentKey : UNKEYED_WORKSPACE };
+  }
+  if (Array.isArray(parsed.branches)) {
+    const key = parsed.baseFingerprint || UNKEYED_WORKSPACE;
+    return {
+      map: {
+        [key]: {
+          baseFingerprint: parsed.baseFingerprint || null,
+          activeBranchId: parsed.activeBranchId || MAIN_BRANCH_ID,
+          branches: parsed.branches.map(publicBranch),
+        },
+      },
+      currentKey: key,
+    };
+  }
+  return { map: {}, currentKey: UNKEYED_WORKSPACE };
+}
+
+function writeWorkspaceMap(storage, map, currentKey) {
   if (!storage) return;
   try {
-    storage.setItem(BRANCH_LOCAL_STORAGE_KEY, JSON.stringify({
-      baseFingerprint: workspace.baseFingerprint,
-      activeBranchId: workspace.activeBranchId,
-      branches: workspace.branches.map(publicBranch),
-    }));
+    const workspaces = {};
+    for (const [key, ws] of Object.entries(map)) {
+      workspaces[key] = {
+        baseFingerprint: ws.baseFingerprint,
+        activeBranchId: ws.activeBranchId,
+        branches: ws.branches.map(publicBranch),
+      };
+    }
+    storage.setItem(BRANCH_LOCAL_STORAGE_KEY, JSON.stringify({ version: 2, currentKey, workspaces }));
   } catch {
-    // Quota or private mode: memory still holds the workspace.
+    // Quota or private mode: memory still holds the workspaces.
   }
 }
 
@@ -184,19 +226,49 @@ export function createBranchClient({
   storage = typeof localStorage !== 'undefined' ? localStorage : null,
   credentials = 'include',
 } = {}) {
+  const loadedMap = readWorkspaceMap(storage);
+  let workspaceMap = loadedMap.map;
+  let currentKey = loadedMap.currentKey;
   let workspace = emptyWorkspace();
-  const saved = readStorage(storage);
-  if (saved?.branches?.length) {
+  if (workspaceMap[currentKey]) {
     workspace = {
       ...emptyWorkspace(),
-      baseFingerprint: saved.baseFingerprint || null,
-      activeBranchId: saved.activeBranchId || MAIN_BRANCH_ID,
-      branches: saved.branches.map(publicBranch),
+      baseFingerprint: workspaceMap[currentKey].baseFingerprint || null,
+      activeBranchId: workspaceMap[currentKey].activeBranchId || MAIN_BRANCH_ID,
+      branches: workspaceMap[currentKey].branches,
     };
   }
 
   function persist() {
-    writeStorage(storage, workspace);
+    // A workspace is keyed by its base fingerprint once it has one.
+    const key = workspace.baseFingerprint || currentKey;
+    if (key !== currentKey) {
+      delete workspaceMap[currentKey];
+      currentKey = key;
+    }
+    workspaceMap[currentKey] = {
+      baseFingerprint: workspace.baseFingerprint,
+      activeBranchId: workspace.activeBranchId,
+      branches: workspace.branches,
+    };
+    writeWorkspaceMap(storage, workspaceMap, currentKey);
+  }
+
+  // Stash the current workspace under its own key and load (or start) the
+  // workspace for another clip. Nothing is discarded (#236).
+  function switchWorkspaceTo(clipFingerprint) {
+    persist();
+    currentKey = clipFingerprint || UNKEYED_WORKSPACE;
+    const existing = workspaceMap[currentKey];
+    workspace = existing
+      ? {
+        ...emptyWorkspace(),
+        baseFingerprint: existing.baseFingerprint || clipFingerprint || null,
+        activeBranchId: existing.activeBranchId || MAIN_BRANCH_ID,
+        branches: existing.branches,
+      }
+      : { ...emptyWorkspace(), baseFingerprint: clipFingerprint || null };
+    persist();
   }
 
   function snapshot() {
@@ -341,7 +413,9 @@ export function createBranchClient({
   async function ensureMain({ bytes, mediaId = null, lastEdit = null } = {}) {
     const clipFingerprint = await fingerprintClip(bytes);
     if (clipFingerprint && !workspaceMatchesOpenClip(clipFingerprint)) {
-      reset();
+      // A different clip is open: stash this workspace under its own key
+      // and load that clip's workspace — never destroy local branches (#236).
+      switchWorkspaceTo(clipFingerprint);
     }
     if (!workspace.baseFingerprint && clipFingerprint) workspace.baseFingerprint = clipFingerprint;
     let main = findBranch(MAIN_BRANCH_ID);
@@ -414,8 +488,18 @@ export function createBranchClient({
     return snapshot();
   }
 
-  async function captureActiveFromClip({ bytes, mediaId, lastEdit } = {}) {
+  async function captureActiveFromClip({ bytes, mediaId, lastEdit, kind = null } = {}) {
     const clipFingerprint = await fingerprintClip(bytes);
+    // Route captures through the same match check as ensureMain (#236): a
+    // foreign ORIGINAL clip (a new upload that matches no branch here) must
+    // not be stamped onto the active branch — that pre-empted the workspace
+    // guard and stranded sibling branches as fingerprint mismatches. It
+    // gets its own per-clip workspace instead. Edit results (kind 'result',
+    // or captures without kind info) are the active branch's own lineage
+    // and still re-stamp it, as before.
+    if (clipFingerprint && kind === 'original' && !workspaceMatchesOpenClip(clipFingerprint)) {
+      switchWorkspaceTo(clipFingerprint);
+    }
     return captureActive({ mediaId, bytesFingerprint: clipFingerprint, lastEdit });
   }
 
@@ -669,8 +753,10 @@ export function createBranchClient({
   }
 
   function reset() {
+    // Explicit reset (new project): clears every per-clip workspace.
     workspace = emptyWorkspace();
-    persist();
+    workspaceMap = {};
+    currentKey = UNKEYED_WORKSPACE;
     try {
       storage?.removeItem(BRANCH_LOCAL_STORAGE_KEY);
     } catch {

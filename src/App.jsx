@@ -1950,6 +1950,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                 bytes: videoFileData,
                 mediaId: activeMediaIdRef.current,
                 lastEdit: lastEditRef.current,
+                kind: mediaListRef.current.find((row) => row.id === activeMediaIdRef.current)?.kind || null,
               })}
               getBytesForMedia={(id) => mediaBytesRef.current.get(id) || null}
               restoreClipState={async ({ mediaId, lastEdit }) => {

@@ -120,6 +120,7 @@ export default function BranchBar({
           bytes: state.bytes,
           mediaId: state.mediaId ?? null,
           lastEdit: state.lastEdit ?? null,
+          kind: state.kind ?? null,
         });
         if (!cancelled && !switchingRef.current) refresh(next);
       } catch {
