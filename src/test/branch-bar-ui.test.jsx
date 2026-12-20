@@ -9,6 +9,7 @@ import BranchBar from '../BranchBar.jsx';
 import {
   createBranchClient,
   MAIN_BRANCH_ID,
+  BRANCH_LOCAL_STORAGE_KEY,
   defaultForkName,
 } from '../branchClient.js';
 
@@ -294,6 +295,233 @@ describe('branchClient workspace', () => {
     expect(client.snapshot().authBlocked).toBe(true);
     expect(fetchImpl.mock.calls.every(([, init]) => init?.credentials === 'include')).toBe(true);
   });
+
+  it('resets a stored workspace when the open clip fingerprint does not match', async () => {
+    storage.setItem(BRANCH_LOCAL_STORAGE_KEY, JSON.stringify({
+      baseFingerprint: FP_A,
+      activeBranchId: MAIN_BRANCH_ID,
+      branches: [
+        {
+          id: MAIN_BRANCH_ID,
+          name: 'Main',
+          baseFingerprint: FP_A,
+          mediaId: 1,
+          clipFingerprint: FP_A,
+          plan: { steps: [{ id: 's1', tool: 'adjust_brightness', arguments: { brightness: 0 } }] },
+        },
+        {
+          id: 'br_stale_from_clip_a',
+          name: 'Stale alt',
+          baseFingerprint: FP_A,
+          mediaId: 2,
+          clipFingerprint: FP_A,
+          plan: { steps: [{ id: 's1', tool: 'adjust_brightness', arguments: { brightness: 1 } }] },
+        },
+      ],
+    }));
+    const api = createFakeApi();
+    const client = createBranchClient({ fetch: api.fetchImpl, fingerprint, storage });
+    expect(client.snapshot().branches.map((row) => row.name)).toEqual(['Main', 'Stale alt']);
+
+    await client.listBranches({ bytes: CLIP_B, mediaId: 9 });
+    const snap = client.snapshot();
+    expect(snap.baseFingerprint).toBe(FP_B);
+    expect(snap.branches.map((row) => row.name)).toEqual(['Main']);
+    expect(snap.branches.some((row) => row.name === 'Stale alt')).toBe(false);
+    expect(snap.activeBranch.id).toBe(MAIN_BRANCH_ID);
+    expect(snap.activeBranch.mediaId).toBe(9);
+  });
+
+  it('keeps a stored workspace when the open clip matches a saved branch fingerprint', async () => {
+    storage.setItem(BRANCH_LOCAL_STORAGE_KEY, JSON.stringify({
+      baseFingerprint: FP_A,
+      activeBranchId: 'br_result_clip',
+      branches: [
+        {
+          id: MAIN_BRANCH_ID,
+          name: 'Main',
+          baseFingerprint: FP_A,
+          mediaId: 1,
+          clipFingerprint: FP_A,
+          plan: { steps: [{ id: 's1', tool: 'adjust_brightness', arguments: { brightness: 0 } }] },
+        },
+        {
+          id: 'br_result_clip',
+          name: 'Result cut',
+          baseFingerprint: FP_A,
+          mediaId: 2,
+          clipFingerprint: FP_B,
+          plan: { steps: [{ id: 's1', tool: 'adjust_brightness', arguments: { brightness: 1 } }] },
+        },
+      ],
+    }));
+    const api = createFakeApi();
+    const client = createBranchClient({ fetch: api.fetchImpl, fingerprint, storage });
+    await client.listBranches({ bytes: CLIP_B, mediaId: 2 });
+    expect(client.snapshot().baseFingerprint).toBe(FP_A);
+    expect(client.snapshot().branches.map((row) => row.name)).toEqual(['Main', 'Result cut']);
+    expect(client.snapshot().activeBranch.id).toBe('br_result_clip');
+  });
+
+  it('does not assign the open clip mediaId to unseen server branches', async () => {
+    const api = createFakeApi();
+    api.records.set('br_unseen_server', {
+      id: 'br_unseen_server',
+      name: 'Server alt',
+      baseFingerprint: FP_A,
+      parentBranchId: null,
+      plan: { steps: [{ id: 's1', tool: 'adjust_brightness', arguments: { brightness: 2 } }] },
+      summary: 'from another session',
+    });
+    const client = createBranchClient({ fetch: api.fetchImpl, fingerprint, storage });
+    await client.listBranches({ bytes: CLIP_A, mediaId: 1 });
+    const unseen = client.snapshot().branches.find((row) => row.id === 'br_unseen_server');
+    expect(unseen).toBeTruthy();
+    expect(unseen.mediaId).toBeNull();
+    expect(unseen.clipFingerprint).toBeNull();
+    expect(client.snapshot().branches.find((row) => row.id === MAIN_BRANCH_ID).mediaId).toBe(1);
+  });
+
+  it('refuses to switch to an unseen server branch when the open clip fingerprint does not match', async () => {
+    const api = createFakeApi();
+    api.records.set('br_unseen_server', {
+      id: 'br_unseen_server',
+      name: 'Server alt',
+      baseFingerprint: FP_A,
+      parentBranchId: null,
+      plan: { steps: [{ id: 's1', tool: 'adjust_brightness', arguments: { brightness: 2 } }] },
+      summary: 'from another session',
+    });
+    const client = createBranchClient({ fetch: api.fetchImpl, fingerprint, storage });
+    const media = new Map([[1, CLIP_A], [2, CLIP_B]]);
+    const session = { mediaId: 1, bytes: CLIP_A, lastEdit: null };
+    const restore = vi.fn(async ({ mediaId, lastEdit }) => {
+      session.mediaId = mediaId;
+      session.bytes = media.get(mediaId);
+      session.lastEdit = lastEdit ?? null;
+      return Boolean(session.bytes);
+    });
+
+    await client.listBranches({ bytes: CLIP_A, mediaId: 1 });
+    session.mediaId = 2;
+    session.bytes = CLIP_B;
+    await client.captureActiveFromClip({ bytes: CLIP_B, mediaId: 2 });
+
+    const refused = await client.switchBranch({
+      branchId: 'br_unseen_server',
+      bytes: CLIP_B,
+      mediaId: 2,
+      getBytesForMedia: (id) => media.get(id),
+      restoreClipState: restore,
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.code).toBe('fingerprint_mismatch');
+    expect(refused.rolledBack).toBe(true);
+    expect(session.mediaId).toBe(2);
+    expect(session.bytes).toBe(CLIP_B);
+    expect(client.snapshot().activeBranch.id).toBe(MAIN_BRANCH_ID);
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(restore).toHaveBeenCalledWith({ mediaId: 2, lastEdit: null });
+  });
+
+  it('keeps a known local mediaId when listing the same server branch again', async () => {
+    const api = createFakeApi();
+    const client = createBranchClient({ fetch: api.fetchImpl, fingerprint, storage });
+    await client.listBranches({ bytes: CLIP_A, mediaId: 1 });
+    const forked = await client.forkBranch({ name: 'Alt cut 2', bytes: CLIP_A, mediaId: 1 });
+    await client.listBranches({ bytes: CLIP_A, mediaId: 1 });
+    const listed = client.snapshot().branches.find((row) => row.id === forked.branch.id);
+    expect(listed.mediaId).toBe(1);
+    expect(listed.clipFingerprint).toBe(FP_A);
+  });
+});
+
+describe('branchClient rename and delete server errors', () => {
+  let storage;
+
+  beforeEach(() => {
+    storage = memoryStorage();
+  });
+
+  async function seededRemoteClient(fetchOverride) {
+    const api = createFakeApi();
+    const fetchImpl = vi.fn(async (url, init = {}) => {
+      if (typeof fetchOverride === 'function') {
+        const overridden = await fetchOverride(url, init, api);
+        if (overridden) return overridden;
+      }
+      return api.fetchImpl(url, init);
+    });
+    const client = createBranchClient({ fetch: fetchImpl, fingerprint, storage });
+    await client.listBranches({ bytes: CLIP_A, mediaId: 1 });
+    const forked = await client.forkBranch({ name: 'Alt cut 2', bytes: CLIP_A, mediaId: 1 });
+    await client.switchBranch({
+      branchId: MAIN_BRANCH_ID,
+      bytes: CLIP_A,
+      mediaId: 1,
+    });
+    return { api, client, forked, fetchImpl };
+  }
+
+  it.each([
+    [500, /server could not rename|Nothing was changed/i],
+    [429, /too many branch requests|Nothing was changed/i],
+    [400, /name is invalid|Nothing was changed/i],
+  ])('surfaces HTTP %s on rename and leaves the local name unchanged', async (status, message) => {
+    const { client, forked } = await seededRemoteClient(async (url) => {
+      if (String(url).includes('/rename')) {
+        return jsonResponse(status, { error: status === 400 ? 'name is invalid' : 'upstream failed' });
+      }
+      return null;
+    });
+    const before = client.snapshot().branches.find((row) => row.id === forked.branch.id).name;
+    const renamed = await client.renameBranch({ branchId: forked.branch.id, name: 'Night cut' });
+    expect(renamed.ok).toBe(false);
+    expect(renamed.error).toMatch(message);
+    expect(client.snapshot().branches.find((row) => row.id === forked.branch.id).name).toBe(before);
+  });
+
+  it.each([500, 429, 400])('surfaces HTTP %s on delete and keeps the branch', async (status) => {
+    const { client, forked, fetchImpl, api } = await seededRemoteClient();
+    fetchImpl.mockImplementation(async (url, init = {}) => {
+      if ((init.method || 'GET').toUpperCase() === 'DELETE') {
+        return jsonResponse(status, { error: 'upstream failed' });
+      }
+      return api.fetchImpl(url, init);
+    });
+    const deleted = await client.deleteBranch({ branchId: forked.branch.id });
+    expect(deleted.ok).toBe(false);
+    expect(deleted.error).toMatch(/Nothing was changed/i);
+    expect(client.snapshot().branches.some((row) => row.id === forked.branch.id)).toBe(true);
+  });
+
+  it('falls back locally when rename or delete cannot reach the network', async () => {
+    const { client, forked, fetchImpl } = await seededRemoteClient();
+    fetchImpl.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+
+    const renamed = await client.renameBranch({ branchId: forked.branch.id, name: 'Offline name' });
+    expect(renamed.ok).toBe(true);
+    expect(renamed.branch.name).toBe('Offline name');
+    expect(client.snapshot().offline).toBe(true);
+
+    const deleted = await client.deleteBranch({ branchId: forked.branch.id });
+    expect(deleted.ok).toBe(true);
+    expect(client.snapshot().branches.some((row) => row.id === forked.branch.id)).toBe(false);
+  });
+
+  it('falls back locally when rename or delete is auth-unavailable', async () => {
+    const { client, forked, fetchImpl } = await seededRemoteClient();
+    fetchImpl.mockImplementation(async () => jsonResponse(401, { error: 'Authentication required' }));
+
+    const renamed = await client.renameBranch({ branchId: forked.branch.id, name: 'Local rename' });
+    expect(renamed.ok).toBe(true);
+    expect(renamed.branch.name).toBe('Local rename');
+    expect(client.snapshot().authBlocked).toBe(true);
+
+    const deleted = await client.deleteBranch({ branchId: forked.branch.id });
+    expect(deleted.ok).toBe(true);
+    expect(client.snapshot().branches.some((row) => row.id === forked.branch.id)).toBe(false);
+  });
 });
 
 describe('BranchBar UI', () => {
@@ -357,6 +585,32 @@ describe('BranchBar UI', () => {
     expect(screen.queryByTestId('branch-compare')).toBeNull();
   });
 
+  it('shows a rename server error and keeps the previous branch name', async () => {
+    const api = createFakeApi();
+    const inner = api.fetchImpl;
+    const fetchImpl = vi.fn(async (url, init = {}) => {
+      if (String(url).includes('/rename')) {
+        return jsonResponse(500, { error: 'upstream failed' });
+      }
+      return inner(url, init);
+    });
+    const { props } = harness();
+    render(<BranchBar {...props} fetch={fetchImpl} />);
+    await screen.findByTestId('branch-bar');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fork' }));
+    fireEvent.change(screen.getByLabelText('New branch name'), { target: { value: 'Alt cut 2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save fork' }));
+    await waitFor(() => expect(screen.getByTestId('branch-active-name')).toHaveTextContent('Alt cut 2'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    fireEvent.change(screen.getByLabelText('Branch name'), { target: { value: 'Night cut' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    await waitFor(() => expect(screen.getByTestId('branch-error')).toHaveTextContent(/server could not rename|Nothing was changed/i));
+    expect(screen.getByTestId('branch-active-name')).toHaveTextContent('Alt cut 2');
+    expect(screen.queryByTestId('branch-active-name')).not.toHaveTextContent('Night cut');
+  });
+
   it('keeps working offline and in sample fallback without crashing', async () => {
     const { props } = harness({
       headers: () => ({ 'sample-mode-pending': '1' }),
@@ -398,13 +652,15 @@ describe('BranchBar UI', () => {
 });
 
 describe('editor wiring stays modular', () => {
-  it('mounts BranchBar from App.jsx and resets it on a new project', () => {
+  it('mounts BranchBar from App.jsx and resets it on a new project or project import', () => {
     const src = readSrc('App.jsx');
     expect(src).toMatch(/import BranchBar from '\.\/BranchBar\.jsx'/);
     expect(src).toMatch(/<BranchBar/);
     expect(src).toMatch(/setBranchResetKey/);
     const handleNew = src.slice(src.indexOf('const handleNewProject'), src.indexOf('const handleExportProjectFile'));
     expect(handleNew).toMatch(/setBranchResetKey/);
+    const handleImport = src.slice(src.indexOf('const handleImportProjectFile'), src.indexOf('const openFilePicker'));
+    expect(handleImport).toMatch(/setBranchResetKey/);
     expect(src).not.toMatch(/featureFlag|rollout|cohort/i);
   });
 
