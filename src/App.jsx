@@ -29,6 +29,17 @@ import { videoHasBurnedCaptions } from './captionLineage.js';
 import { createClientLog } from './clientLog.js';
 import { exportCaptionedVideo, EXPORT_NOTICES } from './captionExport.js';
 import { burnCaptionsWebCodecs, webCodecsAvailable } from './captionBurn.js';
+import { buildExportConfirmation, emptyExportHistory, recordExportAttempt, EXPORT_CONFIRM_TOAST_MS } from './exportConfirmation.js';
+import { nameEditResult, nameFromRawText } from './clipNaming.js';
+import {
+  serializeProject,
+  saveProject,
+  loadProject,
+  clearProject,
+  createDebouncedSaver,
+  exportProjectManifest,
+  importProjectManifest,
+} from './projectPersistence.js';
 import './App.css';
 
 const sampleCommands = [
@@ -77,7 +88,9 @@ const MIME_EXTENSIONS = {
 // ("Processed video (trimmed):" → "Trimmed").
 export const mediaLabel = (msg) => {
   if (msg?.name) return msg.name;
+  if (msg?.videoType === 'original' && msg?.name) return msg.name;
   const firstLine = String(msg?.content || '').split('\n')[0];
+  if (msg?.videoType !== 'original' && firstLine) return nameFromRawText(firstLine);
   const inParens = /\(([^)]+)\)/.exec(firstLine);
   const label = (inParens ? inParens[1] : firstLine.replace(/:\s*$/, '')).trim() || 'Result';
   return label.charAt(0).toUpperCase() + label.slice(1);
@@ -235,7 +248,14 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const lastPromptRef = useRef(''); // the last thing the user asked: what a Retry button sends again
   useSyncExternalStore(subscribeTracks, tracksVersion); // re-render when a caption track changes
   const [exportSheet, setExportSheet] = useState(null); // { working, pct }: captions being added; { file, notice }: a finished export waiting for a fresh tap to share
+  const [exportConfirm, setExportConfirm] = useState(null); // last completed export: toast + download affordance
+  const exportHistoryRef = useRef(emptyExportHistory());
   const exportAbortRef = useRef(null);
+  const lastToolRef = useRef(null);
+  const [persistReady, setPersistReady] = useState(false);
+  const persistSaverRef = useRef(null);
+  const projectCreatedAtRef = useRef(null);
+  const projectImportRef = useRef(null);
   const restoreTriedRef = useRef(new Set());
   const [newVersion, setNewVersion] = useState(false); // the server runs a newer build than this tab
   const chatWindowRef = useRef(null);
@@ -301,10 +321,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     setActiveMediaId(id);
   };
 
-  const toast = (text) => {
+  const toast = (text, ms = 2200) => {
     setToastText(text);
     clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastText(''), 2200);
+    toastTimerRef.current = setTimeout(() => setToastText(''), ms);
   };
 
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
@@ -356,10 +376,12 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   useEffect(() => {
     if (chatWindowRef.current) {
       chatWindowRef.current.scrollTop = chatWindowRef.current.scrollHeight;
-      // Mobile: the whole editor scrolls (header scrolls away), so pin that to the bottom too.
-      const root = chatWindowRef.current.closest('.fc.editor');
-      if (root && root.scrollHeight > root.clientHeight) root.scrollTop = root.scrollHeight;
     }
+    // Keep the preview and the top-bar Export button in view. The editor used
+    // to scroll itself to the bottom on mobile; with a centered preview that
+    // hid Export and clipped the picture.
+    const root = document.querySelector('.fc.editor');
+    if (root) root.scrollTop = 0;
   }, [messages, isCallingAPI]);
 
   useEffect(() => {
@@ -600,7 +622,19 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         }
       }
     }
-    setMessages(prev => [...prev, { role: isUser ? 'user' : 'assistant', content: text, videoUrl, videoType, mimeType, id, excludeFromAPI: true, showSampleLinks, vttUrl, parentId, retryText: retry ? lastPromptRef.current : null, captionCard: captionMediaId !== null ? { mediaId: captionMediaId, lines: captions.lines } : null }]);
+    let name = null;
+    if (videoUrl && videoType !== 'original' && shouldRenderVideoPreview({ videoUrl, videoType, mimeType })) {
+      const existingNames = (messagesRef.current || [])
+        .filter(msg => msg.videoUrl && !msg.mediaRemoved)
+        .map(msg => mediaLabel(msg));
+      name = nameEditResult({
+        toolName: lastToolRef.current?.toolName,
+        args: lastToolRef.current?.args,
+        text,
+        existingNames,
+      });
+    }
+    setMessages(prev => [...prev, { role: isUser ? 'user' : 'assistant', content: text, videoUrl, videoType, mimeType, id, name, excludeFromAPI: true, showSampleLinks, vttUrl, parentId, retryText: retry ? lastPromptRef.current : null, captionCard: captionMediaId !== null ? { mediaId: captionMediaId, lines: captions.lines } : null }]);
     return id;
   };
 
@@ -658,7 +692,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     project,
     refreshSampleAccessToken: () => getSampleAccessToken({ force: true }),
     onAuthExpired: () => setSessionExpired(true),
-    onToolStart: (toolName, args) => setToolStage(toolStageText(toolName, args)),
+    onToolStart: (toolName, args) => {
+      lastToolRef.current = { toolName, args };
+      setToolStage(toolStageText(toolName, args));
+    },
   });
 
   const handleUpload = async (e) => {
@@ -900,6 +937,55 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const mediaById = (id) => media.find(item => item.id === id) || null;
   const activeMedia = mediaById(activeMediaId);
 
+  // Restore a saved browser project once the editor is on screen. Sample starts skip restore.
+  useEffect(() => {
+    if (startWithSample) {
+      setPersistReady(true);
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const record = await loadProject();
+        if (cancelled) return;
+        if (record?.clips?.length) restoreProjectRecord(record);
+      } catch { /* a broken save never blocks the editor */ }
+      if (!cancelled) setPersistReady(true);
+    })();
+    return () => { cancelled = true; };
+    // restoreProjectRecord closes over setters that are stable enough for a once-on-mount restore.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startWithSample]);
+
+  useEffect(() => {
+    if (!persistSaverRef.current) {
+      persistSaverRef.current = createDebouncedSaver({
+        save: (project) => saveProject(project),
+      });
+    }
+    return () => { persistSaverRef.current?.flush(); };
+  }, []);
+
+  useEffect(() => {
+    if (showLanding || !persistReady) return undefined;
+    if (!media.length) return undefined;
+    persistSaverRef.current?.schedule(serializeProject({
+      messages,
+      media,
+      clips: media.map(item => ({
+        ...item,
+        name: item.label,
+        bytes: mediaBytesRef.current.get(item.id) || null,
+      })),
+      activeMediaId,
+      messageIdCounter: messageIdCounterRef.current,
+      jobs,
+      view,
+      createdAt: projectCreatedAtRef.current,
+    }));
+    return undefined;
+  }, [showLanding, persistReady, media, messages, activeMediaId, jobs, view]);
+
   // Starter chips, personalized: the server reorders its suggestion pills by
   // this user's recent action history (GET /api/v2/suggestions), so the
   // actions they actually repeat — e.g. Chinese captions — surface first.
@@ -1019,6 +1105,19 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   }, [media]);
 
   const captionFileBase = (item) => mediaFilename(item).replace(/\.\w+$/, '');
+
+  const confirmExport = ({ filename, bytes, size, notice, outcome, withCaptions, downloadUrl, file }) => {
+    const exportIndex = (exportHistoryRef.current.count || 0) + 1;
+    const confirmation = buildExportConfirmation({
+      filename, bytes, size, notice, outcome, withCaptions, exportIndex, downloadUrl,
+    });
+    exportHistoryRef.current = recordExportAttempt(exportHistoryRef.current, confirmation);
+    if (confirmation.silent) return confirmation;
+    setExportConfirm({ ...confirmation, file: file || null, downloadUrl: downloadUrl || null });
+    toast(confirmation.toast, EXPORT_CONFIRM_TOAST_MS);
+    return confirmation;
+  };
+
   const handleExport = () => {
     if (!activeMedia) return toast('Add a video or audio file first');
     const capTrack = trackOfMedia(activeMedia.id);
@@ -1034,14 +1133,27 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const shareLog = (event, data) => createClientLog({ headers: sampleAuthHeaders() }).log(event, data);
   const plainExport = (item) => {
     const bytes = mediaBytesRef.current.get(item.id);
-    const file = bytes ? makeShareFile(bytes, mediaFilename(item), item.mimeType) : null;
+    const filename = mediaFilename(item);
+    const file = bytes ? makeShareFile(bytes, filename, item.mimeType) : null;
+    const finish = (outcome) => {
+      confirmExport({
+        filename,
+        bytes,
+        size: file?.size ?? bytes?.byteLength ?? null,
+        notice: outcome === 'shared' ? `Exported “${item.label}”` : `Exported “${item.label}”`,
+        outcome,
+        withCaptions: false,
+        downloadUrl: item.url,
+        file,
+      });
+    };
     if (file && canShareFile(file)) {
       shareOrDownload(file, { download: (f) => saveBlob(f, f.name), log: shareLog, kind: 'export' }).then((outcome) => {
-        if (outcome === 'shared') toast(`Exported “${item.label}”`);
+        finish(outcome);
       });
     } else {
-      downloadFile(item.url, mediaFilename(item));
-      toast(`Exported “${item.label}”`);
+      downloadFile(item.url, filename);
+      finish('downloaded');
     }
     track('export', { format: String(item.mimeType || 'unknown').split(';')[0].slice(0, 64), placement: 'export_button' }); track('export_done', { placement: 'export_button' });
   };
@@ -1066,22 +1178,58 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         onProgress: (pct) => setExportSheet(prev => (prev?.working ? { working: true, pct } : prev)),
         deps: { burn: burnCaptionsWebCodecs, mux: muxCaptionTrack, webCodecs: webCodecsAvailable },
       });
-      setExportSheet(null);
       const base = captionFileBase(item);
       if (result.srt) saveBlob(new Blob([result.srt], { type: 'text/plain;charset=utf-8' }), `${base}.srt`);
       if (result.kind === 'srt') {
-        toast(result.notice);
+        setExportSheet(null);
+        confirmExport({
+          filename: `${base}.srt`,
+          size: result.srt ? new Blob([result.srt]).size : 0,
+          notice: result.notice,
+          outcome: 'downloaded',
+          withCaptions: true,
+        });
         return;
       }
       const file = makeShareFile(result.bytes, `${base}.${result.ext}`, result.mime);
+      const downloadUrl = URL.createObjectURL(file);
       track('export', { format: result.mime, placement: result.kind === 'burned' ? 'export_captions_burned' : 'export_captions_track' }); track('export_done', { placement: result.kind === 'burned' ? 'export_captions_burned' : 'export_captions_track' });
       const outcome = await shareOrDownload(file, { download: (f) => saveBlob(f, f.name), log: (e, d) => clog.log(e, d), kind: 'export_captions' });
       if (outcome === 'needsTap') {
         // Encoding took a while, so the tap is no longer a user activation: ask for a fresh one.
         clog.log('share_ready', { bytes: file.size });
-        setExportSheet({ file, notice: result.notice });
+        setExportSheet({ file, notice: result.notice, filename: file.name, size: file.size, downloadUrl });
+        confirmExport({
+          filename: file.name,
+          bytes: result.bytes,
+          size: file.size,
+          notice: result.notice,
+          outcome,
+          withCaptions: true,
+          downloadUrl,
+          file,
+        });
       } else if (outcome !== 'cancelled') {
-        toast(result.notice);
+        setExportSheet({
+          done: true,
+          file,
+          notice: result.notice,
+          filename: file.name,
+          size: file.size,
+          downloadUrl,
+        });
+        confirmExport({
+          filename: file.name,
+          bytes: result.bytes,
+          size: file.size,
+          notice: result.notice,
+          outcome,
+          withCaptions: true,
+          downloadUrl,
+          file,
+        });
+      } else {
+        setExportSheet(null);
       }
     } catch (error) {
       setExportSheet(null);
@@ -1099,8 +1247,123 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     shareOrDownload(file, { download: (f) => saveBlob(f, f.name), log: shareLog, kind: 'export_captions' }).then((outcome) => {
       if (outcome === 'cancelled') return; // the sheet stays so they can share again
       setExportSheet(null);
-      toast(outcome === 'shared' ? (exportSheet?.notice || 'Exported') : 'Saved to your downloads');
+      confirmExport({
+        filename: file.name,
+        size: file.size,
+        notice: outcome === 'shared' ? (exportSheet?.notice || 'Exported') : 'Saved to your downloads',
+        outcome,
+        withCaptions: true,
+        file,
+      });
     });
+  };
+
+  const snapshotProject = () => serializeProject({
+    messages,
+    media,
+    clips: media.map(item => ({
+      ...item,
+      name: item.label,
+      bytes: mediaBytesRef.current.get(item.id) || null,
+    })),
+    activeMediaId,
+    messageIdCounter: messageIdCounterRef.current,
+    jobs,
+    view,
+    createdAt: projectCreatedAtRef.current,
+  });
+
+  const restoreProjectRecord = (record) => {
+    if (!record?.clips?.length) return false;
+    const bytesById = new Map();
+    for (const clip of record.clips) {
+      const raw = clip.bytes;
+      if (!raw) continue;
+      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+      bytesById.set(clip.id, bytes);
+      mediaBytesRef.current.set(clip.id, bytes);
+    }
+    const restoredMessages = (record.messages || []).map((msg) => {
+      const bytes = bytesById.get(msg.id);
+      const mimeType = msg.mimeType || 'video/mp4';
+      const videoUrl = msg.hasMedia && bytes
+        ? URL.createObjectURL(new Blob([bytes], { type: mimeType }))
+        : null;
+      return {
+        role: msg.role || 'assistant',
+        content: msg.content || '',
+        videoUrl,
+        videoType: msg.videoType || (msg.hasMedia ? 'processed' : undefined),
+        mimeType: msg.mimeType,
+        name: msg.name,
+        id: msg.id,
+        excludeFromAPI: msg.excludeFromAPI !== false,
+        apiContent: msg.apiContent,
+        parentId: msg.parentId ?? null,
+        mediaRemoved: Boolean(msg.mediaRemoved),
+      };
+    });
+    const maxId = restoredMessages.reduce((max, msg) => Math.max(max, Number(msg.id) || 0), 0);
+    messageIdCounterRef.current = Math.max(record.messageIdCounter || 1, maxId + 1);
+    projectCreatedAtRef.current = record.createdAt || Date.now();
+    setMessages([{ role: 'system', content: systemPrompt, id: -1 }, welcomeMessage, ...restoredMessages.filter(msg => msg.id !== -1 && msg.id !== 0)]);
+    if (record.jobs) setJobs(record.jobs);
+    const activeId = record.activeMediaId;
+    const activeClip = record.clips.find(c => c.id === activeId) || record.clips[record.clips.length - 1];
+    if (activeClip && bytesById.get(activeClip.id)) {
+      const bytes = bytesById.get(activeClip.id);
+      setVideoFileData(bytes);
+      setFileType(activeClip.isAudio ? 'audio' : 'video');
+      setFileMimeType(activeClip.mimeType || 'video/mp4');
+      setCurrentFileMimeType(activeClip.mimeType || 'video/mp4');
+      activateMedia(activeClip.id);
+    }
+    setShowLanding(false);
+    setView(record.view === 'captions' || record.view === 'library' || record.view === 'transcript' ? record.view : 'editor');
+    return true;
+  };
+
+  const handleNewProject = async () => {
+    persistSaverRef.current?.cancel();
+    await clearProject();
+    mediaBytesRef.current = new Map();
+    pendingResultBytesRef.current = null;
+    projectCreatedAtRef.current = Date.now();
+    messageIdCounterRef.current = 1;
+    setMessages([{ role: 'system', content: systemPrompt, id: -1 }, welcomeMessage]);
+    setUploadedVideos([]);
+    setJobs([]);
+    setVideoFileData(null);
+    activateMedia(null);
+    setExportConfirm(null);
+    toast('Started a new project');
+  };
+
+  const handleExportProjectFile = () => {
+    try {
+      const json = exportProjectManifest(snapshotProject());
+      saveBlob(new Blob([json], { type: 'application/json' }), 'finalcap-project.json');
+      toast('Project file saved');
+    } catch (error) {
+      toast('Could not export the project: ' + error.message);
+    }
+  };
+
+  const handleImportProjectFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const record = importProjectManifest(await file.text());
+      if (!restoreProjectRecord(record)) {
+        toast('That project file has no clips');
+        return;
+      }
+      await saveProject(record);
+      toast('Project restored from file');
+    } catch (error) {
+      toast('Could not import that project: ' + error.message);
+    }
   };
 
   const openFilePicker = () => fileInputRef.current?.click();
@@ -1212,6 +1475,9 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     const isActive = item.id === activeMediaId;
     const parent = mediaById(item.parentId);
     const comparing = Boolean(parent) && compareIds.has(item.id);
+    // Original clips already live in Project Media and the centered preview.
+    // Repeating them in the short chat pane left a clipped leftover chip.
+    if (item.kind === 'original' && !msg.mimeType?.startsWith('image/')) return null;
     return (
       <div className={`result-card${isActive ? ' active' : ''}${item.kind !== 'result' ? ' compact' : ''}`} title={item.label} aria-label={item.label}>
         {comparing && (
@@ -1225,16 +1491,12 @@ export default function App({ skipLanding = false, startWithSample = false } = {
             <div className="compare-label after">After · {item.label}</div>
           </>
         )}
-        <div className="rc-media">
-          {msg.mimeType?.startsWith('image/') ? <img className="still" src={msg.videoUrl} alt={item.label} /> : <VideoPreview
-            key={`preview-${msg.id}`}
-            videoUrl={msg.videoUrl}
-            title={getVideoTitle(msg.videoType)}
-            mimeType={msg.mimeType}
-            vttUrl={msg.vttUrl || null}
-            captionTrack={trackOfMedia(item.id)}
-            onVideoMount={(el) => registerPreviewEl(msg.id, el)}
-          />}
+        <div className="rc-media rc-media-compact">
+          {msg.mimeType?.startsWith('image/') ? <img className="still" src={msg.videoUrl} alt={item.label} /> : (
+            <div className="rc-clip-chip">
+              <span className="rc-clip-chip-name">{item.label}</span>
+            </div>
+          )}
           {item.kind !== 'result' && (
             <div className="rc-overlay">
               {isActive
@@ -1279,9 +1541,6 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     if (!item || !capTrack) return <div className="caption-card"><span className="cap-note">These captions are no longer on a clip (removed or the clip changed).</span></div>;
     return (
       <div className="result-card caption-card" title={item.label}>
-        <div className="rc-media">
-          <VideoPreview key={`captions-${msg.id}`} videoUrl={item.url} title={item.label} mimeType={item.mimeType} captionTrack={capTrack} />
-        </div>
         <div className="rc-body">
           <div className="rc-title">{`✓ ${msg.captionCard.lines} caption lines`}</div>
           <p className="cap-note">Press Export to save the video with the captions in it.</p>
@@ -1337,9 +1596,18 @@ export default function App({ skipLanding = false, startWithSample = false } = {
               </>
             ) : (
               <>
-                <p className="export-status" role="status">Your video is ready.</p>
+                <p className="export-status" role="status">
+                  {exportSheet.done ? 'Export complete.' : 'Your video is ready.'}
+                  {exportSheet.filename ? ` ${exportSheet.filename}` : ''}
+                  {Number.isFinite(exportSheet.size) ? ` · ${Math.round(exportSheet.size / 1024)} KB` : ''}
+                </p>
                 <div className="consent-actions">
-                  <button className="jbtn" autoFocus onClick={shareReadyExport}>Share</button>
+                  {exportSheet.file && !exportSheet.done && (
+                    <button className="jbtn" autoFocus onClick={shareReadyExport}>Share</button>
+                  )}
+                  {exportSheet.downloadUrl && (
+                    <a className="jbtn" href={exportSheet.downloadUrl} download={exportSheet.filename || 'export.mp4'}>Download</a>
+                  )}
                   <button className="jbtn open" onClick={() => { setExportSheet(null); }}>Close</button>
                 </div>
               </>
@@ -1375,6 +1643,21 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           <button className="chip-btn primary" onClick={() => window.location.reload()}>Reload</button>
         </div>
       )}
+      {exportConfirm?.confirmed && (
+        <div className="export-confirm" role="status" data-testid="export-confirm">
+          <div className="export-confirm-text">
+            <strong>{exportConfirm.title}</strong>
+            <span>{exportConfirm.detail}</span>
+          </div>
+          {exportConfirm.downloadUrl && (
+            <a className="chip-btn primary" href={exportConfirm.downloadUrl} download={exportConfirm.filename}>⬇ {exportConfirm.downloadLabel}</a>
+          )}
+          {!exportConfirm.downloadUrl && exportConfirm.file && (
+            <button type="button" className="chip-btn primary" onClick={() => saveBlob(exportConfirm.file, exportConfirm.filename)}>⬇ {exportConfirm.downloadLabel}</button>
+          )}
+          <button type="button" className="chip-btn" onClick={() => setExportConfirm(null)}>Dismiss</button>
+        </div>
+      )}
 
       <div className="layout">
         <aside className="rail">
@@ -1385,6 +1668,11 @@ export default function App({ skipLanding = false, startWithSample = false } = {
             <ClipRow key={item.id} item={item} active={item.id === activeMediaId} disabled={isCallingAPI && item.id !== activeMediaId} onSelect={() => handleSelectMedia(item)} />
           ))}
           <button className="add-btn" onClick={openFilePicker} disabled={isCallingAPI}>+ Add media</button>
+          <div className="project-actions">
+            <button type="button" className="chip-btn" onClick={handleNewProject} disabled={isCallingAPI}>New Project / Clear Saved</button>
+            <button type="button" className="chip-btn" onClick={handleExportProjectFile} disabled={!media.length}>Export project</button>
+            <button type="button" className="chip-btn" onClick={() => projectImportRef.current?.click()}>Import project</button>
+          </div>
           <h3 className="spaced">Recent jobs</h3>
           {finishedJobs.length === 0 && <p className="rail-empty">Finished edits show up here.</p>}
           {finishedJobs.slice(0, 10).map(job => (
@@ -1408,6 +1696,24 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         </aside>
 
         <div className="main">
+          {view === 'editor' && activeMedia && (
+            <div className="preview-stage" data-testid="preview-stage">
+              <div className="preview-stage-inner">
+                <div className="preview-stage-label">{activeMedia.label}</div>
+                {activeMedia.mimeType?.startsWith('image/')
+                  ? <img className="preview-stage-still" src={activeMedia.url} alt={activeMedia.label} />
+                  : <VideoPreview
+                      key={`stage-${activeMedia.id}`}
+                      videoUrl={activeMedia.url}
+                      title={activeMedia.label}
+                      mimeType={activeMedia.mimeType}
+                      captionTrack={trackOfMedia(activeMedia.id)}
+                      prominent
+                      onVideoMount={(el) => registerPreviewEl(activeMedia.id, el)}
+                    />}
+              </div>
+            </div>
+          )}
           {view === 'editor' && (
             <div className="chat" ref={chatWindowRef}>
               {visibleMessages.map((msg, i) => (
@@ -1536,6 +1842,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                   multiple
                   hidden
                 />
+                <input ref={projectImportRef} type="file" accept="application/json,.json" hidden onChange={handleImportProjectFile} />
                 <button className="icon-btn attach-btn" title="Attach video, photo or audio" disabled={isCallingAPI} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); openFilePicker(); }}>📎</button>
                 <textarea
                   ref={textareaRef}
@@ -1567,7 +1874,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         </div>
       </div>
 
-      <div className={`toast${toastText ? ' show' : ''}`} role="status">{toastText}</div>
+      <div className={`toast${toastText ? ' show' : ''}${exportConfirm?.confirmed ? ' toast-below' : ''}`} role="status">{toastText}</div>
     </div>
   );
 }

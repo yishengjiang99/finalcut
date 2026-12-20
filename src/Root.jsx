@@ -10,6 +10,7 @@ import { track, trackOnce, landingProps, captureAttribution } from './telemetry.
 
 captureAttribution(); // ad click ids / utm_* from the landing URL -> first-party storage
 import { readDeepLink, storePendingPrompt } from './pendingPrompt.js';
+import { hasSavedProjectFlag } from './projectPersistence.js';
 import './App.css';
 
 const loadEditor = () => import('./App.jsx');
@@ -82,6 +83,14 @@ export default function Root() {
   const [deepLink] = useState(() => (typeof window === 'undefined' ? { prompt: '', start: null } : readDeepLink()));
 
   useEffect(() => { trackOnce('landing_view', landingProps()); }, []);
+
+  // A saved browser project survives refresh: reopen the editor instead of the landing page.
+  useEffect(() => {
+    if (hasSavedProjectFlag()) {
+      prefetchEditor();
+      setMode(m => m || 'editor');
+    }
+  }, []);
 
   // Runs after landing_view so the visit keeps its utm/ref props. The prompt waits in sessionStorage
   // until the editor opens (after sign-in for start=signin; right away for start=sample).
