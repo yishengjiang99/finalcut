@@ -28,6 +28,7 @@ fi
 rsync -az --delete \
   --include "/REVISION" \
   --exclude ".git/" \
+  --exclude "/data/" \
   --exclude ".env*" \
   --exclude "node_modules/" \
   --exclude "dist/" \
