@@ -2047,11 +2047,18 @@ export const toolFunctions = {
       if (resolved.target.scope === 'project' && clips.length > 1 && typeof project?.loadClips === 'function') {
         const loaded = await project.loadClips(clips.map(clip => clip.id));
         let openResult = null;
+        let openLedger = null;
         for (let i = 0; i < clips.length; i += 1) {
           const data = await applyToBytes(loaded[i].bytes, `${label} on ${clips[i].label || clips[i].id}`);
-          if (loaded[i].bytes === videoFileData) openResult = data;
+          if (loaded[i].bytes === videoFileData) {
+            openResult = data;
+            openLedger = { base: effectLedger.base, rendered: effectLedger.rendered, stack: effectLedger.stack.slice() };
+          }
         }
-        if (openResult) setVideoFileData(openResult);
+        if (openResult) {
+          setVideoFileData(openResult);
+          if (openLedger) effectLedger = openLedger;
+        }
         return `${label} applied successfully to all ${clips.length} clips.`;
       }
 

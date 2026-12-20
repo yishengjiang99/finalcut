@@ -10,6 +10,7 @@
 // /tmp on every restart. Records live under the process working directory
 // (`data/media-indexes`), which survives deploys. Tests pass their own dir.
 
+import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -31,7 +32,7 @@ function jobFile(dir, jobId) {
 }
 
 function fingerprintFile(dir, userId, fingerprint, analyzerVersion) {
-  const user = userId == null ? 'anon' : String(userId);
+  const user = (userId == null ? 'anon' : String(userId)).replace(/[^A-Za-z0-9._-]/g, '_');
   const version = String(analyzerVersion || MEDIA_ANALYZER.version).replace(/[^A-Za-z0-9._-]/g, '_');
   return path.join(dir, 'fingerprints', `${user}__${fingerprint}__${version}.json`);
 }
@@ -57,7 +58,7 @@ async function readJson(file) {
 
 async function writeJsonAtomic(file, value) {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${file}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(value));
   await fs.rename(tmp, file);
 }
@@ -100,7 +101,12 @@ export function createMediaIndexStore({
       await fs.unlink(jobFile(dir, record.jobId)).catch(() => {});
     }
     if (record?.fingerprint && FINGERPRINT_SAFE.test(record.fingerprint)) {
-      await fs.unlink(fingerprintFile(dir, record.userId, record.fingerprint, record.analyzerVersion)).catch(() => {});
+      const pointerPath = fingerprintFile(dir, record.userId, record.fingerprint, record.analyzerVersion);
+      const pointer = await readJson(pointerPath);
+      // A newer job may already own this fingerprint pointer; leave it alone.
+      if (!pointer || pointer.jobId === record.jobId) {
+        await fs.unlink(pointerPath).catch(() => {});
+      }
     }
   }
 

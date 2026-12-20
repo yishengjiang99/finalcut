@@ -1,24 +1,18 @@
 // @vitest-environment node
 // Phase A item 4: MediaIndex persistence. A fresh store instance (server
 // restart) still serves search by jobId, fingerprint lookup stays per-user,
-// and retention keeps the directory bounded.
+// and retention keeps the directory bounded. The jobs-route restart check
+// stubs analyzeMediaFile so this unit test never shells out to ffmpeg.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import {
   createMediaIndexStore,
   setMediaIndexStoreForTests,
 } from '../server/mediaIndexStore.js';
 import { buildMediaIndex, searchMediaIndex } from '../server/mediaIndex.js';
-import {
-  jobsRouter,
-  _simulateRestartForTests,
-  waitForJobsToSettle,
-} from '../server/jobs.js';
-import { issueSampleAccessToken, videoProcessLimiter, apiLimiter } from '../server/middleware.js';
 
 vi.mock('../db.js', () => ({
   enqueueChatInteraction: vi.fn(async () => {}),
@@ -31,7 +25,39 @@ vi.mock('../db.js', () => ({
   recordDailyInference: vi.fn(async () => {}),
 }));
 
-const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0;
+vi.mock('../server/mediaAnalysis.js', async (importOriginal) => {
+  const real = await importOriginal();
+  const { buildMediaIndex: build } = await import('../server/mediaIndex.js');
+  return {
+    ...real,
+    fingerprintFile: vi.fn(async () => 'f'.repeat(64)),
+    analyzeMediaFile: vi.fn(async ({ transcriptSegments } = {}) => build({
+      assetId: 'asset_persist',
+      fingerprint: 'f'.repeat(64),
+      durationSeconds: 9,
+      hasAudio: true,
+      status: 'complete',
+      features: { scenes: { status: 'complete' }, transcript: { status: 'complete', provenance: 'supplied_captions' } },
+      shots: [{ start: 0, end: 9, confidence: 1, provenance: 'ffmpeg-scdet' }],
+      transcript: (Array.isArray(transcriptSegments) && transcriptSegments.length
+        ? transcriptSegments
+        : [{ start: 0.2, end: 1.2, text: 'restart proof phrase' }]
+      ).map(segment => ({
+        start: segment.start,
+        end: segment.end,
+        text: segment.text,
+        confidence: null,
+        provenance: 'supplied_captions',
+      })),
+    })),
+  };
+});
+
+import {
+  jobsRouter,
+  _simulateRestartForTests,
+} from '../server/jobs.js';
+import { videoProcessLimiter, apiLimiter } from '../server/middleware.js';
 
 function sampleIndex(fingerprint = 'a'.repeat(64)) {
   return buildMediaIndex({
@@ -89,31 +115,21 @@ describe('mediaIndexStore', () => {
   });
 });
 
-describe.skipIf(!hasFfmpeg)('POST /api/jobs/:id/search after a simulated restart', () => {
+describe('POST /api/jobs/:id/search after a simulated restart', () => {
   let server;
   let base;
   let dir;
-  let fixture;
   const realFetch = globalThis.fetch;
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-index-restart-'));
     setMediaIndexStoreForTests(createMediaIndexStore({ dir }));
-    fixture = path.join(dir, 'clip.mp4');
-    const made = spawnSync('ffmpeg', [
-      '-y', '-hide_banner', '-nostdin',
-      '-f', 'lavfi', '-i', 'testsrc=duration=2:size=160x120:rate=10',
-      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
-      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', fixture,
-    ], { encoding: 'utf8' });
-    expect(made.status, made.stderr).toBe(0);
-
     const app = express();
     app.use(express.json());
     app.use(jobsRouter);
     await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
     base = `http://127.0.0.1:${server.address().port}`;
-  }, 60_000);
+  });
 
   afterAll(async () => {
     setMediaIndexStoreForTests(null);
@@ -128,7 +144,7 @@ describe.skipIf(!hasFfmpeg)('POST /api/jobs/:id/search after a simulated restart
 
   async function analyzeAs(token) {
     const form = new FormData();
-    form.append('video', new Blob([fs.readFileSync(fixture)]), 'clip.mp4');
+    form.append('video', new Blob([Uint8Array.from([0, 1, 2, 3, 4, 5, 6, 7])]), 'clip.mp4');
     form.append('transcript', JSON.stringify([{ start: 0.2, end: 1.2, text: 'restart proof phrase' }]));
     const started = await realFetch(`${base}/api/jobs/analyze-media`, {
       method: 'POST',
@@ -137,8 +153,18 @@ describe.skipIf(!hasFfmpeg)('POST /api/jobs/:id/search after a simulated restart
     });
     expect(started.status).toBe(202);
     const { jobId } = await started.json();
-    await waitForJobsToSettle({ maxMs: 30_000, pollMs: 20 });
-    return jobId;
+    for (let i = 0; i < 100; i += 1) {
+      const poll = await realFetch(`${base}/api/jobs/${jobId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = await poll.json();
+      if (body.status === 'succeeded' || body.status === 'failed') {
+        expect(body.status).toBe('succeeded');
+        return jobId;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error('analyze-media job did not finish');
   }
 
   it('serves matching evidence IDs after memory is cleared, and 404s the other user', async () => {
@@ -171,5 +197,5 @@ describe.skipIf(!hasFfmpeg)('POST /api/jobs/:id/search after a simulated restart
     });
     expect(other.status).toBe(404);
     expect(await other.json()).toMatchObject({ code: 'media_index_not_found' });
-  }, 60_000);
+  });
 });
