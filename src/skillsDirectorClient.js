@@ -35,7 +35,7 @@ export const BUILTIN_EDITING_SKILLS = Object.freeze([
   {
     id: 'align_music_to_video',
     title: 'Align music to picture',
-    description: 'Snap shot boundaries onto a music beat grid and return a cue plan. Does not edit the clip.',
+    description: 'Snap shot boundaries onto a music beat grid and return a cue plan. Does not edit the clip. Planning is a deterministic mock: no audio is analyzed and no real alignment engine runs yet.',
     category: 'Music',
     tags: ['beats', 'dry-run'],
     mutation: 'dry_run',

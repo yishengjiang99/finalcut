@@ -4,13 +4,14 @@
 //   POST /api/skills/:skillId/invoke    authenticated skill execution
 //
 // The manifest carries no secrets and no user data. Invoke reuses
-// requireAuthenticatedUser and passes the caller's userId into the skill
-// context so per-user stores stay isolated. Another user's job or branch
-// is a 404.
+// requireAuthenticatedUser plus requireInferenceAccess — the same gate as
+// the sibling inference routes (#233) — and passes the caller's userId
+// into the skill context so per-user stores stay isolated. Another user's
+// job or branch is a 404.
 
 import { createHash } from 'crypto';
 import express from 'express';
-import { apiLimiter, isValidSampleModeRequest, requireAuthenticatedUser } from './middleware.js';
+import { apiLimiter, isValidSampleModeRequest, requireAuthenticatedUser, requireInferenceAccess } from './middleware.js';
 import { getWebMcpManifest, invokeEditingSkill } from './editingSkills.js';
 
 const router = express.Router();
@@ -35,7 +36,7 @@ router.get('/api/skills/manifest', apiLimiter, (req, res) => {
   res.json(getWebMcpManifest());
 });
 
-router.post('/api/skills/:skillId/invoke', apiLimiter, requireAuthenticatedUser, async (req, res) => {
+router.post('/api/skills/:skillId/invoke', apiLimiter, requireAuthenticatedUser, requireInferenceAccess, async (req, res) => {
   const userId = requestUserId(req);
   if (!userId) {
     return res.status(401).json({ ok: false, error: 'Authentication required' });

@@ -686,7 +686,7 @@ const SKILLS = Object.freeze([
     name: 'align_music_to_video',
     phase: 'C',
     version: '1.0.0',
-    description: 'Snap video shot boundaries onto a music beat grid and return an AdaptiveCutCuePlan. Cues cite shot and beat ev_ IDs. Does not edit the clip.',
+    description: 'Snap video shot boundaries onto a music beat grid and return an AdaptiveCutCuePlan. Cues cite shot and beat ev_ IDs. Does not edit the clip. Planning is a deterministic mock: no audio is analyzed and no real alignment engine runs yet.',
     mutation: 'dry_run',
     idempotent: true,
     preconditions: [
@@ -977,6 +977,14 @@ export async function invokeEditingSkill(skillId, input, context = {}) {
     }
     if (skillResultLeaksIndex(executed.result)) {
       return fail('validation_failed', 'skill result leaked index or transcript content');
+    }
+    // Declared output schemas are part of the manifest contract (#233):
+    // enforce them instead of publishing promises nothing checks.
+    if (skill.outputSchema) {
+      const outputIssues = validateAgainstJsonSchema(executed.result, skill.outputSchema, 'result');
+      if (outputIssues.length) {
+        return fail('validation_failed', `skill result violates its declared output schema: ${outputIssues[0].message}`, { errors: outputIssues });
+      }
     }
     return {
       ok: true,
