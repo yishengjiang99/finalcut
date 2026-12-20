@@ -21,8 +21,14 @@ import { SUPPORTED_VIDEO_CODECS, SUPPORTED_AUDIO_BITRATES, PHOTO_OUTPUT_FORMATS 
 import { parseTimeToSeconds } from './wasm/ops/trim.js';
 import { CLI_MIME_TYPES } from './wasm/ops/multi.js';
 import { requestUploadConsent, UploadDeclinedError, getCloudCaptions } from './engineMode.js';
-import { createMediaAnalysisExecutor, formatAnalyzeSummary, formatSearchResults } from './mediaAnalysisClient.js';
+import { createMediaAnalysisExecutor, formatAnalyzeSummary, formatSearchResults, fingerprintBytes } from './mediaAnalysisClient.js';
 import { criticForCommit, dryRunDirectorEdit } from './directorModeClient.js';
+import {
+  createEditBranchesClient,
+  formatBranchDiff,
+  formatBranchList,
+  noteEditPlanApplied,
+} from './editBranchesClient.js';
 import { dedupeSrtCues, translatedTrackWithoutDuplicates, parseSrtCues } from './server/captionHelpers.js';
 import { listEffects, resolveApplyEffect, resolveClearEffect } from './effects/effectModel.js';
 import { resolveTargetColor, regionsToPixels, refineInkColor } from './textRecolor.js';
@@ -811,6 +817,11 @@ const mediaAnalysisExecutor = createMediaAnalysisExecutor({
     reason: 'Media analysis runs on the server, so the clip has to be uploaded.',
     uploads,
   }),
+});
+
+const editBranchesClient = createEditBranchesClient({
+  fetch: (...args) => fetch(...args),
+  headers: () => sampleAuthHeaders(),
 });
 
 /**
@@ -2262,6 +2273,98 @@ export const toolFunctions = {
   // The chat loop runs this as one transaction (see clientTurn). This entry
   // exists so a direct call still applies the steps in order and restores the
   // file if a later step fails.
+  save_edit_branch: async (args, videoFileData, setVideoFileData, addMessage, project) => {
+    try {
+      const branch = await editBranchesClient.saveBranch({
+        bytes: videoFileData,
+        project,
+        name: args?.name,
+        steps: args?.steps,
+        citedEvidenceIds: args?.citedEvidenceIds,
+        summary: args?.summary,
+        parentBranchId: args?.parentBranchId,
+      });
+      lastExecution = { executedOn: 'server', errorCode: null };
+      const text = `Saved edit branch ${branch.id} "${branch.name}" (${branch.plan.steps.length} step${branch.plan.steps.length === 1 ? '' : 's'}) for this clip.`;
+      addMessage({ text });
+      return text;
+    } catch (error) {
+      lastExecution = { executedOn: 'server', errorCode: error?.code || null };
+      addMessage({ text: 'Error saving edit branch: ' + error.message });
+      return 'Failed to save edit branch: ' + error.message;
+    }
+  },
+
+  list_edit_branches: async (args, videoFileData, setVideoFileData, addMessage, project) => {
+    try {
+      const { branches, baseFingerprint } = await editBranchesClient.listBranches({ bytes: videoFileData, project });
+      lastExecution = { executedOn: 'server', errorCode: null };
+      const text = formatBranchList(branches, baseFingerprint);
+      addMessage({ text });
+      return text;
+    } catch (error) {
+      lastExecution = { executedOn: 'server', errorCode: error?.code || null };
+      addMessage({ text: 'Error listing edit branches: ' + error.message });
+      return 'Failed to list edit branches: ' + error.message;
+    }
+  },
+
+  compare_edit_branches: async (args, videoFileData, setVideoFileData, addMessage) => {
+    try {
+      const diff = await editBranchesClient.compareBranches({ leftId: args?.leftId, rightId: args?.rightId });
+      lastExecution = { executedOn: 'server', errorCode: null };
+      const text = formatBranchDiff(diff);
+      addMessage({ text });
+      return text;
+    } catch (error) {
+      lastExecution = { executedOn: 'server', errorCode: error?.code || null };
+      addMessage({ text: 'Error comparing edit branches: ' + error.message });
+      return 'Failed to compare edit branches: ' + error.message;
+    }
+  },
+
+  switch_edit_branch: async (args, videoFileData, setVideoFileData, addMessage, project) => {
+    const snapshot = videoFileData;
+    try {
+      const loaded = await editBranchesClient.loadBranchForSwitch({
+        bytes: videoFileData,
+        project,
+        branchId: args?.branchId,
+      });
+      let current = loaded.baseBytes;
+      const setCurrent = (next) => {
+        current = next;
+        setVideoFileData(next);
+      };
+      setCurrent(loaded.baseBytes);
+      const result = await runEditPlan({ steps: loaded.branch.plan.steps }, {
+        allowTool: (name) => name !== 'run_edit_plan' && name !== 'switch_edit_branch' && typeof toolFunctions[name] === 'function',
+        runStep: async (tool, stepArgs) => {
+          const text = await toolFunctions[tool](stepArgs, current, setCurrent, addMessage);
+          if (!text || /^Failed\b/i.test(String(text))) {
+            return { ok: false, error: 'failed', message: String(text || 'failed') };
+          }
+          return { ok: true, output: { message: String(text) } };
+        },
+      });
+      if (!result.ok) {
+        setVideoFileData(snapshot);
+        lastExecution = { executedOn: 'browser', errorCode: result.error || 'failed' };
+        return `Failed: ${result.message || 'the branch plan failed'}. Nothing was changed.`;
+      }
+      noteEditPlanApplied(loaded.branch.plan.steps, loaded.fingerprint);
+      lastExecution = { executedOn: 'browser', errorCode: null };
+      const text = `Switched to edit branch ${loaded.branch.id} "${loaded.branch.name}" and replayed ${loaded.branch.plan.steps.length} step${loaded.branch.plan.steps.length === 1 ? '' : 's'}.`;
+      addMessage({ text });
+      return text;
+    } catch (error) {
+      setVideoFileData(snapshot);
+      lastExecution = { executedOn: error?.code === 'fingerprint_mismatch' ? 'browser' : 'server', errorCode: error?.code || null };
+      addMessage({ text: 'Error switching edit branch: ' + error.message });
+      return 'Failed to switch edit branch: ' + error.message;
+    }
+  },
+
   run_edit_plan: async (args, videoFileData, setVideoFileData, addMessage) => {
     const snapshot = videoFileData;
     let current = videoFileData;
@@ -2282,6 +2385,11 @@ export const toolFunctions = {
     if (!result.ok) {
       setCurrent(snapshot);
       return `Failed: ${result.message || 'the edit plan failed'}`;
+    }
+    try {
+      noteEditPlanApplied(args?.steps, await fingerprintBytes(snapshot));
+    } catch {
+      noteEditPlanApplied(args?.steps);
     }
     return 'Applied the edit plan.';
   },

@@ -59,6 +59,7 @@ import { IOS_CAPTION_OVERLAY_GUIDANCE } from './iosCaptionTools.js';
 import { READ_SPEECH_TOOL_NAME, SPEECH_ANSWER_GUIDANCE } from './iosSpeechTools.js';
 import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysisTools.js';
 import { DIRECTOR_MODE_GUIDANCE, PLAN_DIRECTOR_EDIT_TOOL_NAME } from './directorTools.js';
+import { EDIT_BRANCH_GUIDANCE, SAVE_EDIT_BRANCH_TOOL_NAME } from './editBranchTools.js';
 import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
 import { ADD_SOUNDTRACK_TOOL_NAME, SOUNDTRACK_GUIDANCE, SOUNDTRACK_PREROUTE_NOTE } from './soundtrackTool.js';
 import { isBareMuteAudioRequest, MUTE_ORIGINAL_AUDIO_GUIDANCE } from './muteIntent.js';
@@ -635,6 +636,9 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   }
   if (offeredTools.some(t => t.function.name === PLAN_DIRECTOR_EDIT_TOOL_NAME)) {
     contextLines.push(DIRECTOR_MODE_GUIDANCE);
+  }
+  if (offeredTools.some(t => t.function.name === SAVE_EDIT_BRANCH_TOOL_NAME)) {
+    contextLines.push(EDIT_BRANCH_GUIDANCE);
   }
   if (offeredTools.some(t => t.function.name === SYNC_CUTS_TO_BEATS_TOOL_NAME)) {
     contextLines.push(BEAT_SYNC_GUIDANCE);

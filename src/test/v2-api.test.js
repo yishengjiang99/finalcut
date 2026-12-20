@@ -110,7 +110,7 @@ describe('web toolset', () => {
   it('offers every video tool in src/tools.js plus apply_edits, concat_videos, remove_range, stabilize, remove_silences, the media analysis pair, director tools, youtube_search and the FFmpeg fallback pair for a video', () => {
     const names = webToolsFor({ mediaType: 'video' }).map(t => t.function.name);
     const videoTools = tools.map(t => t.function.name).filter(n => n !== 'convert_image_format'); // photo-only
-    expect(names).toEqual([...videoTools, 'apply_edits', 'concat_videos', 'remove_range', 'stabilize_video', 'remove_silences', 'analyze_media', 'search_media', 'plan_director_edit', 'commit_director_edit', SEARCH_CAPABILITIES_TOOL_NAME, YOUTUBE_SEARCH_TOOL_NAME, RUN_FFMPEG_TOOL_NAME]);
+    expect(names).toEqual([...videoTools, 'apply_edits', 'concat_videos', 'remove_range', 'stabilize_video', 'remove_silences', 'analyze_media', 'search_media', 'plan_director_edit', 'commit_director_edit', 'save_edit_branch', 'list_edit_branches', 'compare_edit_branches', 'switch_edit_branch', SEARCH_CAPABILITIES_TOOL_NAME, YOUTUBE_SEARCH_TOOL_NAME, RUN_FFMPEG_TOOL_NAME]);
     expect(tools).toHaveLength(26);
   });
 
