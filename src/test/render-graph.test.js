@@ -99,8 +99,8 @@ describe('validateRenderGraph', () => {
   it('rejects cycles in layer inputs', () => {
     const graph = baseGraph();
     graph.layers.push(
-      { id: 'loopA', kind: 'overlay', inputId: 'loopB', z: 1, opacity: 1, effects: [] },
-      { id: 'loopB', kind: 'overlay', inputId: 'loopA', z: 2, opacity: 1, effects: [] },
+      { id: 'loopA', kind: 'overlay', inputId: 'pip0', inputs: ['loopB'], z: 1, opacity: 1, effects: [] },
+      { id: 'loopB', kind: 'overlay', inputId: 'pip0', inputs: ['loopA'], z: 2, opacity: 1, effects: [] },
     );
     const result = validateRenderGraph(graph);
     expect(result.ok).toBe(false);
@@ -112,7 +112,32 @@ describe('validateRenderGraph', () => {
     graph.layers[0].inputId = 'missing';
     const result = validateRenderGraph(graph);
     expect(result.ok).toBe(false);
-    expect(result.errors.some(error => /dangling input "missing"/.test(error))).toBe(true);
+    expect(result.errors.some(error => /dangling input "missing"|must name a source input/.test(error))).toBe(true);
+  });
+
+  it('rejects layer-id inputs so validation matches the compiler', () => {
+    const graph = baseGraph();
+    graph.layers.push({
+      id: 'pip', kind: 'overlay', inputId: 'base', z: 1, opacity: 1, effects: [],
+    });
+    const result = validateRenderGraph(graph);
+    expect(result.ok).toBe(false);
+    expect(result.errors.some(error => /must name a source input/.test(error))).toBe(true);
+    const compiled = compileRenderGraph(graph, { outputPath: 'out.mp4' });
+    expect(compiled.ok).toBe(false);
+    expect(compiled.errors.join(' ')).not.toMatch(/dangling input "base"/);
+  });
+
+  it('rejects a caption whose style.color injects filtergraph syntax', () => {
+    const graph = multiLayerGraph();
+    const captions = graph.layers.find(layer => layer.id === 'captions');
+    captions.style = { fontsize: 36, color: 'white,drawbox=x=0:y=0:w=iw:h=ih:color=red:t=fill' };
+    const result = validateRenderGraph(graph);
+    expect(result.ok).toBe(false);
+    expect(result.errors.some(error => /style\.color/.test(error))).toBe(true);
+    const compiled = compileRenderGraph(graph, { outputPath: 'out.mp4' });
+    expect(compiled.ok).toBe(false);
+    expect(compiled.filterComplex).toBeUndefined();
   });
 
   it('rejects out-of-range timings', () => {
@@ -225,6 +250,24 @@ describe('compileRenderGraph multi-layer compositing', () => {
     expect(titleAt).toBeGreaterThan(overlayAt);
   });
 
+  it('composites title and overlay layers in interleaved z-order', () => {
+    const graph = baseGraph();
+    graph.layers.push(
+      { id: 'titleLow', kind: 'title', text: 'UNDER', x: 10, y: 10, fontsize: 24, color: 'white', z: 1, opacity: 1, effects: [] },
+      { id: 'pip', kind: 'overlay', inputId: 'pip0', z: 2, x: 40, y: 40, scale: 0.25, opacity: 1, effects: [] },
+      { id: 'titleHigh', kind: 'title', text: 'OVER', x: 20, y: 20, fontsize: 28, color: 'white', z: 3, opacity: 1, effects: [] },
+    );
+    expect(validateRenderGraph(graph).ok).toBe(true);
+    const compiled = compileRenderGraph(graph, { outputPath: 'out.mp4' });
+    expect(compiled.ok).toBe(true);
+    const underAt = compiled.filterComplex.indexOf('drawtext=expansion=none:text=UNDER');
+    const overlayAt = compiled.filterComplex.indexOf('overlay=');
+    const overAt = compiled.filterComplex.indexOf('drawtext=expansion=none:text=OVER');
+    expect(underAt).toBeGreaterThan(-1);
+    expect(overlayAt).toBeGreaterThan(underAt);
+    expect(overAt).toBeGreaterThan(overlayAt);
+  });
+
   it('mixes audio tracks with deterministic amix and applies ducking windows', () => {
     const compiled = compileRenderGraph(multiLayerGraph(), { outputPath: 'out.mp4' });
     expect(compiled.ok).toBe(true);
@@ -232,6 +275,18 @@ describe('compileRenderGraph multi-layer compositing', () => {
     expect(compiled.filterComplex).toContain("volume=0.25:enable='between(t,1,3)'");
     expect(compiled.filterComplex).toContain("volume=0.25:enable='between(t,6,8)'");
     expect(compiled.filterComplex).toContain('amix=inputs=2:duration=first:dropout_transition=2[aout]');
+  });
+
+  it('cuts an audio track at audioTrack.end with a 4.4.2 volume enable window', () => {
+    const graph = multiLayerGraph();
+    const music = graph.audioTracks.find(track => track.id === 'music');
+    music.start = 1;
+    music.end = 5;
+    expect(validateRenderGraph(graph).ok).toBe(true);
+    const compiled = compileRenderGraph(graph, { outputPath: 'out.mp4' });
+    expect(compiled.ok).toBe(true);
+    expect(compiled.filterComplex).toContain('adelay=1000|1000');
+    expect(compiled.filterComplex).toContain("volume=0:enable='gte(t,5)'");
   });
 
   it('escapes drawtext parameters and never interpolates a shell string', () => {
@@ -254,6 +309,28 @@ describe('compileRenderGraph multi-layer compositing', () => {
     const compiled = compileRenderGraph(graph);
     expect(compiled.ok).toBe(false);
     expect(compiled.errors.length).toBeGreaterThan(0);
+  });
+
+  it('compiles every graph that passes validateRenderGraph', () => {
+    const graphs = [
+      multiLayerGraph(),
+      migrateSingleChainToRenderGraph({
+        input: { id: 'in0', path: 'clip.mp4', duration: 10, hasAudio: true, width: 1280, height: 720 },
+        plan: {
+          steps: [
+            { id: 's1', tool: 'trim_video', arguments: { start: 1, end: 7 } },
+            { id: 's2', tool: 'add_text', arguments: { text: 'SUMMER VIBES', x: 10, y: 10 } },
+          ],
+        },
+      }),
+    ];
+    for (const graph of graphs) {
+      expect(validateRenderGraph(graph)).toEqual({ ok: true, errors: [] });
+      const compiled = compileRenderGraph(graph, { outputPath: 'out.mp4' });
+      expect(compiled.ok).toBe(true);
+      expect(compiled.errors).toEqual([]);
+      expect(compiled.filterComplex).not.toMatch(/dangling input/);
+    }
   });
 });
 

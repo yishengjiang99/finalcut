@@ -81,10 +81,11 @@ caption lines, 30 minute duration, canvas edge 3840.
 rejects:
 
 - cycles in layer `inputId` references
-- dangling inputs
+- dangling inputs and layer-id `inputId` values
 - out-of-range timings, opacity, scale, volume, canvas
 - invalid layer order (non-integer or duplicate `z`, more than one base)
 - unknown effect names or invalid effect params
+- caption style colors that are not a color name or hex value
 
 ## Mutations
 
@@ -107,13 +108,18 @@ interpolation). Output maps are `[vout]` and `[aout]`.
 
 Compile rules pinned to production ffmpeg 4.4.2:
 
-- picture layers composite with `overlay` in z-order; timed overlays use
+- every visual layer composites in `z` order, including titles and captions
+  interleaved with picture overlays; timed overlays use
   `enable='between(t,start,end)'` and `eof_action=pass`
 - opacity uses `format=yuva420p,colorchannelmixer=aa=`
 - titles and captions use `drawtext` with `expansion=none` and the same
   two-level escaping as the current visual builder
+- caption style colors (`color`, `backgroundColor`, `boxColor`,
+  `borderColor`) must match the same color token rule as titles
+- picture `inputId` values must name a source input, not another layer
 - trim/speed use `trim`/`setpts` and chained `atempo` (0.5–2.0 per stage)
 - audio tracks mix with `amix=inputs=N:duration=first:dropout_transition=2`
+- a track `end` becomes `volume=0:enable='gte(t,end)'`
 - ducking is `volume=amount:enable='between(t,...)'` on the music track
 - mute is `volume=0`
 

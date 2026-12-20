@@ -6,10 +6,12 @@
 // onto the same IR so current executors can move over incrementally.
 
 import {
+  CAPTION_COLOR_FIELDS,
   RENDER_GRAPH_VERSION,
   RenderGraphError,
   cloneRenderGraph,
   createRenderGraph,
+  isSafeRenderColor,
   validateRenderGraph,
 } from './renderGraph.js';
 import { applyEffectFilters, buildVisualFilter, escapeDrawtext } from './ffmpegOps.js';
@@ -150,7 +152,13 @@ function audioPrepChain(track, { inputHasAudio, mediaDuration, canvasDuration })
   const filters = [];
   if (!inputHasAudio) {
     const duration = isFiniteNumber(canvasDuration) ? canvasDuration : (mediaDuration || 1);
-    return [`anullsrc=channel_layout=stereo:sample_rate=44100`, `atrim=duration=${fmt(duration)}`, 'asetpts=PTS-STARTPTS'];
+    const silent = [`anullsrc=channel_layout=stereo:sample_rate=44100`, `atrim=duration=${fmt(duration)}`, 'asetpts=PTS-STARTPTS'];
+    if (isFiniteNumber(track.start) && track.start > 0) {
+      const ms = Math.round(track.start * 1000);
+      silent.push(`adelay=${ms}|${ms}`);
+    }
+    if (isFiniteNumber(track.end)) silent.push(`volume=0:enable='gte(t,${fmt(track.end)})'`);
+    return silent;
   }
   const sourceStart = isFiniteNumber(track.sourceStart) ? track.sourceStart : (isFiniteNumber(track.startOffset) ? track.startOffset : null);
   const sourceEnd = isFiniteNumber(track.sourceEnd) ? track.sourceEnd : null;
@@ -166,6 +174,9 @@ function audioPrepChain(track, { inputHasAudio, mediaDuration, canvasDuration })
   if (isFiniteNumber(track.start) && track.start > 0) {
     const ms = Math.round(track.start * 1000);
     filters.push(`adelay=${ms}|${ms}`);
+  }
+  if (isFiniteNumber(track.end)) {
+    filters.push(`volume=0:enable='gte(t,${fmt(track.end)})'`);
   }
   for (const effect of track.effects || []) {
     const { resolved, filter } = compileEffectFilter(effect, { mediaDuration });
@@ -234,49 +245,58 @@ function compileValidatedGraph(graph, { outputPath = 'out.mp4', paths = {} } = {
 
   const base = baseLayer(g);
   let current = prepared.get(base.id);
-  let overlayCount = 0;
-  for (const layer of pictureLayers) {
+  let composeCount = 0;
+  for (const layer of layers) {
     if (layer.id === base.id) continue;
-    const over = prepared.get(layer.id);
-    const x = isFiniteNumber(layer.x) ? fmt(layer.x) : '0';
-    const y = isFiniteNumber(layer.y) ? fmt(layer.y) : '0';
-    const { start, end } = layerWindow(layer, canvasDuration);
-    const enable = enableWindow(
-      isFiniteNumber(layer.start) ? start : null,
-      isFiniteNumber(layer.end) ? end : null,
-    );
-    const next = `vov${overlayCount}`;
-    const enablePart = enable && (isFiniteNumber(layer.start) || isFiniteNumber(layer.end))
-      ? `:enable='${enable}'`
-      : '';
-    filters.push(`[${current}][${over}]overlay=x=${x}:y=${y}:eof_action=pass${enablePart}[${next}]`);
-    current = next;
-    overlayCount += 1;
-  }
-
-  const textLayers = layers.filter(layer => layer.kind === 'title' || layer.kind === 'caption');
-  textLayers.forEach((layer, i) => {
-    const next = i === textLayers.length - 1 && textLayers.length > 0 ? 'vtxt' : `vt${i}`;
-    if (layer.kind === 'title') {
-      const filter = drawtextFilter(layer, canvasDuration);
-      filters.push(`[${current}]${filter}[${next}]`);
+    const next = `vz${composeCount}`;
+    if (layer.kind === 'video' || layer.kind === 'overlay') {
+      const over = prepared.get(layer.id);
+      const x = isFiniteNumber(layer.x) ? fmt(layer.x) : '0';
+      const y = isFiniteNumber(layer.y) ? fmt(layer.y) : '0';
+      const { start, end } = layerWindow(layer, canvasDuration);
+      const enable = enableWindow(
+        isFiniteNumber(layer.start) ? start : null,
+        isFiniteNumber(layer.end) ? end : null,
+      );
+      const enablePart = enable && (isFiniteNumber(layer.start) || isFiniteNumber(layer.end))
+        ? `:enable='${enable}'`
+        : '';
+      filters.push(`[${current}][${over}]overlay=x=${x}:y=${y}:eof_action=pass${enablePart}[${next}]`);
       current = next;
-      return;
+      composeCount += 1;
+      continue;
     }
-    const style = layer.style && typeof layer.style === 'object' ? layer.style : {};
-    const rebuilt = (layer.lines || []).map((line) => {
-      const text = escapeDrawtext(line.translation || line.text || '');
-      const fontsize = Math.round(style.fontsize ?? 36);
-      const color = style.color ?? 'white';
-      const x = style.x !== undefined && isFiniteNumber(style.x) ? fmt(style.x) : '(w-text_w)/2';
-      const y = style.y !== undefined && isFiniteNumber(style.y) ? fmt(style.y) : 'h-th-40';
-      const enable = enableWindow(line.start, line.end);
-      return `drawtext=expansion=none:text=${text}:x=${x}:y=${y}:fontsize=${fontsize}:fontcolor=${color}:enable='${enable}'`;
-    });
-    const body = rebuilt.length ? rebuilt.join(',') : 'null';
-    filters.push(`[${current}]${body}[${next}]`);
-    current = next;
-  });
+    if (layer.kind === 'title') {
+      filters.push(`[${current}]${drawtextFilter(layer, canvasDuration)}[${next}]`);
+      current = next;
+      composeCount += 1;
+      continue;
+    }
+    if (layer.kind === 'caption') {
+      const style = layer.style && typeof layer.style === 'object' ? layer.style : {};
+      for (const colorField of CAPTION_COLOR_FIELDS) {
+        if (style[colorField] !== undefined && !isSafeRenderColor(style[colorField])) {
+          throw new RenderGraphError(`caption style.${colorField} must be a color name or hex value`);
+        }
+      }
+      const rebuilt = (layer.lines || []).map((line) => {
+        const text = escapeDrawtext(line.translation || line.text || '');
+        const fontsize = Math.round(style.fontsize ?? 36);
+        const color = style.color ?? 'white';
+        if (!isSafeRenderColor(color)) {
+          throw new RenderGraphError('caption style.color must be a color name or hex value');
+        }
+        const x = style.x !== undefined && isFiniteNumber(style.x) ? fmt(style.x) : '(w-text_w)/2';
+        const y = style.y !== undefined && isFiniteNumber(style.y) ? fmt(style.y) : 'h-th-40';
+        const enable = enableWindow(line.start, line.end);
+        return `drawtext=expansion=none:text=${text}:x=${x}:y=${y}:fontsize=${fontsize}:fontcolor=${color}:enable='${enable}'`;
+      });
+      const body = rebuilt.length ? rebuilt.join(',') : 'null';
+      filters.push(`[${current}]${body}[${next}]`);
+      current = next;
+      composeCount += 1;
+    }
+  }
 
   if (current !== 'vout') {
     filters.push(`[${current}]null[vout]`);

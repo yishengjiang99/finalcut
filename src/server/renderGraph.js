@@ -29,7 +29,12 @@ export const RENDER_GRAPH_BOUNDS = Object.freeze({
 });
 
 const ID_RE = /^[A-Za-z_][\w-]{0,63}$/;
-const COLOR_RE = /^[#A-Za-z0-9@.]{1,32}$/;
+export const COLOR_RE = /^[#A-Za-z0-9@.]{1,32}$/;
+export const CAPTION_COLOR_FIELDS = Object.freeze(['color', 'backgroundColor', 'boxColor', 'borderColor']);
+
+export function isSafeRenderColor(value) {
+  return typeof value === 'string' && COLOR_RE.test(value);
+}
 
 export class RenderGraphError extends Error {
   constructor(message, code = 'invalid_render_graph') {
@@ -312,6 +317,8 @@ export function validateRenderGraph(graph) {
     if (layer.kind === 'video' || layer.kind === 'overlay') {
       if (typeof layer.inputId !== 'string' || !layer.inputId) {
         pushError(errors, `${field}.inputId is required`);
+      } else if (!inputIds.has(layer.inputId)) {
+        pushError(errors, `${field}.inputId must name a source input`);
       }
       if (layer.scale !== undefined && (!isFiniteNumber(layer.scale) || layer.scale < RENDER_GRAPH_BOUNDS.minScale || layer.scale > RENDER_GRAPH_BOUNDS.maxScale)) {
         pushError(errors, `${field}.scale is out of range`);
@@ -368,6 +375,26 @@ export function validateRenderGraph(graph) {
             pushError(errors, `${at} needs numeric start and end`);
           }
         });
+      }
+      if (layer.style !== undefined && layer.style !== null) {
+        if (!isObject(layer.style)) {
+          pushError(errors, `${field}.style must be an object`);
+        } else {
+          if (layer.style.fontsize !== undefined && (!isFiniteNumber(layer.style.fontsize) || layer.style.fontsize < 1 || layer.style.fontsize > 1000)) {
+            pushError(errors, `${field}.style.fontsize is out of range`);
+          }
+          for (const colorField of CAPTION_COLOR_FIELDS) {
+            if (layer.style[colorField] !== undefined && !isSafeRenderColor(layer.style[colorField])) {
+              pushError(errors, `${field}.style.${colorField} must be a color name or hex value`);
+            }
+          }
+          if (layer.style.x !== undefined && !isFiniteNumber(layer.style.x)) {
+            pushError(errors, `${field}.style.x must be a number`);
+          }
+          if (layer.style.y !== undefined && !isFiniteNumber(layer.style.y)) {
+            pushError(errors, `${field}.style.y must be a number`);
+          }
+        }
       }
     }
   });
