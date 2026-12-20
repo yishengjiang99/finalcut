@@ -26,6 +26,7 @@ import { iosSuggestionsAdminRouter } from './src/server/iosSuggestionsAdmin.js';
 import { filmcraftAgentRouter } from './src/server/filmcraftAgent.js';
 import { filmcraftVoiceRouter, finalcutVoiceRouter } from './src/server/filmcraftVoice.js';
 import { v2Router } from './src/server/v2.js';
+import { editBranchesRouter } from './src/server/editBranchesRouter.js';
 import { telemetryRouter, scheduleTelemetryPurge } from './src/server/telemetry.js';
 import { pushRouter, getPushStore } from './src/server/push/router.js';
 import { scheduleLifecycle } from './src/server/push/lifecycle.js';
@@ -102,6 +103,7 @@ app.use(jobsRouter);
 app.use(lyricCaptionsRouter);
 app.use(streamingCaptionsRouter);
 app.use(v2Router);
+app.use(editBranchesRouter);
 // Push notifications (token registration, lifecycle; dry-run by default). See docs/push-lifecycle.md.
 app.use(pushRouter);
 scheduleLifecycle(getPushStore);
