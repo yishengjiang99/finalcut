@@ -160,26 +160,54 @@ export function mergeTranslatedSrt(originalSrt, translatedRaw) {
   return cuesToSrt(merged);
 }
 
-export function srtHasSpeech(srt) {
+const SILENCE_HALLUCINATIONS = new Set([
+  'you', 'thanks', 'thank you', 'thanks for watching', 'thank you for watching',
+  'bye', 'the end', 'please subscribe', 'subscribe', 'like and subscribe',
+  'music', 'applause', 'silence', 'blank audio', 'blank_audio',
+  'subtitles by', 'subtitles by the amara.org community', 'amara.org',
+  'mbc 뉴스', '♪', '...', '.',
+]);
+
+function captionPlainText(text) {
+  return String(text ?? '')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isSilenceHallucination(text) {
+  const plain = captionPlainText(text);
+  if (!plain) return true;
+  const lower = plain.toLowerCase().replace(/[.!?]+$/g, '').trim();
+  if (!lower) return true;
+  if (SILENCE_HALLUCINATIONS.has(lower) || SILENCE_HALLUCINATIONS.has(plain.toLowerCase())) return true;
+  if (/^[\p{P}\p{S}\s]+$/u.test(plain)) return true;
+  if (plain.length <= 1) return true;
+  return false;
+}
+
+/**
+ * True when an SRT actually contains speech. Empty, whitespace-only, and
+ * known Whisper/ASR silence hallucinations (a single tiny junk cue, "you",
+ * "thanks for watching", punctuation) count as no speech.
+ * `segments` is the detector's speech-segment list when the caller has one:
+ * zero segments means the clip is speechless even if a junk cue appeared.
+ */
+export function srtHasSpeech(srt, { segments } = {}) {
+  if (Array.isArray(segments) && segments.length === 0) return false;
   const cues = parseSrtCues(srt);
   const texts = cues
-    .map(c => (c.text || '').replace(/\[[^\]]*\]/g, '').trim())
+    .map(c => captionPlainText(c.text))
     .filter(Boolean);
   if (!texts.length) return false;
 
-  // Whisper-family models often hallucinate on silence / near-silence.
-  const joined = texts.join(' ').trim();
-  const lower = joined.toLowerCase();
-  const trivial = new Set([
-    'you', 'thanks', 'thank you', 'thank you.', 'thanks for watching',
-    'thanks for watching.', 'bye', 'the end', '.', '...',
-  ]);
-  if (trivial.has(lower)) return false;
-  if (texts.length === 1 && texts[0].split(/\s+/).length <= 2 && texts[0].length < 12) {
-    return false;
-  }
+  if (texts.every(isSilenceHallucination)) return false;
+  if (texts.length === 1 && isSilenceHallucination(texts[0])) return false;
   return true;
 }
+
+export const NO_SPEECH_CLIP_MESSAGE = 'No speech detected in this clip';
 
 /** Caption text compared without case, punctuation, symbols, or spacing. */
 export function normalizeCaptionText(text) {

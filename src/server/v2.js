@@ -15,7 +15,7 @@ import { handleClientExecution } from './chat.js';
 import { parseSuggestionMedia, suggestionsFor, suggestionsStore } from './iosSuggestions.js';
 import { userActionHistoryStore } from './userActionHistory.js';
 import { EDIT_PLAN_PROMPT } from '../editPlan.js';
-import { toolsForMediaType } from './toolsSchema.js';
+import { toolsForMediaType, undoLastEditToolDefinition, UNDO_LAST_EDIT_TOOL_NAME } from './toolsSchema.js';
 import { MEDIA_ANALYSIS_TOOLS } from './mediaAnalysisTools.js';
 import { mediaAnalysisEnabled } from './mediaAnalysis.js';
 import { STABILIZE_VIDEO_TOOL, REMOVE_SILENCES_TOOL } from './iosHeavyEdits.js';
@@ -322,6 +322,38 @@ const WEB_FALLBACK_GUIDANCE =
 // Instagram feed shape. Only the web profile is offered these, so iOS builds keep their exact schema.
 export const WEB_ASPECT_PRESETS = ['9:16', '4:5', '16:9', '1:1', '2:3', '3:2'];
 
+function withWebAddText(tool) {
+  if (tool.function?.name !== 'add_text') return tool;
+  const params = tool.function.parameters;
+  return {
+    ...tool,
+    function: {
+      ...tool.function,
+      description: tool.function.description +
+        ' Size words map to pixels: tiny 18, small 28, medium 44, big/large 68, huge/giant 92. Pass fontsize as a number or as one of those words (or size: "big"). ' +
+        'position may be top, centre/center, middle, or bottom. If a title is already on the open clip, calling add_text again replaces that title (re-renders from the clip before the title) instead of stacking a second title. To reword, resize, or move the current title, call add_text with the new values; omit text to keep the current wording.',
+      parameters: {
+        ...params,
+        properties: {
+          ...params.properties,
+          fontsize: {
+            description: 'Font size in pixels, or a size word: tiny, small, medium, big, large, huge, giant. "big"/"large" is 68px so "in big letters" renders visibly big. Default 24.',
+          },
+          size: {
+            type: 'string',
+            description: 'Qualitative size when fontsize is omitted: tiny, small, medium, big, large, huge, giant, bigger, smaller.',
+          },
+          position: {
+            type: 'string',
+            description: 'Where to place the title: top, centre/center, middle, bottom, left, or right.',
+          },
+        },
+        required: [],
+      },
+    },
+  };
+}
+
 function withWebResizePreset(tool) {
   if (tool.function?.name !== 'resize_video_preset') return tool;
   const params = tool.function.parameters;
@@ -486,7 +518,7 @@ export const WEB_COMPOUND_GUIDANCE =
 
 /** Tools offered to the web app: every tool in src/tools.js for the media type, then the FFmpeg fallback pair. */
 export function webToolsFor({ mediaType } = {}) {
-  const typed = toolsForMediaType(mediaType).map(withWebResizePreset).map(withWebSoundtrackRange);
+  const typed = toolsForMediaType(mediaType).map(withWebAddText).map(withWebResizePreset).map(withWebSoundtrackRange);
   const withCompound = mediaType === 'audio'
     ? typed
     : mediaType === 'image'
@@ -514,8 +546,19 @@ export function webToolsFor({ mediaType } = {}) {
   const withTranscript = mediaType !== 'image' && mediaAnalysisEnabled()
     ? [...withBranches, ...TRANSCRIPT_EDIT_TOOLS]
     : withBranches;
-  return mediaType === 'image' ? [...withTranscript, recolorTextToolDefinition] : [...withTranscript, searchCapabilitiesToolDefinition, youtubeSearchToolDefinition, runFfmpegToolDefinition];
+  const offered = mediaType === 'image' ? [...withTranscript, recolorTextToolDefinition] : [...withTranscript, searchCapabilitiesToolDefinition, youtubeSearchToolDefinition, runFfmpegToolDefinition];
+  return [...offered, undoLastEditToolDefinition];
 }
+
+export const WEB_TITLE_GUIDANCE =
+  'Titles: map size words to pixels (tiny 18, small 28, medium 44, big/large 68, huge/giant 92) and pass that as add_text fontsize or size. "in big letters" means size big (68), not the default 24. ' +
+  'If a title is already on the open clip and the user asks to resize, move, reword, or replace it ("make it bigger and move to centre"), call add_text again — that replaces the current title by re-rendering from the clip before the title. Never bake a second title on top of the first.';
+
+export const WEB_UNDO_GUIDANCE =
+  `When the user asks to undo, revert, or take back the last edit, call ${UNDO_LAST_EDIT_TOOL_NAME}. That restores the previous clip and removes the undone result from Project Media. Only say the edit was undone when the tool result confirms it. Do not rebuild the earlier version with other tools.`;
+
+export const WEB_CAPTION_SPEECH_GUIDANCE =
+  'If generate_captions reports that no speech was detected, tell the user that plainly. Never claim captions were added, and never report caption lines, when the tool returned 0 caption lines.';
 
 export const WEB_MEDIA_ANALYSIS_GUIDANCE =
   'analyze_media and search_media are the exception to local editing: the analysis runs on the server, so the browser asks the user before uploading the clip for it. ' +
@@ -525,7 +568,7 @@ export const WEB_MEDIA_ANALYSIS_GUIDANCE =
 export const WEB_PROFILE = {
   tools: webToolsFor,
   instructions: WEB_EXECUTION_INSTRUCTIONS,
-  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, DIRECTOR_MODE_GUIDANCE, EDIT_BRANCH_GUIDANCE, TRANSCRIPT_EDIT_GUIDANCE, WEB_YOUTUBE_GUIDANCE, WEB_TEXT_RECOLOR_GUIDANCE, EDIT_PLAN_PROMPT],
+  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, DIRECTOR_MODE_GUIDANCE, EDIT_BRANCH_GUIDANCE, TRANSCRIPT_EDIT_GUIDANCE, WEB_YOUTUBE_GUIDANCE, WEB_TEXT_RECOLOR_GUIDANCE, WEB_TITLE_GUIDANCE, WEB_UNDO_GUIDANCE, WEB_CAPTION_SPEECH_GUIDANCE, EDIT_PLAN_PROMPT],
   serverTools: {
     [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args),
     // Answered on the server like the capabilities lookup: results go back to the model,

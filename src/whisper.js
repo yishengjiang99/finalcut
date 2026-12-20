@@ -128,6 +128,9 @@ export async function transcribeOnDevice(wav, { language = 'auto', onStatus } = 
     ...(language && language !== 'auto' ? { language } : {}),
   });
   const { srt, vtt, cues } = chunksToCaptions(output?.chunks, samples.length / SAMPLE_RATE);
-  if (!cues.length) throw Object.assign(new Error('No speech detected in the audio.'), { code: 'no_speech' });
+  const { srtHasSpeech } = await import('./server/captionHelpers.js');
+  if (!cues.length || !srtHasSpeech(srt, { segments: output?.chunks })) {
+    throw Object.assign(new Error('No speech detected in the audio.'), { code: 'no_speech' });
+  }
   return { srt, vtt, device: loadedDevice };
 }

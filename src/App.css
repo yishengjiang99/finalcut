@@ -658,6 +658,60 @@ body {
   overflow-wrap: anywhere;
 }
 
+.caption-cue-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.caption-cue {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px 12px;
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.caption-cue-times {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.caption-cue-text {
+  display: block;
+}
+
+.caption-cue-text textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 44px;
+  background: var(--bg-2, #10141b);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  font: inherit;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ---------- composer ---------- */
 .composer-zone {
   padding: 8px 32px 18px;

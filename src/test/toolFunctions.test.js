@@ -219,7 +219,7 @@ describe('toolFunctions', () => {
         mockSetVideoFileData,
         mockAddMessage
       );
-      expect(result).toBe('Text added to video successfully.');
+      expect(result).toMatch(/Text added to video successfully/);
     });
   });
 

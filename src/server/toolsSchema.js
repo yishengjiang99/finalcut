@@ -23,6 +23,19 @@ import { filterToolsForUserAgent, supportsStillVideoFromPhotos } from './iosTool
 import { ffmpegCliToolDefinition, FFMPEG_CLI_TOOL_NAME } from '../ffmpegFallback.js';
 import { runFilterGraphToolDefinition, RUN_FILTER_GRAPH_TOOL_NAME } from '../runFilterGraph.js';
 
+/** Web-only: revert the last edit and drop the result clip. Not part of the iOS schema. */
+export const UNDO_LAST_EDIT_TOOL_NAME = 'undo_last_edit';
+export const undoLastEditToolDefinition = {
+  type: 'function',
+  function: {
+    name: UNDO_LAST_EDIT_TOOL_NAME,
+    description: 'Undo the last edit on the open clip: restore the clip that edit was made from, put that clip back as the edit target, and remove the undone result from Project Media. ' +
+      'Use this whenever the user asks to undo, revert, or take back the last change ("undo that", "make it black and white, then undo"). ' +
+      'Do not rebuild the earlier version with other tools. If there is nothing to undo, the tool fails and nothing changes.',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
+};
+
 export const TOOLS_SCHEMA_VERSION = '1';
 
 /** Tools that operate on a single frame and therefore work on photos too. */
@@ -50,6 +63,7 @@ const EFFECT_TOOLS = new Set(['apply_effect', 'clear_effect', 'list_effects']);
 
 /** Which media types each tool accepts. */
 export function mediaTypesForTool(name) {
+  if (name === UNDO_LAST_EDIT_TOOL_NAME) return ['video', 'image', 'audio'];
   if (name === REFRAME_TOOL_NAME) return ['video', 'image'];
   if (name === 'run_edit_plan' || name === EDIT_RECIPE_TOOL_NAME) return ['video', 'image', 'audio'];
   if (MEDIA_ANALYSIS_TOOL_NAMES.includes(name)) return ['video', 'audio'];

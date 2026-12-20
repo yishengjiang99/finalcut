@@ -65,6 +65,12 @@ describe('buildSystemMessage', () => {
     }
   });
 
+  it('tells web chat to call undo_last_edit when that tool is offered', () => {
+    const { content } = buildSystemMessage({ mediaType: 'video', undoTool: true });
+    expect(content).toContain('call undo_last_edit');
+    expect(content).not.toContain('You cannot undo or redo');
+  });
+
   it('does not ask for an Answer section (the model repeated its reply inside it)', () => {
     expect(buildSystemMessage().content).not.toContain('Answer:');
   });
