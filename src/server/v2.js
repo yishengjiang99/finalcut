@@ -19,6 +19,7 @@ import { toolsForMediaType } from './toolsSchema.js';
 import { MEDIA_ANALYSIS_TOOLS } from './mediaAnalysisTools.js';
 import { mediaAnalysisEnabled } from './mediaAnalysis.js';
 import { STABILIZE_VIDEO_TOOL, REMOVE_SILENCES_TOOL } from './iosHeavyEdits.js';
+import { DIRECTOR_TOOLS, DIRECTOR_MODE_GUIDANCE } from './directorTools.js';
 import { splitAudioIfNeeded, transcribeWithOpenAI, mergeDiarizedSegmentsWithOffsets } from './captions.js';
 import { buildSrtAndVtt } from './utils.js';
 import { normalizeLanguageCode, srtHasSpeech } from './captionHelpers.js';
@@ -497,7 +498,11 @@ export function webToolsFor({ mediaType } = {}) {
   const withAnalysis = mediaType !== 'image' && mediaAnalysisEnabled()
     ? [...withCompound, ...MEDIA_ANALYSIS_TOOLS]
     : withCompound;
-  return mediaType === 'image' ? [...withAnalysis, recolorTextToolDefinition] : [...withAnalysis, searchCapabilitiesToolDefinition, youtubeSearchToolDefinition, runFfmpegToolDefinition];
+  // Director Mode rides on the media index: dry-run + critic, then an explicit commit.
+  const withDirector = mediaType !== 'image' && mediaAnalysisEnabled()
+    ? [...withAnalysis, ...DIRECTOR_TOOLS]
+    : withAnalysis;
+  return mediaType === 'image' ? [...withDirector, recolorTextToolDefinition] : [...withDirector, searchCapabilitiesToolDefinition, youtubeSearchToolDefinition, runFfmpegToolDefinition];
 }
 
 export const WEB_MEDIA_ANALYSIS_GUIDANCE =
@@ -508,7 +513,7 @@ export const WEB_MEDIA_ANALYSIS_GUIDANCE =
 export const WEB_PROFILE = {
   tools: webToolsFor,
   instructions: WEB_EXECUTION_INSTRUCTIONS,
-  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, WEB_YOUTUBE_GUIDANCE, WEB_TEXT_RECOLOR_GUIDANCE, EDIT_PLAN_PROMPT],
+  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, DIRECTOR_MODE_GUIDANCE, WEB_YOUTUBE_GUIDANCE, WEB_TEXT_RECOLOR_GUIDANCE, EDIT_PLAN_PROMPT],
   serverTools: {
     [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args),
     // Answered on the server like the capabilities lookup: results go back to the model,
