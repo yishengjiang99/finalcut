@@ -3,7 +3,7 @@ import { activeLine, overlayFontPx, overlayPlacement, overlayFontFamily } from '
 
 const FPS_STEPS = [24, 25, 30, 60];
 
-export default function VideoPreview({ captionTrack = null, videoUrl, title = 'Video Preview', defaultCollapsed = false, mimeType = null, vttUrl = null, subtitleLang = 'en', subtitleLabel = 'English', onVideoMount = null }) {
+export default function VideoPreview({ captionTrack = null, videoUrl, title = 'Video Preview', defaultCollapsed = false, mimeType = null, vttUrl = null, subtitleLang = 'en', subtitleLabel = 'English', onVideoMount = null, prominent = false }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [viewH, setViewH] = useState(0); // rendered picture height, to size the caption overlay
   const [currentTime, setCurrentTime] = useState(0);
@@ -524,7 +524,7 @@ export default function VideoPreview({ captionTrack = null, videoUrl, title = 'V
         aria-label={`Open video: ${title}`}
         title="Open video"
         style={{
-          position: 'relative', display: 'block', width: '100%', maxWidth: '200px',
+          position: 'relative', display: 'block', width: '100%', maxWidth: prominent ? '100%' : '200px',
           padding: 0, border: 'none', borderRadius: '10px', overflow: 'hidden',
           backgroundColor: '#000', cursor: 'pointer', WebkitTapHighlightColor: 'transparent'
         }}
@@ -623,6 +623,7 @@ export default function VideoPreview({ captionTrack = null, videoUrl, title = 'V
       borderRadius: '8px',
       overflow: 'hidden',
       maxWidth: '100%',
+      width: prominent ? '100%' : undefined,
       boxSizing: 'border-box'
     }}>
       {isAudio ? (

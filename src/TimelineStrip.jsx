@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createFrameGeneration, shouldApplyFrames, clearedFilmstrip } from './timelineFrames.js';
 
 // Timeline strip for the active clip — the web counterpart of the iOS timeline
 // layout rethink (2026-10-27). The chat stream stays the editor's spine, but the
@@ -75,12 +76,25 @@ export default function TimelineStrip({ media, getVideoEl, onTrimPrompt, open, o
   const [playhead, setPlayhead] = useState(0);
   const laneRef = useRef(null);
   const dragRef = useRef(null);
+  const generationRef = useRef(null);
+  if (!generationRef.current) generationRef.current = createFrameGeneration();
 
   // Probe duration + build the filmstrip when the active clip changes.
+  // Frames are cleared immediately so the previous clip never lingers, and a
+  // generation token drops any grab that finishes after the switch.
   useEffect(() => {
     if (!media) return undefined;
+    const generation = generationRef.current;
+    const token = generation.next();
+    const reset = clearedFilmstrip();
+    setFrames(reset.frames);
+    setDuration(reset.duration);
+    setSel(reset.sel);
+    setPlayhead(reset.playhead);
+
     const cached = frameCache.get(media.id);
     if (cached && cached.url === media.url) {
+      if (!shouldApplyFrames(token, generation)) return undefined;
       setDuration(cached.duration);
       setFrames(cached.frames);
       setSel({ start: 0, end: cached.duration });
@@ -94,14 +108,14 @@ export default function TimelineStrip({ media, getVideoEl, onTrimPrompt, open, o
     probe.preload = 'metadata';
     probe.src = media.url;
     probe.addEventListener('loadedmetadata', () => {
-      if (dead) return;
+      if (dead || !shouldApplyFrames(token, generation)) return;
       const d = probe.duration || 0;
       setDuration(d);
       setSel({ start: 0, end: d });
       setPlayhead(0);
       if (Number.isFinite(d) && d > 0) {
         cancelGrab = grabFrames(media.url, d, (got) => {
-          if (dead) return;
+          if (dead || !shouldApplyFrames(token, generation)) return;
           frameCache.set(media.id, { url: media.url, frames: got, duration: d });
           setFrames(got);
         });
@@ -109,11 +123,12 @@ export default function TimelineStrip({ media, getVideoEl, onTrimPrompt, open, o
     });
     return () => {
       dead = true;
+      generation.abort();
       if (cancelGrab) cancelGrab();
       probe.removeAttribute('src');
       probe.load();
     };
-  }, [media]);
+  }, [media?.id, media?.url]);
 
   // Playhead follows the active card's preview element while it plays.
   useEffect(() => {
