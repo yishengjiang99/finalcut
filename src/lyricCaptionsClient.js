@@ -94,13 +94,27 @@ const TRANSIENT_STATUSES = new Set([502, 503, 504]);
  * A restarting server (network error, 502/503/504) is retried for a while. A 404 means the job is
  * gone: err.code is 'job_lost' (restart) or 'job_expired', so the caller can start over.
  */
+/** Keep job polls on the page origin so a Vite proxy is not blocked by CORS. */
+export function sameOriginJobUrl(pollUrl) {
+  if (typeof pollUrl !== 'string' || !pollUrl) return pollUrl;
+  try {
+    const origin = typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'http://localhost';
+    const url = new URL(pollUrl, origin);
+    if (url.pathname.startsWith('/api/jobs/')) return `${url.pathname}${url.search}`;
+  } catch { /* keep the original poll URL */ }
+  return pollUrl;
+}
+
 export async function pollJob(pollUrl, { headers = {}, intervalMs = 3000, timeoutMs = 10 * 60 * 1000, transientRetries = 10, sleep = (ms) => new Promise(r => setTimeout(r, ms)) } = {}) {
   const deadline = Date.now() + timeoutMs;
   let transient = 0;
+  const url = sameOriginJobUrl(pollUrl);
   for (;;) {
     let res;
     try {
-      res = await fetch(pollUrl, { headers });
+      res = await fetch(url, { headers });
     } catch (cause) {
       if (++transient > transientRetries) { const err = new Error('Network error while checking the job'); err.code = 'network'; throw err; }
       await sleep(Math.min(intervalMs, 3000));
@@ -156,7 +170,7 @@ async function transcribeOnce(args, wav, { headers, size, poll }) {
   const started = await start.json().catch(() => ({}));
   if (!start.ok) throw httpError(started, start, `Lyric captions failed (${start.status})`);
   const job = await poll(started.pollUrl || `/api/jobs/${started.jobId}`, { headers });
-  const resultRes = await fetch(started.resultUrl || `/api/jobs/${started.jobId}/result`, { headers });
+  const resultRes = await fetch(sameOriginJobUrl(started.resultUrl) || `/api/jobs/${started.jobId}/result`, { headers });
   if (!resultRes.ok) {
     const body = await resultRes.json().catch(() => ({}));
     const err = httpError(body, resultRes, `Could not fetch lyric captions (${resultRes.status})`);

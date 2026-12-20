@@ -37,6 +37,11 @@
   border-top: 1px solid var(--line-soft);
 }
 
+.director-skills-view .ds-skill .chip-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .director-skills-view .ds-skill-title {
   font-weight: 600;
   margin-bottom: 4px;

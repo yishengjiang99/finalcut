@@ -126,6 +126,9 @@ export function friendlySkillsError(error, fallback = 'Something went wrong. Try
   if (code === 'skipped_by_user') {
     return 'Clip analysis was skipped because the upload was declined. Nothing was changed.';
   }
+  if (code === 'network' || /network error while checking the job/i.test(String(error.message || error.error || ''))) {
+    return 'Could not finish analyzing this clip. Check your connection and try again.';
+  }
   if (code === 'no_clip') return 'Add a video or audio file, then run a skill on it.';
   if (code === 'needs_index') {
     return 'Analyze this clip first so skills can cite real evidence. Nothing was changed.';
@@ -183,7 +186,7 @@ export function normalizeSkill(raw) {
   return {
     id,
     title: raw.title || builtin?.title || titleFromId(id),
-    description: String(raw.description || builtin?.description || 'Run this editing skill on the open clip.'),
+    description: String(builtin?.description || raw.description || 'Run this editing skill on the open clip.'),
     category,
     tags,
     mutation,

@@ -83,7 +83,9 @@ describe('skillsDirectorClient', () => {
       id: 'analyze_and_summarize',
       title: 'Analyze clip',
       category: 'Analysis',
+      description: 'Summarize shots, silences, loudness, and analysis status for the open clip.',
     });
+    expect(listed.skills[0].description).not.toMatch(/MediaIndex|jobId/);
     expect(fetchImpl).toHaveBeenCalledWith('/api/skills/manifest', expect.objectContaining({ method: 'GET' }));
   });
 
@@ -175,6 +177,7 @@ describe('skillsDirectorClient', () => {
   it('maps internal failures to plain English', () => {
     expect(friendlySkillsError({ status: 401 })).toMatch(/Sign in/);
     expect(friendlySkillsError({ code: 'needs_phrase' })).toMatch(/spoken phrase/);
+    expect(friendlySkillsError({ code: 'network', message: 'Network error while checking the job' })).toMatch(/analyzing this clip/);
     expect(friendlySkillsError('{"raw":true}', 'Could not run that skill.')).toBe('Could not run that skill.');
     expect(normalizeSkill({ id: 'plan_transcript_cut', phase: 'E' }).category).toBe('Transcript');
     expect(defaultSkillInput('manage_edit_branches', {})).toEqual({ action: 'list' });
