@@ -12,6 +12,8 @@ import { fileURLToPath } from 'url';
 import { OPENAI_API_KEY, TMP_DIR } from './config.js';
 import { apiLimiter, videoProcessLimiter, requireAuthenticatedUser, requireInferenceAccess } from './middleware.js';
 import { handleClientExecution } from './chat.js';
+import { parseSuggestionMedia, suggestionsFor, suggestionsStore } from './iosSuggestions.js';
+import { userActionHistoryStore } from './userActionHistory.js';
 import { EDIT_PLAN_PROMPT } from '../editPlan.js';
 import { toolsForMediaType } from './toolsSchema.js';
 import { MEDIA_ANALYSIS_TOOLS } from './mediaAnalysisTools.js';
@@ -530,6 +532,29 @@ router.get('/api/v2/capabilities', apiLimiter, (req, res) => {
   res.set('Cache-Control', 'public, max-age=3600');
   const catalog = loadWasmCatalog();
   res.json({ ...catalog, recipes: RECIPES, outputFormats: CLI_OUTPUT_FORMATS });
+});
+
+// Suggestion chips for the web editor, personalized by the signed-in user's
+// recent action history (src/server/userActionHistory.js): the same pill
+// catalog as GET /api/ios/suggestions, filtered by the web profile's tools
+// for the media type and reordered so the user's frequent + recent actions
+// come first. No history → config order, exactly what the static client
+// defaults showed. Authenticated (session or Bearer) so the history is the
+// caller's own; the response is never shared-cacheable.
+router.get('/api/v2/suggestions', apiLimiter, requireAuthenticatedUser, async (req, res) => {
+  const media = parseSuggestionMedia(req.query.media);
+  let config;
+  try {
+    config = suggestionsStore.get();
+  } catch (error) {
+    console.warn(`[suggestions] ${error.message}`);
+    config = { ttl: 3600, video: [], photo: [] };
+  }
+  const mediaType = media === 'photo' ? 'image' : 'video';
+  const toolNames = new Set(webToolsFor({ mediaType }).map(t => t.function.name));
+  const events = req.user?.id ? await userActionHistoryStore.recent(req.user.id) : [];
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ suggestions: suggestionsFor(config, { media, toolNames, events }), ttl: config.ttl });
 });
 
 // ?help=-h full&q=<pattern>&after=<n>&before=<n>

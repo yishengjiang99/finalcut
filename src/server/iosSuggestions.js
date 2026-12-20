@@ -1,4 +1,8 @@
 // Server-driven suggestion pills for the FinalCap iOS app: GET /api/ios/suggestions.
+// The same pill catalog, personalized by the signed-in user's recent action
+// history (src/server/userActionHistory.js), is served to the web editor at
+// GET /api/v2/suggestions (src/server/v2.js) and — when a caller sends a
+// valid Bearer token — here too. Anonymous callers always get config order.
 //
 // Config: config/ios-suggestions.json (repo default), or the file named by IOS_SUGGESTIONS_PATH
 // (live override kept OUTSIDE the app dir, which deploys wipe). The override is re-read when its
@@ -26,6 +30,8 @@ import { IOS_HEAVY_EDIT_TOOLS } from './iosHeavyEdits.js';
 import { BEAT_SYNC_TOOLS } from './beatSyncTool.js';
 import { runFilterGraphToolDefinition } from '../runFilterGraph.js';
 import { offeredToolsFor } from './toolsSchema.js';
+import { rankPills, userActionHistoryStore } from './userActionHistory.js';
+import { attachBearerUser, extractBearerToken } from './middleware.js';
 
 export const DEFAULT_SUGGESTIONS_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'config', 'ios-suggestions.json');
 export const DEFAULT_TTL = 3600;
@@ -127,13 +133,25 @@ export function iosToolNamesFor(build, media) {
   return new Set(offeredToolsFor({ userAgent: `FinalCap-iOS/${build}`, mediaType }).map(t => t.function.name));
 }
 
-/** The response pills (public fields only), in config order. */
-export function suggestionsFor(config, { build, media }) {
-  const available = iosToolNamesFor(build, media);
-  return config[media]
-    .filter(e => (e.minBuild === undefined || build >= e.minBuild) && (e.maxBuild === undefined || build <= e.maxBuild))
-    .filter(e => e.tools.some(t => available.has(t)))
-    .map(({ id, label, prompt, icon }) => (icon === undefined ? { id, label, prompt } : { id, label, prompt, icon }));
+/**
+ * The response pills (public fields only), in config order.
+ *
+ * Options beyond the iOS defaults:
+ * - `toolNames` (a Set): filter against this tool set instead of the iOS
+ *   allowlist for `build`, and ignore min/max build bounds — the web editor
+ *   is always current, so its profile's tools are the right filter there.
+ * - `events`: the signed-in user's recent action history
+ *   (src/server/userActionHistory.js). When non-empty, the filtered pills
+ *   are reordered so the user's frequent + recent actions come first.
+ *   Membership and length never change; no history = config order.
+ */
+export function suggestionsFor(config, { build, media, toolNames, events, now } = {}) {
+  const available = toolNames || iosToolNamesFor(build, media);
+  const filtered = config[media]
+    .filter(e => toolNames ? true : (e.minBuild === undefined || build >= e.minBuild) && (e.maxBuild === undefined || build <= e.maxBuild))
+    .filter(e => e.tools.some(t => available.has(t)));
+  const ordered = events && events.length ? rankPills(filtered, events, now) : filtered;
+  return ordered.map(({ id, label, prompt, icon }) => (icon === undefined ? { id, label, prompt } : { id, label, prompt, icon }));
 }
 
 /**
@@ -229,9 +247,20 @@ export const suggestionsLimiter = rateLimit({
   message: 'Too many requests from this IP, please try again later.',
 });
 
-export function createIosSuggestionsRouter({ store = createSuggestionsStore(), limiter = suggestionsLimiter } = {}) {
+/** Default personalization lookup: a valid Bearer token resolves to its user; anything else is anonymous. */
+async function defaultResolveBearerUser(req) {
+  if (!extractBearerToken(req)) return null;
+  try {
+    await attachBearerUser(req);
+    return req.user || null;
+  } catch {
+    return null;
+  }
+}
+
+export function createIosSuggestionsRouter({ store = createSuggestionsStore(), limiter = suggestionsLimiter, historyStore = userActionHistoryStore, resolveBearerUser = defaultResolveBearerUser } = {}) {
   const router = express.Router();
-  router.get('/api/ios/suggestions', limiter, (req, res) => {
+  router.get('/api/ios/suggestions', limiter, async (req, res) => {
     let config;
     try {
       config = store.get();
@@ -241,6 +270,17 @@ export function createIosSuggestionsRouter({ store = createSuggestionsStore(), l
     }
     const build = parseSuggestionBuild(req.query.build);
     const media = parseSuggestionMedia(req.query.media);
+    // Optional personalization: a caller that sends a valid Bearer token
+    // (the app does not yet — its suggestions fetch is pre-login) gets the
+    // same pills reordered by its recent action history. Anonymous callers
+    // get exactly the config order, as before. An invalid token is ignored,
+    // never a 401: this endpoint is public by design.
+    const user = await resolveBearerUser(req).catch(() => null);
+    const events = user?.id ? await historyStore.recent(user.id).catch(() => []) : [];
+    if (events.length) {
+      res.set('Cache-Control', 'private, max-age=60');
+      return res.json({ suggestions: suggestionsFor(config, { build, media, events }), ttl: config.ttl });
+    }
     res.set('Cache-Control', `public, max-age=${config.ttl}`);
     res.json({ suggestions: suggestionsFor(config, { build, media }), ttl: config.ttl });
   });

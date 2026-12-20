@@ -129,6 +129,21 @@ export async function initDatabase() {
       MODIFY interaction_type ENUM('human2ai', 'ai2human', 'error') NOT NULL
     `);
 
+    // Per-user recent-action history for history-aware suggestion chips
+    // (src/server/userActionHistory.js). Action names / coarse intent keys
+    // only (e.g. 'add_soundtrack', 'caption_translate:zh') — never prompt
+    // text or media content.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS user_action_history (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        action VARCHAR(64) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_user_action_history_user_created (user_id, created_at),
+        INDEX idx_user_action_history_user_action (user_id, action)
+      )
+    `);
+
     // Mobile API access tokens (Bearer). Store only SHA-256 hashes.
     await pool.query(`
       CREATE TABLE IF NOT EXISTS api_tokens (

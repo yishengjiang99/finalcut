@@ -20,7 +20,7 @@ export const MAX_TOOL_ROUNDS = 15;
 export const MAX_CONSECUTIVE_STALLED_ROUNDS = 3;
 
 /** Reads and view queries. A repeat of the same call is not forward progress. */
-const INFO_TOOLS = new Set([
+export const INFO_TOOLS = new Set([
   'get_project_timeline', 'list_project_assets', 'get_clip_details',
   'get_audio_track_details', 'get_project_info', 'get_project_duration',
   'list_effects', 'get_video_dimensions', 'get_supported_formats', 'get_video_info',
@@ -256,7 +256,7 @@ function toolNameForCall(messages, toolCallId) {
   return null;
 }
 
-function parseToolResult(content) {
+export function parseToolResult(content) {
   try {
     const parsed = JSON.parse(content);
     return parsed && typeof parsed === 'object' ? parsed : null;

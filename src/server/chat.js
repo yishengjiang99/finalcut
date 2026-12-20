@@ -61,6 +61,8 @@ import { ANALYZE_MEDIA_TOOL_NAME, MEDIA_ANALYSIS_GUIDANCE } from './mediaAnalysi
 import { BEAT_SYNC_GUIDANCE, SYNC_CUTS_TO_BEATS_TOOL_NAME, validateBeatSyncArguments } from './beatSyncTool.js';
 import { ADD_SOUNDTRACK_TOOL_NAME, SOUNDTRACK_GUIDANCE, SOUNDTRACK_PREROUTE_NOTE } from './soundtrackTool.js';
 import { isBareMuteAudioRequest, MUTE_ORIGINAL_AUDIO_GUIDANCE } from './muteIntent.js';
+import { recordSuccessfulTurnActions } from './userActionHistory.js';
+import { suggestionsStore } from './iosSuggestions.js';
 import { soundtrackPreroute } from './soundtrackIntent.js';
 import { HIGHLIGHT_REEL_GUIDANCE, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
 import { REFRAME_GUIDANCE, REFRAME_TOOL_NAME } from './reframeVideo.js';
@@ -933,6 +935,20 @@ export async function handleClientExecution(req, res, userId, profile = null) {
       ...timelineTurnStats(conversation),
     },
   });
+  // History-aware suggestion chips: remember the actions this user actually
+  // completed this turn, so their frequent + recent actions can be promoted
+  // in the suggestion row (src/server/userActionHistory.js). Fire-and-forget;
+  // action names / intent keys only, never prompt or media content. The pill
+  // list is passed so an exact chip-prompt message is recognized as that
+  // chip's action.
+  if (userId && countOkToolResultsInTurn(conversation) > 0) {
+    let chipPills = [];
+    try {
+      const chipConfig = suggestionsStore.get();
+      chipPills = [...(chipConfig?.video || []), ...(chipConfig?.photo || [])];
+    } catch { /* chip-prompt recognition is best-effort */ }
+    recordSuccessfulTurnActions(userId, conversation, { userText: latestUserText, pills: chipPills });
+  }
   return res.json({
     schemaVersion: CLIENT_SCHEMA_VERSION,
     status: 'final',

@@ -41,6 +41,23 @@ const sampleCommands = [
   { icon: '📱', text: 'Convert this video to 9:16 aspect ratio for Instagram' }
 ];
 
+// Emoji for the server suggestion pills (GET /api/v2/suggestions), whose
+// icons are SF Symbol names for the iOS app. Keyed by pill id.
+const SUGGESTION_PILL_ICONS = {
+  'v-captions': '💬', 'v-captions-zh': '💬', 'v-trim-15': '✂️', 'v-title': '✏️',
+  'v-vertical': '📱', 'v-slowmo': '🐢', 'v-speed-2x': '⚡', 'v-warm': '🌡️',
+  'v-mute': '🔇', 'v-combine-clips': '🎞️', 'v-montage': '🎬', 'v-bg-music': '🎵',
+  'v-balance-audio': '🎚️', 'v-trim-each': '✂️',
+  'p-bw': '◐', 'p-brighten': '💡', 'p-vivid': '🎨', 'p-warm': '🌡️',
+  'p-square': '⬜', 'p-text': '✏️'
+};
+
+// Server pills ({ id, label, prompt }) → starter chips in the sampleCommands
+// shape: the prompt is both the visible text and what a tap fills in.
+export const chipsFromSuggestions = (suggestions) => (Array.isArray(suggestions) ? suggestions : [])
+  .filter(s => s && typeof s.prompt === 'string' && s.prompt.trim())
+  .map(s => ({ icon: SUGGESTION_PILL_ICONS[s.id] || '✨', text: s.prompt }));
+
 
 const captionCommands = [
   'Generate captions for this video',
@@ -872,6 +889,27 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const mediaById = (id) => media.find(item => item.id === id) || null;
   const activeMedia = mediaById(activeMediaId);
 
+  // Starter chips, personalized: the server reorders its suggestion pills by
+  // this user's recent action history (GET /api/v2/suggestions), so the
+  // actions they actually repeat — e.g. Chinese captions — surface first.
+  // Any failure or an empty response keeps the static sampleCommands below.
+  const [historyChips, setHistoryChips] = useState([]);
+  const suggestionMedia = activeMedia?.mimeType?.startsWith('image/') ? 'photo' : 'video';
+  useEffect(() => {
+    if (view !== 'editor') return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch(`/api/v2/suggestions?media=${suggestionMedia}`, { headers: sampleAuthHeaders() });
+        if (!response?.ok) return;
+        const body = await response.json();
+        const chips = chipsFromSuggestions(body?.suggestions);
+        if (!cancelled && chips.length) setHistoryChips(chips);
+      } catch { /* static defaults stay */ }
+    })();
+    return () => { cancelled = true; };
+  }, [view, suggestionMedia]);
+
   // Make a clip the target of the next edit.
   const selectMedia = async (item) => {
     if (!item || isCallingAPI) return false;
@@ -1375,7 +1413,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                   </div>
                   {i === 0 && (
                     <div className="chat-suggestions">
-                      {sampleCommands.slice(0, 2).map((cmd) => (
+                      {(historyChips.length ? historyChips : sampleCommands).slice(0, 2).map((cmd) => (
                         <button key={cmd.text} className="pchip" onClick={() => handleSampleClick(cmd.text)}>{cmd.icon} {cmd.text}</button>
                       ))}
                     </div>
