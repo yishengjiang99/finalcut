@@ -36,7 +36,7 @@ export function SafeAreaOverlay({
     const update = () => {
       const next = measureSafeAreaBox(root);
       setBox((prev) => {
-        if (!next) return prev;
+        if (!next) return null;
         if (prev
           && Math.abs(prev.left - next.left) < 0.5
           && Math.abs(prev.top - next.top) < 0.5
@@ -55,6 +55,8 @@ export function SafeAreaOverlay({
     if (media) observer?.observe(media);
     const canvas = root.querySelector('canvas');
     if (canvas) observer?.observe(canvas);
+    const mutations = typeof MutationObserver === 'function' ? new MutationObserver(update) : null;
+    mutations?.observe(root, { childList: true, subtree: true });
     const video = root.querySelector('video');
     video?.addEventListener('loadedmetadata', update);
     video?.addEventListener('loadeddata', update);
@@ -62,6 +64,7 @@ export function SafeAreaOverlay({
     const timer = window.setInterval(update, 400);
     return () => {
       observer?.disconnect();
+      mutations?.disconnect();
       video?.removeEventListener('loadedmetadata', update);
       video?.removeEventListener('loadeddata', update);
       window.removeEventListener('resize', update);

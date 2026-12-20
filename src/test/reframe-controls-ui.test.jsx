@@ -331,6 +331,60 @@ describe('ReframeControls', () => {
     expect(canvas).toBeTruthy();
   });
 
+  it('hides the Safe Areas overlay when the preview collapses and restores it when the picture returns', async () => {
+    function Harness({ showPicture }) {
+      return (
+        <div className="preview-stage-picture" data-testid="picture-root">
+          {showPicture ? (
+            <canvas
+              width={1920}
+              height={1080}
+              ref={(el) => {
+                if (!el) return;
+                el.getBoundingClientRect = () => ({
+                  left: 100, top: 50, width: 920, height: 270, right: 1020, bottom: 320,
+                });
+              }}
+            />
+          ) : (
+            <div data-testid="collapsed-preview">Collapsed</div>
+          )}
+          <SafeAreaOverlay visible preset="9:16" />
+        </div>
+      );
+    }
+
+    const { rerender, container } = render(<Harness showPicture />);
+    const root = container.querySelector('.preview-stage-picture');
+    root.getBoundingClientRect = () => ({
+      left: 100, top: 50, width: 920, height: 318, right: 1020, bottom: 368,
+    });
+    window.dispatchEvent(new Event('resize'));
+    await waitFor(() => {
+      expect(screen.getByTestId('safe-area-overlay')).toHaveStyle({
+        width: '480px',
+        height: '270px',
+      });
+    });
+
+    rerender(<Harness showPicture={false} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('safe-area-overlay')).toHaveStyle({ visibility: 'hidden' });
+    });
+
+    rerender(<Harness showPicture />);
+    const restored = container.querySelector('.preview-stage-picture');
+    restored.getBoundingClientRect = () => ({
+      left: 100, top: 50, width: 920, height: 318, right: 1020, bottom: 368,
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('safe-area-overlay')).toHaveStyle({
+        width: '480px',
+        height: '270px',
+      });
+    });
+  });
+
   it('dispatches Apply Reframe on a video clip', async () => {
     const applyReframe = vi.fn(async () => ({
       summary: 'Reframed to 4:5 Portrait (Instagram portrait feed) and kept the subject in frame.',
