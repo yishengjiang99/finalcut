@@ -357,6 +357,9 @@ final class EditorViewModel: ObservableObject {
     @Published var photosPickerItems: [PhotosPickerItem] = []
     /// Compact timeline workspace visibility (chat-first layout: collapsed by default).
     @Published var showTimeline = false
+    /// True when this session began as a photo or a photo slideshow. Those stills
+    /// carry silent audio, so caption tools should say so instead of "no speech".
+    var sessionStartedFromPhotos = false
     /// Progress / outcome line for multi-file imports ("Importing 2 of 5…", failures).
     @Published var importStatus: String?
     /// Set by "New project" in the timeline: the next base import starts a fresh
@@ -633,6 +636,7 @@ final class EditorViewModel: ObservableObject {
             }
             importStatus = nil
             finishImport(ImportedVideo(url: url), message: "Made a slideshow from \(photos.count) photos")
+            sessionStartedFromPhotos = true
         } catch {
             importStatus = nil
             failImport(isPhoto: true)
@@ -646,6 +650,7 @@ final class EditorViewModel: ObservableObject {
         importError = nil
         state = .ready
         messages.append(ChatMessage(role: .system, content: message))
+        sessionStartedFromPhotos = video.isPhoto
         startEditing(video.url)
     }
 
@@ -1651,7 +1656,7 @@ final class EditorViewModel: ObservableObject {
             do {
                 try await promotePhotoToStillVideo(duration: StillVideoPromotion.duration(requested: requested))
             } catch {
-                return record(.failure("still_video_failed", on: .device), kind: .generic)
+                return stillVideoFailure()
             }
             guard let promoted = await ensureStack() else {
                 return record(.failure("no_media", on: .device), kind: .generic)
@@ -1667,7 +1672,7 @@ final class EditorViewModel: ObservableObject {
                 do {
                     try await promotePhotoToStillVideo(duration: StillVideoPromotion.duration(requested: requested))
                 } catch {
-                    return record(.failure("still_video_failed", on: .device), kind: .generic)
+                    return stillVideoFailure()
                 }
                 guard let promoted = await ensureStack() else {
                     return record(.failure("no_media", on: .device), kind: .generic)
@@ -1822,14 +1827,8 @@ final class EditorViewModel: ObservableObject {
     private func runOnDeviceCaptions(call: ClientToolCall, stack: EditStack, language: String?, burnIn: Bool) async -> ClientToolResult {
         processingOverlay = .generatingCaptions
         defer { processingOverlay = .editing }
-        let composed: ComposedVideo
-        if let current = composedVideo, editStack == stack {
-            composed = current
-        } else {
-            guard let fresh = try? await NativeComposer.compose(stack) else {
-                return record(.failure("captions_failed", on: .device), kind: .generic)
-            }
-            composed = fresh
+        guard let composed = await composeForCaptions(stack) else {
+            return record(.failure("captions_failed", on: .device), kind: .generic)
         }
         if CaptionChunker.chunks(duration: composed.duration) == nil {
             messages.append(ChatMessage(role: .system, content: UXCopy.captionsTooLong))
@@ -1852,7 +1851,7 @@ final class EditorViewModel: ObservableObject {
         }
         let cues = CaptionFormatter.cues(from: transcript.words)
         guard !cues.isEmpty else {
-            messages.append(ChatMessage(role: .system, content: UXCopy.captionsNoSpeech))
+            messages.append(ChatMessage(role: .system, content: captionsNoSpeechCopy()))
             return record(.failure("no_speech", on: .device), kind: nil)
         }
         let srt = CaptionFormatter.srt(cues)
@@ -1861,7 +1860,9 @@ final class EditorViewModel: ObservableObject {
         let style = CaptionOverlayStyle.standard.applying(CaptionStylePatch.parse(call.arguments))
         if burnIn, var current = editStack {
             current.push(EditEntry(tool: "generate_captions", op: .captions(CaptionBurn(cues: cues, style: style)), toolCallId: call.id))
+            current.commitProjectCaptions(cues: cues, style: style)
             commitEdit(current)
+            if current.project != nil { saveTimelineProject() }
             await refreshPreview()
         }
         messages.append(ChatMessage(
@@ -1885,7 +1886,12 @@ final class EditorViewModel: ObservableObject {
             messages.append(ChatMessage(role: .system, content: UXCopy.captionsNoneToRestyle))
             return record(.failure("no_captions", on: .device), kind: nil)
         }
-        let currentStyle = stack.lyricTrack.map { stack.lyricStyleOverride ?? CaptionOverlayStyle.fromLyric($0) } ?? stack.plainCaptionStyle
+        let currentStyle: CaptionOverlayStyle
+        if stack.isTimelineProject, let projectStyle = stack.project?.captionStyle {
+            currentStyle = projectStyle
+        } else {
+            currentStyle = stack.lyricTrack.map { stack.lyricStyleOverride ?? CaptionOverlayStyle.fromLyric($0) } ?? stack.plainCaptionStyle
+        }
         guard patch.changesStyle else {
             return record(.success(on: .device, output: [
                 "unchanged": .bool(true),
@@ -1896,7 +1902,9 @@ final class EditorViewModel: ObservableObject {
         let next = currentStyle.applying(patch)
         var updated = stack
         updated.push(EditEntry(tool: "style_captions", op: .captionStyle(next), toolCallId: call.id))
+        updated.commitProjectCaptions(cues: updated.visibleCaptionCues, style: next)
         commitEdit(updated)
+        if updated.project != nil { saveTimelineProject() }
         await refreshPreview()
         messages.append(ChatMessage(role: .system, content: "\(UXCopy.captionsRestyled) · \(next.summary)"))
         var output: [String: JSONValue] = [
@@ -1912,14 +1920,16 @@ final class EditorViewModel: ObservableObject {
 
     /// `clear_captions`: drop every caption. One undo puts them back.
     private func runClearCaptions(call: ClientToolCall, stack: EditStack) async -> ClientToolResult {
-        let removed = stack.captionCues.count + (stack.lyricTrack?.lines.count ?? 0)
+        let removed = stack.visibleCaptionCues.count + (stack.isTimelineProject ? 0 : (stack.lyricTrack?.lines.count ?? 0))
         guard removed > 0 else {
             messages.append(ChatMessage(role: .system, content: UXCopy.captionsNoneToClear))
             return record(.failure("no_captions", on: .device), kind: nil)
         }
         var updated = stack
         updated.push(EditEntry(tool: "clear_captions", op: .captions(CaptionBurn(cues: [])), toolCallId: call.id))
+        updated.commitProjectCaptions(cues: [], style: nil)
         commitEdit(updated)
+        if updated.project != nil { saveTimelineProject() }
         await refreshPreview()
         messages.append(ChatMessage(role: .system, content: UXCopy.captionsCleared))
         return record(.success(on: .device, output: [
@@ -1976,14 +1986,8 @@ final class EditorViewModel: ObservableObject {
             lyricStatus = nil
             activeJobId = nil
         }
-        let composed: ComposedVideo
-        if let current = composedVideo, editStack == stack {
-            composed = current
-        } else {
-            guard let fresh = try? await NativeComposer.compose(stack) else {
-                return fail("lyric_captions_failed", copy: LyricCaptionsCopy.generic)
-            }
-            composed = fresh
+        guard let composed = await composeForCaptions(stack) else {
+            return fail("lyric_captions_failed", copy: LyricCaptionsCopy.generic)
         }
         let pcm: [Int16]
         do {
@@ -2035,7 +2039,12 @@ final class EditorViewModel: ObservableObject {
             let lines = result.lines
                 .map { LyricLine(start: $0.start, end: $0.end, text: $0.text, translation: $0.translation) }
                 .filter { $0.start.isFinite && $0.end.isFinite && $0.end > $0.start && !$0.displayText.isEmpty }
-            guard !lines.isEmpty else { return lyricFailure(StreamingError(code: "no_speech")) }
+            guard !lines.isEmpty else {
+                if sessionStartedFromPhotos || editStack?.startedFromStillPhoto == true {
+                    return fail("no_speech", copy: UXCopy.captionsNoSpeechOnPhoto)
+                }
+                return lyricFailure(StreamingError(code: "no_speech"))
+            }
 
             lyricStatus = LyricCaptionsCopy.addingCaptions
             let track = LyricCaptionTrack(
@@ -2045,7 +2054,10 @@ final class EditorViewModel: ObservableObject {
             )
             guard var current = editStack else { return fail("no_media") }
             current.push(EditEntry(tool: "lyric_captions", op: .lyricCaptions(track), toolCallId: call.id, executedOn: .server))
+            let lyricCues = lines.map { CaptionCue(start: $0.start, end: $0.end, text: $0.displayText) }
+            current.commitProjectCaptions(cues: lyricCues, style: current.lyricStyleOverride ?? CaptionOverlayStyle.fromLyric(track))
             commitEdit(current)
+            if current.project != nil { saveTimelineProject() }
             await refreshPreview()
             let canvas = composed.renderSize
             messages.append(ChatMessage(
@@ -2518,7 +2530,7 @@ final class EditorViewModel: ObservableObject {
                     duration: StillVideoPromotion.duration(requested: requested, soundtrackLength: songDuration)
                 )
             } catch {
-                return record(.failure("still_video_failed", on: .device), kind: .generic)
+                return stillVideoFailure()
             }
             guard let promoted = editStack else {
                 return record(.failure("no_media", on: .device), kind: .generic)
@@ -2629,14 +2641,20 @@ final class EditorViewModel: ObservableObject {
         return known.contains(lower) ? lower : "mp4"
     }
 
-    /// The file a cloud step should upload: the base when there are no device edits, else a
-    /// rendered copy of the current stack.
+    /// The file a cloud step should upload: the timeline project when it drives preview,
+    /// the photo render when the stack is a photo, otherwise the single-clip stack.
     private func flattenedMediaURL() async -> URL? {
         guard let url = localVideoURL else { return nil }
-        guard let stack = await ensureStack(), !stack.entries.isEmpty else { return url }
+        guard let stack = await ensureStack() else { return url }
         if stack.isPhoto {
+            if stack.entries.isEmpty { return url }
             return await Task.detached(priority: .userInitiated) { try? PhotoRenderer.exportFile(stack) }.value
         }
+        if stack.isTimelineProject, let project = stack.project {
+            guard let composed = try? await NativeComposer.compose(project: project) else { return nil }
+            return try? await NativeExporter().export(composed, format: stack.outputFormat, progress: { _ in })
+        }
+        guard !stack.entries.isEmpty else { return url }
         guard let composed = try? await NativeComposer.compose(stack) else { return nil }
         let flat = try? await NativeExporter().export(composed, format: stack.outputFormat, progress: { _ in })
         if let flat {
@@ -2677,6 +2695,7 @@ final class EditorViewModel: ObservableObject {
         stack.rebase(onto: video, canvas: canvas)
         editStack = stack
         localVideoURL = video
+        sessionStartedFromPhotos = true
         registerUndo(redo: false)
         await refreshPreview()
     }
@@ -2697,11 +2716,36 @@ final class EditorViewModel: ObservableObject {
                 editStack = stack
             }
             localVideoURL = url
+            if editStack?.project != nil {
+                saveTimelineProject()
+            }
             await refreshPreview()
         } else {
             localVideoURL = url
             startEditing(url)
         }
+    }
+
+    /// Preview composition for caption tools: timeline projects compose from the
+    /// project, otherwise from the single-clip stack.
+    private func composeForCaptions(_ stack: EditStack) async -> ComposedVideo? {
+        if let current = composedVideo, editStack == stack { return current }
+        if stack.isTimelineProject, let project = stack.project {
+            return try? await NativeComposer.compose(project: project)
+        }
+        return try? await NativeComposer.compose(stack)
+    }
+
+    private func captionsNoSpeechCopy() -> String {
+        if sessionStartedFromPhotos || editStack?.startedFromStillPhoto == true {
+            return UXCopy.captionsNoSpeechOnPhoto
+        }
+        return UXCopy.captionsNoSpeech
+    }
+
+    private func stillVideoFailure() -> ClientToolResult {
+        messages.append(ChatMessage(role: .system, content: UXCopy.stillVideoFailed))
+        return record(.failure("still_video_failed", on: .device), kind: .generic)
     }
 
     nonisolated static func mimeType(for url: URL) -> String {
@@ -2887,7 +2931,7 @@ final class EditorViewModel: ObservableObject {
     func availableTranscriptCues() -> [CaptionCue]? {
         guard let stack = editStack else { return nil }
         if let speechCache, speechCache.key == speechCacheKey(stack), !speechCache.cues.isEmpty { return speechCache.cues }
-        let burned = stack.captionCues
+        let burned = stack.visibleCaptionCues
         return burned.isEmpty ? nil : burned
     }
 

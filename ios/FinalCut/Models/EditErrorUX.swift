@@ -54,6 +54,8 @@ enum UXCopy {
     static let photosPermissionDenied = "Allow FinalCap to add to Photos in Settings." // export.photosDenied
     static let captionsOnDevice = "Captions"                                   // captions.done (+ " · On device")
     static let captionsNoSpeech = "No speech found to caption."               // captions.noSpeech
+    static let captionsNoSpeechOnPhoto = "This photo has no spoken audio to caption. Add a video with speech, or a soundtrack with vocals."
+    static let stillVideoFailed = "Couldn't turn this photo into a video. Try the photo again, or import a video."
     static let captionsPermission = "Turn on Speech Recognition for FinalCap in Settings to make captions." // captions.permission
     static let captionsTooLong = "This clip is too long to caption on your iPhone. Try a clip under 10 minutes."
     static let captionsRestyled = "Caption style updated"

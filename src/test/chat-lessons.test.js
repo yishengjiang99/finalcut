@@ -94,6 +94,7 @@ describe('buildSystemMessage', () => {
     expect(iosPhoto).toContain('Current media: a photo');
     expect(iosPhoto).toContain('convert it to a still video first');
     expect(iosPhoto).toContain('Do not say captions or soundtracks are unavailable for photos');
+    expect(iosPhoto).toContain('A still photo or photo slideshow has no spoken audio');
     expect(iosPhoto).not.toContain('do not exist for a photo');
 
     const webCtx = mediaContextText({ type: 'image' });
@@ -101,6 +102,7 @@ describe('buildSystemMessage', () => {
     expect(webCtx).not.toContain('still video');
     const iosCtx = mediaContextText({ type: 'image' }, { stillVideoFromPhotos: true });
     expect(iosCtx).toContain('turns the photo into a still video');
+    expect(iosCtx).toContain('A still photo has no spoken audio');
     expect(iosCtx).not.toContain('only frame edits apply (no trim');
 
     expect(systemPrompt).toContain('only use frame edits:');

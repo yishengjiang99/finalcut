@@ -292,4 +292,42 @@ final class OnDeviceCaptionsTests: XCTestCase {
         XCTAssertEqual(project.captions.map(\.text), ["two"])
         XCTAssertEqual(project.captionStyle?.placement, .top)
     }
+
+    func testTimelineProjectCaptionsDrivePreviewAndUndo() throws {
+        let clip = try XCTUnwrap(Bundle.main.url(forResource: "finalcap-test-video", withExtension: "mp4"))
+        var stack = EditStack(base: clip, baseCanvas: NativeCanvas(width: 1280, height: 720, duration: 6, isPhoto: false, hasAudio: true))
+        var project = stack.makeProject(name: "Captions")
+        stack.project = project
+        stack.projectMirror = nil
+        XCTAssertTrue(stack.isTimelineProject)
+        XCTAssertFalse(stack.hasVisibleCaptions)
+
+        let cues = [CaptionCue(start: 0.2, end: 1.2, text: "Hello world.")]
+        stack.push(EditEntry(tool: "generate_captions", op: .captions(CaptionBurn(cues: cues))))
+        stack.commitProjectCaptions(cues: cues, style: .standard)
+        XCTAssertEqual(stack.project?.projectCaptions().map(\.text), ["Hello world."])
+        XCTAssertEqual(stack.visibleCaptionCues.map(\.text), ["Hello world."])
+        XCTAssertTrue(stack.hasVisibleCaptions)
+
+        XCTAssertTrue(stack.undo())
+        XCTAssertTrue(stack.project?.projectCaptions().isEmpty ?? false)
+        XCTAssertFalse(stack.hasVisibleCaptions)
+    }
+
+    @MainActor
+    func testGenerateCaptionsBurnsOntoATimelineProject() async throws {
+        let model = EditorViewModel()
+        model.localVideoURL = try XCTUnwrap(Bundle.main.url(forResource: "finalcap-test-video", withExtension: "mp4"))
+        model.captioner = StubCaptioner(words: words)
+        let ensured = await model.ensureTimelineProject()
+        let project = try XCTUnwrap(ensured)
+        let clipID = try XCTUnwrap(project.videoClips.first?.id)
+        _ = await model.performTimelineCommand(.trimVideoClip(clipID: clipID, sourceStart: 0, sourceEnd: 5))
+        XCTAssertTrue(try XCTUnwrap(model.editStack).isTimelineProject)
+
+        let result = await model.executeToolCall(ClientToolCall(id: "cap-tl", name: "generate_captions", arguments: [:]))
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(model.editStack?.project?.projectCaptions().map(\.text), ["Hello world.", "Second line"])
+        XCTAssertTrue(model.editStack?.hasVisibleCaptions ?? false)
+    }
 }

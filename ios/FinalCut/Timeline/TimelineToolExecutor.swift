@@ -981,11 +981,11 @@ extension EditorViewModel {
             trackID: trackID, assetID: assetID, timelineStart: 0,
             sourceStart: startOffset, sourceDuration: length, gain: 1, loop: false, repeatUntil: nil)) != nil else { return false }
         if let updated = timelineProject {
-            for clip in updated.videoClips where clip.originalAudioEnabled || originalVolume <= 0 {
+            for clip in updated.videoClips {
+                let mix = SoundtrackMix.originalAudio(
+                    enabled: clip.originalAudioEnabled, gain: clip.audioGain, originalVolume: originalVolume)
                 _ = await performTimelineCommand(.setVideoClipOriginalAudio(
-                    clipID: clip.id,
-                    enabled: originalVolume > 0,
-                    gain: originalVolume > 0 ? clip.audioGain * originalVolume : nil))
+                    clipID: clip.id, enabled: mix.enabled, gain: mix.gain))
             }
         }
         return true
@@ -1180,5 +1180,17 @@ extension EditorViewModel {
             duration: first?.sourceDuration.seconds ?? project.durationSeconds,
             isPhoto: false,
             hasAudio: asset?.hasAudio ?? false)
+    }
+}
+
+/// How a soundtrack mix should treat each clip's original camera audio.
+enum SoundtrackMix {
+    /// `originalVolume` 0 replaces the original. A positive volume keeps (or
+    /// restores) the original at `gain * originalVolume`, even if the user had
+    /// muted the camera audio before adding the song.
+    static func originalAudio(enabled: Bool, gain: Double, originalVolume: Double) -> (enabled: Bool, gain: Double?) {
+        guard originalVolume > 0 else { return (false, nil) }
+        let base = enabled ? gain : 1
+        return (true, base * originalVolume)
     }
 }
