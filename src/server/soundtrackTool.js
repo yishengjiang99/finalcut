@@ -22,7 +22,10 @@ export const SOUNDTRACK_GUIDANCE =
   'or names the "GBK composer" or "the composer" — call add_soundtrack. GBK is the music service behind add_soundtrack: it composes an original track on the server and the client mixes it into the video. ' +
   'add_soundtrack is the only way to make music here. FFmpeg and run_filter_graph cannot compose music, so never research music generation with run_filter_graph discover, ' +
   'and never refuse a music request because FFmpeg lacks composition or synthesis filters — that says nothing about add_soundtrack. ' +
-  'If an earlier reply in this conversation said generating music is not possible, that was wrong: call add_soundtrack now.';
+  'If an earlier reply in this conversation said generating music is not possible, that was wrong: call add_soundtrack now. ' +
+  'If add_soundtrack fails, tell the user in plain language that the soundtrack could not be added and offer to try again. ' +
+  'Never repeat internal error text (revision numbers, expectedRevision, STALE_REVISION, JSON error blobs, or raw service codes). ' +
+  'Never tell the user to reload the editor, refresh the page, or reopen the tab to fix a soundtrack failure — that can lose unsaved work. Ask them to try adding the soundtrack again instead.';
 
 /**
  * Context line for the continuation of a turn the deterministic soundtrack

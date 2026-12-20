@@ -127,6 +127,7 @@ function mockGbkStateful(handlers = {}) {
   const errorResult = (code, message) => ({ isError: true, content: [{ type: 'text', text: JSON.stringify({ ok: false, error: { code, message } }) }] });
   const defaults = {
     gbk_create_composition: () => tool({ compositionId: 'c1', revision: 1, bars: 8 }),
+    gbk_get_composition: () => tool({ compositionId: 'c1', revision: 2 }),
     gbk_edit_composition: () => tool({ compositionId: 'c1', revision: 2 }),
     gbk_render_composition: () => tool({ jobId: 'j1', status: 'completed' }),
     gbk_get_render_status: () => tool({ jobId: 'j1', status: 'completed' }),
@@ -152,13 +153,14 @@ describe('GBK handshake retries (issue #187 item 3)', () => {
   it('re-reads and retries once when edit hits STALE_REVISION', async () => {
     const m = mockGbkStateful({
       gbk_create_composition: (n, _args, { tool }) => tool({ compositionId: 'c1', revision: n === 1 ? 1 : 2, bars: 8 }),
+      gbk_get_composition: (_n, _args, { tool }) => tool({ compositionId: 'c1', revision: 2 }),
       gbk_edit_composition: (n, _args, { tool, errorResult }) => (n === 1
         ? errorResult('STALE_REVISION', 'expectedRevision 1 does not match current revision 2; re-read the composition and retry')
         : tool({ compositionId: 'c1', revision: 3 })),
     });
     const out = await generateSoundtrack(req(), deps(m));
     expect(Buffer.from(out.bytes)).toEqual(Buffer.from(WAV));
-    expect(m.counts.gbk_create_composition).toBe(2); // the idempotent re-read
+    expect(m.counts.gbk_get_composition).toBe(1); // re-read the latest composition revision
     expect(m.counts.gbk_edit_composition).toBe(2);
     const edits = m.calls.filter(c => c.name === 'gbk_edit_composition');
     expect(edits[0].args.expectedRevision).toBe(1);
@@ -190,7 +192,10 @@ describe('GBK handshake retries (issue #187 item 3)', () => {
     let t = 0;
     const m = mockGbkStateful({ gbk_get_artifacts: (_n, _args, { tool }) => tool({ latest: {} }) });
     await expect(generateSoundtrack(req(), { ...deps(m), now: () => (t += 5000) }))
-      .rejects.toMatchObject({ code: 'soundtrack_failed', message: 'Music render produced no audio' });
+      .rejects.toMatchObject({
+        code: 'soundtrack_failed',
+        message: 'The music service finished without producing a soundtrack. Please try again.',
+      });
     expect(m.counts.gbk_get_artifacts).toBeGreaterThan(1);
   });
 
