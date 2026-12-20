@@ -46,6 +46,8 @@ import {
   exportProjectManifest,
   importProjectManifest,
   persistTickAction,
+  shouldApplyRestore,
+  clipsMissingBytes,
 } from './projectPersistence.js';
 import './App.css';
 
@@ -282,6 +284,8 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const lastToolRef = useRef(null);
   const [persistReady, setPersistReady] = useState(false);
   const persistSaverRef = useRef(null);
+  const persistNoticeRef = useRef(null); // last surfaced save-degradation state (#234)
+  const hadMediaRef = useRef(false); // this session held playable media at some point (#234)
   const projectCreatedAtRef = useRef(null);
   const projectImportRef = useRef(null);
   const restoreTriedRef = useRef(new Set());
@@ -409,12 +413,17 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     if (chatWindowRef.current) {
       chatWindowRef.current.scrollTop = chatWindowRef.current.scrollHeight;
     }
-    // Keep the preview and the top-bar Export button in view. The editor used
-    // to scroll itself to the bottom on mobile; with a centered preview that
-    // hid Export and clipped the picture.
+  }, [messages, isCallingAPI]);
+
+  // Keep the preview and the top-bar Export button in view when the editor
+  // is entered. This must not run on every message/call update: forcing the
+  // page to the top yanked users away from the chat whenever a message
+  // landed or a call started/stopped (#234 item 4).
+  useEffect(() => {
+    if (showLanding || view !== 'editor') return;
     const root = document.querySelector('.fc.editor');
     if (root) root.scrollTop = 0;
-  }, [messages, isCallingAPI]);
+  }, [showLanding, view]);
 
   useEffect(() => {
     setSampleModeEnabled(isSampleMode);
@@ -1001,7 +1010,14 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       try {
         const record = await loadProject();
         if (cancelled) return;
-        if (record?.clips?.length) restoreProjectRecord(record);
+        // If the user already uploaded a clip or started a conversation
+        // while the record was loading, the late restore must not replace
+        // their fresh work (#234 item 3).
+        const userStarted = !shouldApplyRestore({
+          sessionMediaCount: mediaBytesRef.current.size,
+          sessionExtraMessages: Math.max(0, messagesRef.current.length - 2),
+        });
+        if (!userStarted && record?.clips?.length) restoreProjectRecord(record);
       } catch { /* a broken save never blocks the editor */ }
       if (!cancelled) setPersistReady(true);
     })();
@@ -1013,19 +1029,41 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   useEffect(() => {
     if (!persistSaverRef.current) {
       persistSaverRef.current = createDebouncedSaver({
-        save: (project) => saveProject(project),
+        save: async (project) => {
+          const result = await saveProject(project);
+          // The autosave result used to be dropped on the floor: a quota
+          // fallback saved a metadata-only ghost project and nobody was
+          // ever told (#234 item 1). Surface degraded/failed saves once
+          // per transition into the bad state.
+          if (result?.metadataOnly) {
+            if (!persistNoticeRef.current) {
+              persistNoticeRef.current = 'quota';
+              toast('Browser storage is full — your project was saved without its video files. Export a project file to keep a complete copy.', 6000);
+            }
+          } else if (result && !result.ok) {
+            if (!persistNoticeRef.current) {
+              persistNoticeRef.current = 'failed';
+              toast('Your project could not be saved in this browser. Export a project file to keep your work.', 6000);
+            }
+          } else {
+            persistNoticeRef.current = null;
+          }
+          return result;
+        },
       });
     }
     return () => { persistSaverRef.current?.flush(); };
   }, []);
 
   useEffect(() => {
+    if (media.length > 0) hadMediaRef.current = true;
     const action = persistTickAction({
       showLanding,
       persistReady,
       startWithSample,
       isSampleMode,
       mediaCount: media.length,
+      hadMedia: hadMediaRef.current,
     });
     if (action === 'wait' || action === 'skip') return undefined;
     if (action === 'clear') {
@@ -1402,12 +1440,17 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       bytesById.set(clip.id, bytes);
       mediaBytesRef.current.set(clip.id, bytes);
     }
+    const missingMediaIds = new Set(clipsMissingBytes(record));
     const restoredMessages = (record.messages || []).map((msg) => {
       const bytes = bytesById.get(msg.id);
       const mimeType = msg.mimeType || 'video/mp4';
       const videoUrl = msg.hasMedia && bytes
         ? URL.createObjectURL(new Blob([bytes], { type: mimeType }))
         : null;
+      // A clip whose bytes were never saved (metadata-only record) must not
+      // come back as a playable-but-dead clip — the "ghost project" of
+      // #234 item 1. Keep the message as history, marked media-removed.
+      const mediaMissing = Boolean(msg.hasMedia) && missingMediaIds.has(msg.id);
       return {
         role: msg.role || 'assistant',
         content: msg.content || '',
@@ -1419,7 +1462,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         excludeFromAPI: msg.excludeFromAPI !== false,
         apiContent: msg.apiContent,
         parentId: msg.parentId ?? null,
-        mediaRemoved: Boolean(msg.mediaRemoved),
+        mediaRemoved: Boolean(msg.mediaRemoved) || mediaMissing,
       };
     });
     const maxId = restoredMessages.reduce((max, msg) => Math.max(max, Number(msg.id) || 0), 0);
@@ -1442,6 +1485,9 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     setSoundtrackResetKey((key) => key + 1);
     setSoundtrackBusy(false);
     soundtrackBusyRef.current = false;
+    if (missingMediaIds.size > 0) {
+      toast(`Restored your project, but ${missingMediaIds.size} clip${missingMediaIds.size === 1 ? '' : 's'} could not be restored — the files were not saved because browser storage was full. Your chat history is kept; re-upload the clips to keep editing.`, 7000);
+    }
     return true;
   };
 
@@ -1494,7 +1540,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         toast('That project file has no clips');
         return;
       }
-      await saveProject(record);
+      const importSave = await saveProject(record);
+      if (importSave?.metadataOnly) {
+        toast('Browser storage is full — the imported project was saved without its video files.', 6000);
+      }
       setBranchResetKey((key) => key + 1);
       setReframeResetKey((key) => key + 1);
       setReframeSafeAreas(false);

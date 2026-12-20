@@ -53,11 +53,37 @@ export function persistTickAction({
   startWithSample = false,
   isSampleMode = false,
   mediaCount = 0,
+  hadMedia = true,
 } = {}) {
   if (showLanding || !persistReady) return 'wait';
   if (!shouldAutosaveSession({ startWithSample, isSampleMode })) return 'skip';
-  if (!mediaCount) return 'clear';
+  // 'clear' is for a project the user emptied after it had media. If this
+  // session never had playable media (e.g. a metadata-only restore whose
+  // clips have no bytes), clearing would silently delete the saved record —
+  // chat history included — on first load (#234 item 1).
+  if (!mediaCount) return hadMedia ? 'clear' : 'skip';
   return 'save';
+}
+
+/**
+ * A mount-time restore may only replace the editor state when the user has
+ * not already started working in this session. If they uploaded a clip (or
+ * otherwise added messages) before loadProject() resolved, the late record
+ * must not clobber their fresh work (#234 item 3).
+ */
+export function shouldApplyRestore({ sessionMediaCount = 0, sessionExtraMessages = 0 } = {}) {
+  return sessionMediaCount === 0 && sessionExtraMessages <= 0;
+}
+
+/** Ids of clips in a saved record whose media bytes are absent. */
+export function clipsMissingBytes(record) {
+  return (record?.clips || [])
+    .filter((clip) => clip.omittedBytes || !clip.bytes || clip.bytes.length === 0)
+    .map((clip) => clip.id);
+}
+
+export function isMetadataOnlyRecord(record) {
+  return Boolean(record) && (record.storage === 'metadata-only' || clipsMissingBytes(record).length > 0);
 }
 
 export function bytesToBase64(bytes) {
@@ -289,11 +315,25 @@ function metadataOnly(record) {
   };
 }
 
+// Save and clear operations are serialized through one chain. Without it, a
+// save already in flight could finish after clearProject() deleted the
+// record and silently resurrect an emptied project (#234 item 2).
+let persistChain = Promise.resolve();
+function enqueuePersist(fn) {
+  const run = persistChain.then(fn, fn);
+  persistChain = run.then(() => {}, () => {});
+  return run;
+}
+
 /**
  * Save the active project. Never throws: quota failures fall back to a
  * metadata-only snapshot, then to a recorded error.
  */
-export async function saveProject(project, { indexedDB: idb = globalThis.indexedDB, storage } = {}) {
+export function saveProject(project, options = {}) {
+  return enqueuePersist(() => saveProjectNow(project, options));
+}
+
+async function saveProjectNow(project, { indexedDB: idb = globalThis.indexedDB, storage } = {}) {
   const record = project?.format === PROJECT_FORMAT ? project : serializeProject(project);
   record.savedAt = Date.now();
   try {
@@ -336,7 +376,11 @@ export async function loadProject({ indexedDB: idb = globalThis.indexedDB } = {}
   }
 }
 
-export async function clearProject({ indexedDB: idb = globalThis.indexedDB, storage } = {}) {
+export function clearProject(options = {}) {
+  return enqueuePersist(() => clearProjectNow(options));
+}
+
+async function clearProjectNow({ indexedDB: idb = globalThis.indexedDB, storage } = {}) {
   try {
     const db = await openDatabase(idb);
     try { await deleteRecord(db); } finally { try { db.close?.(); } catch { /* ignore */ } }
