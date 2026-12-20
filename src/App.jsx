@@ -26,12 +26,12 @@ import { takePendingPrompt } from './pendingPrompt.js';
 import { newBuildAvailable } from './buildInfo.js';
 import { makeShareFile, canShareFile, shareOrDownload } from './shareFile.js';
 import { subscribeTracks, tracksVersion, getTrack, restoreTrack, trackToSrt, updateTrackLines } from './captionTrack.js';
-import { planUndoLastEdit, undoFailureMessage, mediaForUndo, lastEditAfterUndo } from './editUndo.js';
+import { planUndoLastEdit, undoFailureMessage, mediaForUndo, lastEditAfterUndo, resetEditUndoState } from './editUndo.js';
 import { videoHasBurnedCaptions } from './captionLineage.js';
 import { createClientLog } from './clientLog.js';
 import { exportCaptionedVideo, EXPORT_NOTICES } from './captionExport.js';
 import { burnCaptionsWebCodecs, webCodecsAvailable } from './captionBurn.js';
-import { buildExportConfirmation, emptyExportHistory, recordExportAttempt, EXPORT_CONFIRM_TOAST_MS } from './exportConfirmation.js';
+import { buildExportConfirmation, emptyExportHistory, recordExportAttempt, replaceTrackedBlobUrl, EXPORT_CONFIRM_TOAST_MS } from './exportConfirmation.js';
 import { nameEditResult, nameFromRawText } from './clipNaming.js';
 import {
   serializeProject,
@@ -41,6 +41,7 @@ import {
   createDebouncedSaver,
   exportProjectManifest,
   importProjectManifest,
+  persistTickAction,
 } from './projectPersistence.js';
 import './App.css';
 
@@ -144,17 +145,27 @@ function MediaThumb({ item, onMeta }) {
   );
 }
 
-function ClipRow({ item, active, disabled, onSelect }) {
+function ClipRow({ item, active, disabled, onSelect, onRemove }) {
   const [meta, setMeta] = useState(null);
   const detail = item.isAudio ? 'audio' : (meta?.width ? `${meta.width}×${meta.height}` : 'video');
   return (
-    <button type="button" className={`clip${active ? ' active' : ''}`} disabled={disabled} onClick={onSelect} title={active ? 'Edits apply to this clip' : 'Edit this clip'}>
-      <MediaThumb item={item} onMeta={setMeta} />
-      <div className="meta">
-        <div className="name">{item.label}</div>
-        <div className="sub">{detail} · {item.kind}</div>
-      </div>
-    </button>
+    <div className={`clip-row${active ? ' active' : ''}`}>
+      <button type="button" className={`clip${active ? ' active' : ''}`} disabled={disabled} onClick={onSelect} title={active ? 'Edits apply to this clip' : 'Edit this clip'}>
+        <MediaThumb item={item} onMeta={setMeta} />
+        <div className="meta">
+          <div className="name">{item.label}</div>
+          <div className="sub">{detail} · {item.kind}</div>
+        </div>
+      </button>
+      <button
+        type="button"
+        className="media-x clip-remove"
+        title="Remove from edit"
+        aria-label={`Remove ${item.label} from edit`}
+        disabled={disabled}
+        onClick={(e) => { e.stopPropagation(); onRemove?.(); }}
+      >×</button>
+    </div>
   );
 }
 
@@ -252,6 +263,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const [exportSheet, setExportSheet] = useState(null); // { working, pct }: captions being added; { file, notice }: a finished export waiting for a fresh tap to share
   const [exportConfirm, setExportConfirm] = useState(null); // last completed export: toast + download affordance
   const exportHistoryRef = useRef(emptyExportHistory());
+  const exportBlobUrlRef = useRef(null);
   const exportAbortRef = useRef(null);
   const lastToolRef = useRef(null);
   const [persistReady, setPersistReady] = useState(false);
@@ -949,12 +961,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const mediaById = (id) => media.find(item => item.id === id) || null;
   const activeMedia = mediaById(activeMediaId);
 
-  // Restore a saved browser project once the editor is on screen. Sample starts skip restore.
+  // Restore a saved browser project once the editor is on screen. Sample starts skip restore
+  // and never become persist-ready, so a sample visit cannot autosave a bypass flag.
   useEffect(() => {
-    if (startWithSample) {
-      setPersistReady(true);
-      return undefined;
-    }
+    if (startWithSample) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -979,8 +989,19 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   }, []);
 
   useEffect(() => {
-    if (showLanding || !persistReady) return undefined;
-    if (!media.length) return undefined;
+    const action = persistTickAction({
+      showLanding,
+      persistReady,
+      startWithSample,
+      isSampleMode,
+      mediaCount: media.length,
+    });
+    if (action === 'wait' || action === 'skip') return undefined;
+    if (action === 'clear') {
+      persistSaverRef.current?.cancel();
+      clearProject();
+      return undefined;
+    }
     persistSaverRef.current?.schedule(serializeProject({
       messages,
       media,
@@ -996,7 +1017,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       createdAt: projectCreatedAtRef.current,
     }));
     return undefined;
-  }, [showLanding, persistReady, media, messages, activeMediaId, jobs, view]);
+  }, [showLanding, persistReady, startWithSample, isSampleMode, media, messages, activeMediaId, jobs, view]);
 
   // Starter chips, personalized: the server reorders its suggestion pills by
   // this user's recent action history (GET /api/v2/suggestions), so the
@@ -1154,6 +1175,14 @@ export default function App({ skipLanding = false, startWithSample = false } = {
 
   const captionFileBase = (item) => mediaFilename(item).replace(/\.\w+$/, '');
 
+  const trackExportBlobUrl = (url) => {
+    exportBlobUrlRef.current = replaceTrackedBlobUrl(exportBlobUrlRef.current, url);
+  };
+  const releaseExportBlobUrl = () => {
+    exportBlobUrlRef.current = replaceTrackedBlobUrl(exportBlobUrlRef.current, null);
+  };
+  useEffect(() => () => { releaseExportBlobUrl(); }, []);
+
   const confirmExport = ({ filename, bytes, size, notice, outcome, withCaptions, downloadUrl, file }) => {
     const exportIndex = (exportHistoryRef.current.count || 0) + 1;
     const confirmation = buildExportConfirmation({
@@ -1241,6 +1270,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       }
       const file = makeShareFile(result.bytes, `${base}.${result.ext}`, result.mime);
       const downloadUrl = URL.createObjectURL(file);
+      trackExportBlobUrl(downloadUrl);
       track('export', { format: result.mime, placement: result.kind === 'burned' ? 'export_captions_burned' : 'export_captions_track' }); track('export_done', { placement: result.kind === 'burned' ? 'export_captions_burned' : 'export_captions_track' });
       const outcome = await shareOrDownload(file, { download: (f) => saveBlob(f, f.name), log: (e, d) => clog.log(e, d), kind: 'export_captions' });
       if (outcome === 'needsTap') {
@@ -1277,6 +1307,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           file,
         });
       } else {
+        releaseExportBlobUrl();
         setExportSheet(null);
       }
     } catch (error) {
@@ -1376,6 +1407,8 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     await clearProject();
     mediaBytesRef.current = new Map();
     pendingResultBytesRef.current = null;
+    resetEditUndoState({ editHistoryRef, removedMediaIdsRef, lastEditRef });
+    restoreTriedRef.current = new Set();
     projectCreatedAtRef.current = Date.now();
     messageIdCounterRef.current = 1;
     setMessages([{ role: 'system', content: systemPrompt, id: -1 }, welcomeMessage]);
@@ -1383,7 +1416,9 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     setJobs([]);
     setVideoFileData(null);
     activateMedia(null);
+    releaseExportBlobUrl();
     setExportConfirm(null);
+    setExportSheet(null);
     toast('Started a new project');
   };
 
@@ -1657,7 +1692,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                   {exportSheet.downloadUrl && (
                     <a className="jbtn" href={exportSheet.downloadUrl} download={exportSheet.filename || 'export.mp4'}>Download</a>
                   )}
-                  <button className="jbtn open" onClick={() => { setExportSheet(null); }}>Close</button>
+                  <button className="jbtn open" onClick={() => {
+                    setExportSheet(null);
+                    if (!exportConfirm?.downloadUrl) releaseExportBlobUrl();
+                  }}>Close</button>
                 </div>
               </>
             )}
@@ -1704,7 +1742,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           {!exportConfirm.downloadUrl && exportConfirm.file && (
             <button type="button" className="chip-btn primary" onClick={() => saveBlob(exportConfirm.file, exportConfirm.filename)}>⬇ {exportConfirm.downloadLabel}</button>
           )}
-          <button type="button" className="chip-btn" onClick={() => setExportConfirm(null)}>Dismiss</button>
+          <button type="button" className="chip-btn" onClick={() => {
+            setExportConfirm(null);
+            if (!exportSheet?.downloadUrl) releaseExportBlobUrl();
+          }}>Dismiss</button>
         </div>
       )}
 
@@ -1714,7 +1755,14 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           <h3>Project media</h3>
           {media.length === 0 && <p className="rail-empty">No media yet. Add a video or audio file to start editing.</p>}
           {media.map(item => (
-            <ClipRow key={item.id} item={item} active={item.id === activeMediaId} disabled={isCallingAPI && item.id !== activeMediaId} onSelect={() => handleSelectMedia(item)} />
+            <ClipRow
+              key={item.id}
+              item={item}
+              active={item.id === activeMediaId}
+              disabled={isCallingAPI}
+              onSelect={() => handleSelectMedia(item)}
+              onRemove={() => removeMedia(item)}
+            />
           ))}
           <button className="add-btn" onClick={openFilePicker} disabled={isCallingAPI}>+ Add media</button>
           <div className="project-actions">
@@ -1889,6 +1937,13 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                         )}
                         <button className="chip-btn" onClick={() => { downloadFile(item.url, mediaFilename(item)); track('export', { format: String(item.mimeType || 'unknown').split(';')[0].slice(0, 64), placement: 'library' }); track('export_done', { placement: 'library' }); }}>⬇ Download</button>
                         <button className="chip-btn" onClick={() => showMessage(item.id)}>Show in chat</button>
+                        <button
+                          type="button"
+                          className="chip-btn"
+                          disabled={isCallingAPI}
+                          aria-label={`Remove ${item.label} from edit`}
+                          onClick={(e) => { e.stopPropagation(); removeMedia(item); }}
+                        >× Remove</button>
                       </div>
                     </div>
                   </div>

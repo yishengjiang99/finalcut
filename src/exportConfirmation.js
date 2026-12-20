@@ -107,3 +107,18 @@ export function recordExportAttempt(prev, confirmation) {
 export function emptyExportHistory() {
   return { count: 0, last: null, firstConfirmed: false, allConfirmed: true };
 }
+
+/** Revoke a blob: object URL if it is still live. Clip preview URLs are left alone by callers. */
+export function revokeBlobUrl(url, revoke = (value) => URL.revokeObjectURL(value)) {
+  if (!url || typeof url !== 'string' || !url.startsWith('blob:')) return;
+  try { revoke(url); } catch { /* already revoked or unsupported */ }
+}
+
+/**
+ * Track one export blob URL. Replacing or clearing it revokes the previous
+ * URL so next export / dismiss / unmount cannot leak blob: handles.
+ */
+export function replaceTrackedBlobUrl(previous, next, revoke) {
+  if (previous && previous !== next) revokeBlobUrl(previous, revoke);
+  return next && typeof next === 'string' && next.startsWith('blob:') ? next : null;
+}

@@ -218,6 +218,19 @@ body {
   line-height: 1.5;
 }
 
+.clip-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.clip-row .clip {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
 .clip {
   display: flex;
   gap: 10px;
@@ -2123,6 +2136,10 @@ body {
   backdrop-filter: blur(4px);
 }
 .media-x:disabled { opacity: .5; cursor: default; }
+.clip-row .media-x.clip-remove {
+  position: static;
+  flex-shrink: 0;
+}
 
 /* ---------- composer pinned to the visible viewport bottom (mobile / iPhone Safari) ---------- */
 @media (max-width: 760px) {
@@ -2202,6 +2219,7 @@ body {
    textarea are deliberately NOT here: people copy text from chat and type in those. */
 .vp, .vp *,
 .rc-media, .rc-media *,
+.clip-row, .clip-row *,
 .clip, .clip *,
 .thumb, .thumb *,
 .cap-overlay, .cap-overlay *,
