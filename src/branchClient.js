@@ -142,6 +142,32 @@ function isNetworkFailure(error) {
   return /network|failed to fetch|offline|load failed/i.test(message);
 }
 
+function canFallbackLocally(error) {
+  if (!error) return true;
+  if (error.code === 'offline' || error.code === 'auth') return true;
+  if (isAuthFailure(error.status)) return true;
+  if (error.status != null) return false;
+  return isNetworkFailure(error);
+}
+
+function plainBranchError(error, action) {
+  const status = Number(error?.status);
+  if (status === 429) {
+    return 'Too many branch requests right now. Wait a moment and try again. Nothing was changed.';
+  }
+  if (status >= 500) {
+    return `The server could not ${action} that branch. Try again in a moment. Nothing was changed.`;
+  }
+  if (status === 404 || error?.code === 'not_found') {
+    return 'That branch is no longer on the server. Nothing was changed.';
+  }
+  const raw = String(error?.message || '').trim();
+  if (raw && !/^edit branch request failed/i.test(raw)) {
+    return /nothing was changed/i.test(raw) ? raw : `${raw.replace(/\.*$/, '')}. Nothing was changed.`;
+  }
+  return `Could not ${action} that branch. Nothing was changed.`;
+}
+
 /**
  * @param {{
  *   fetch?: typeof fetch,
@@ -296,8 +322,27 @@ export function createBranchClient({
     }
   }
 
+  function workspaceMatchesOpenClip(clipFingerprint) {
+    if (!clipFingerprint) return true;
+    if (!workspace.baseFingerprint && workspace.branches.length === 0) return true;
+    if (workspace.baseFingerprint && workspace.baseFingerprint === clipFingerprint) return true;
+    return workspace.branches.some((row) => row.clipFingerprint && row.clipFingerprint === clipFingerprint);
+  }
+
+  function listedMediaId(previous, { mediaId, clipFingerprint, remoteClipFingerprint } = {}) {
+    if (previous?.mediaId != null) return previous.mediaId;
+    const verified = Boolean(clipFingerprint) && (
+      (previous?.clipFingerprint && previous.clipFingerprint === clipFingerprint)
+      || (remoteClipFingerprint && remoteClipFingerprint === clipFingerprint)
+    );
+    return verified ? (mediaId ?? null) : null;
+  }
+
   async function ensureMain({ bytes, mediaId = null, lastEdit = null } = {}) {
     const clipFingerprint = await fingerprintClip(bytes);
+    if (clipFingerprint && !workspaceMatchesOpenClip(clipFingerprint)) {
+      reset();
+    }
     if (!workspace.baseFingerprint && clipFingerprint) workspace.baseFingerprint = clipFingerprint;
     let main = findBranch(MAIN_BRANCH_ID);
     if (!main) {
@@ -331,6 +376,7 @@ export function createBranchClient({
     const query = workspace.baseFingerprint
       ? `?${new URLSearchParams({ baseFingerprint: workspace.baseFingerprint })}`
       : '';
+    const clipFingerprint = await fingerprintClip(bytes);
     const result = await tryApi(`/api/edit-branches${query}`);
     if (result.ok) {
       const remote = Array.isArray(result.body?.branches) ? result.body.branches : [];
@@ -339,8 +385,12 @@ export function createBranchClient({
         const previous = localById.get(row.id);
         upsert({
           ...row,
-          mediaId: previous?.mediaId ?? mediaId,
-          clipFingerprint: previous?.clipFingerprint || null,
+          mediaId: listedMediaId(previous, {
+            mediaId,
+            clipFingerprint,
+            remoteClipFingerprint: row.clipFingerprint || null,
+          }),
+          clipFingerprint: previous?.clipFingerprint || row.clipFingerprint || null,
           lastEdit: previous?.lastEdit || null,
           localOnly: false,
         });
@@ -537,13 +587,27 @@ export function createBranchClient({
       throw error;
     }
     if (!target.localOnly && target.id !== MAIN_BRANCH_ID) {
-      const remote = await tryApi(`/api/edit-branches/${encodeURIComponent(target.id)}/rename`, {
-        method: 'POST',
-        body: { name: nextName },
-      });
-      if (remote.ok && remote.body?.branch) {
-        upsert({ ...target, ...remote.body.branch, name: nextName });
-        return { ok: true, branch: publicBranch(findBranch(target.id)), workspace: snapshot() };
+      try {
+        const body = await api(`/api/edit-branches/${encodeURIComponent(target.id)}/rename`, {
+          method: 'POST',
+          body: { name: nextName },
+        });
+        if (body?.branch) {
+          upsert({ ...target, ...body.branch, name: nextName });
+          return { ok: true, branch: publicBranch(findBranch(target.id)), workspace: snapshot() };
+        }
+      } catch (error) {
+        if (!canFallbackLocally(error)) {
+          return {
+            ok: false,
+            code: error?.code || 'request_failed',
+            error: plainBranchError(error, 'rename'),
+            workspace: snapshot(),
+          };
+        }
+        if (error?.code === 'auth' || isAuthFailure(error?.status)) workspace.authBlocked = true;
+        if (error?.code === 'offline' || isNetworkFailure(error)) workspace.offline = true;
+        persist();
       }
     }
     upsert({ ...target, name: nextName, updatedAt: nowIso() });
@@ -562,11 +626,23 @@ export function createBranchClient({
       return { ok: false, code: 'main_branch', error: 'The Main branch stays with the project.', workspace: snapshot() };
     }
     if (!target.localOnly) {
-      const remote = await tryApi(`/api/edit-branches/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
-      if (!remote.ok && remote.error?.code === 'not_found') {
-        // Already gone on the server; still drop it locally.
-      } else if (!remote.ok && remote.error?.code !== 'offline' && remote.error?.code !== 'auth' && remote.error?.code !== 'request_failed') {
-        return { ok: false, code: remote.error?.code || 'request_failed', error: remote.error?.message, workspace: snapshot() };
+      try {
+        await api(`/api/edit-branches/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
+      } catch (error) {
+        if (error?.code === 'not_found' || error?.status === 404) {
+          // Already gone on the server; still drop it locally.
+        } else if (!canFallbackLocally(error)) {
+          return {
+            ok: false,
+            code: error?.code || 'request_failed',
+            error: plainBranchError(error, 'delete'),
+            workspace: snapshot(),
+          };
+        } else {
+          if (error?.code === 'auth' || isAuthFailure(error?.status)) workspace.authBlocked = true;
+          if (error?.code === 'offline' || isNetworkFailure(error)) workspace.offline = true;
+          persist();
+        }
       }
     }
     workspace.branches = workspace.branches.filter((row) => row.id !== target.id);

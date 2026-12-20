@@ -214,8 +214,14 @@ export default function BranchBar({
       name: renameValue,
     });
     refresh(result.workspace);
-    setRenameOpen(false);
     setCompareText('');
+    if (!result.ok) {
+      const message = result.error || 'Could not rename that branch. Nothing was changed.';
+      setErrorText(message);
+      notice(message);
+      return;
+    }
+    setRenameOpen(false);
     notice(`Renamed to “${result.branch.name}”`);
   });
 

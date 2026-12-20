@@ -1447,6 +1447,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         return;
       }
       await saveProject(record);
+      setBranchResetKey((key) => key + 1);
       toast('Project restored from file');
     } catch (error) {
       toast('Could not import that project: ' + error.message);
