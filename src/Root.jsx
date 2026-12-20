@@ -10,7 +10,7 @@ import { track, trackOnce, landingProps, captureAttribution } from './telemetry.
 
 captureAttribution(); // ad click ids / utm_* from the landing URL -> first-party storage
 import { readDeepLink, storePendingPrompt } from './pendingPrompt.js';
-import { hasSavedProjectFlag } from './projectPersistence.js';
+import { hasSavedProjectFlag, shouldReopenSavedProject } from './projectPersistence.js';
 import './App.css';
 
 const loadEditor = () => import('./App.jsx');
@@ -84,14 +84,6 @@ export default function Root() {
 
   useEffect(() => { trackOnce('landing_view', landingProps()); }, []);
 
-  // A saved browser project survives refresh: reopen the editor instead of the landing page.
-  useEffect(() => {
-    if (hasSavedProjectFlag()) {
-      prefetchEditor();
-      setMode(m => m || 'editor');
-    }
-  }, []);
-
   // Runs after landing_view so the visit keeps its utm/ref props. The prompt waits in sessionStorage
   // until the editor opens (after sign-in for start=signin; right away for start=sample).
   useEffect(() => {
@@ -133,7 +125,19 @@ export default function Root() {
             track('signup', { method: 'google' });
           }
         } catch { /* storage blocked */ }
-        if (data.user && data.user.hasSubscription && !ignore) setMode(m => m || 'editor');
+        if (data.user && data.user.hasSubscription && !ignore) {
+          // A saved browser project may reopen the editor only after this
+          // subscription check succeeds. The saved-project flag alone never
+          // skips auth.
+          if (shouldReopenSavedProject({
+            hasSavedProject: hasSavedProjectFlag(),
+            authenticated: Boolean(data.authenticated),
+            hasSubscription: Boolean(data.user.hasSubscription),
+          })) {
+            prefetchEditor();
+          }
+          setMode(m => m || 'editor');
+        }
       } catch (error) {
         console.error('Error checking auth status:', error);
       }

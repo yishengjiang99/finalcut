@@ -66,6 +66,17 @@ export function mediaForUndo({ rendered = [], history = [], lastEdit = null, rem
   return [...byId.values()];
 }
 
+/** Drop undo maps so a new project cannot inherit the previous project's history. */
+export function resetEditUndoState({
+  editHistoryRef = null,
+  removedMediaIdsRef = null,
+  lastEditRef = null,
+} = {}) {
+  if (editHistoryRef) editHistoryRef.current = new Map();
+  if (removedMediaIdsRef) removedMediaIdsRef.current = new Set();
+  if (lastEditRef) lastEditRef.current = null;
+}
+
 /** After undoing onto `restoreId`, the next undo should target that clip's own parent. */
 export function lastEditAfterUndo(media, restoreId) {
   const list = Array.isArray(media) ? media : [];

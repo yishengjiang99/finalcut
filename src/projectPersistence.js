@@ -26,6 +26,40 @@ export function hasSavedProjectFlag(storage = globalThis.localStorage) {
   try { return storage?.getItem(PROJECT_SAVED_FLAG) === '1'; } catch { return false; }
 }
 
+/**
+ * A saved-project flag may reopen the editor only after the visitor is an
+ * authenticated subscriber. The flag alone is never enough.
+ */
+export function shouldReopenSavedProject({
+  hasSavedProject = false,
+  authenticated = false,
+  hasSubscription = false,
+} = {}) {
+  return Boolean(hasSavedProject && authenticated && hasSubscription);
+}
+
+/** Sample sessions are ephemeral: they must not restore or autosave a project. */
+export function shouldAutosaveSession({ startWithSample = false, isSampleMode = false } = {}) {
+  return !startWithSample && !isSampleMode;
+}
+
+/**
+ * Decide what the editor persist effect should do on this tick.
+ * `clear` means the project was emptied after restore and IndexedDB must go.
+ */
+export function persistTickAction({
+  showLanding = false,
+  persistReady = false,
+  startWithSample = false,
+  isSampleMode = false,
+  mediaCount = 0,
+} = {}) {
+  if (showLanding || !persistReady) return 'wait';
+  if (!shouldAutosaveSession({ startWithSample, isSampleMode })) return 'skip';
+  if (!mediaCount) return 'clear';
+  return 'save';
+}
+
 export function bytesToBase64(bytes) {
   if (!bytes) return '';
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
