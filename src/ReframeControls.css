@@ -1,6 +1,6 @@
 .reframe-controls {
   flex-shrink: 0;
-  padding: 8px 16px 10px;
+  padding: 6px 16px 8px;
   border-bottom: 1px solid var(--line-soft);
   background: var(--bg-2);
 }
