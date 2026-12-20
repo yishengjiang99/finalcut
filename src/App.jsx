@@ -247,6 +247,8 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const [authError, setAuthError] = useState(null); // Track authentication errors
   const [sessionExpired, setSessionExpired] = useState(false); // Set when the server rejects the login session
   const [isCallingAPI, setIsCallingAPI] = useState(false); // Track API call state
+  const [skillsBusy, setSkillsBusy] = useState(false); // Skills / Director panel work in flight
+  const skillsBusyRef = useRef(false);
   const videoRef = useRef(null);
   const messageRef = useRef(null);
 
@@ -863,7 +865,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const handleSend = async (textOverride = null) => {
     const hasStringOverride = typeof textOverride === 'string';
     const text = (hasStringOverride ? textOverride : chatInput).trim();
-    if (!text || isCallingAPI) return;
+    if (!text || isCallingAPI || skillsBusyRef.current) return;
     if (!hasStringOverride) setChatInput('');
     // Dismiss the on-screen keyboard after sending (the box shrinks back to one row via chatInput).
     textareaRef.current?.blur();
@@ -907,8 +909,14 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   // Voice: run a spoken request through the same chat/edit flow, then return the reply to speak.
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const busyRef = useRef(isCallingAPI);
-  busyRef.current = isCallingAPI;
+  const editorBusy = isCallingAPI || skillsBusy;
+  const busyRef = useRef(editorBusy);
+  busyRef.current = editorBusy;
+  const handleSkillsBusyChange = (busy) => {
+    const next = Boolean(busy);
+    skillsBusyRef.current = next;
+    setSkillsBusy(next);
+  };
   const runVoicePrompt = async (text) => {
     if (!text.trim()) return 'I did not catch an instruction.';
     if (busyRef.current) return summarize('busy');
@@ -1045,7 +1053,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
 
   // Make a clip the target of the next edit.
   const selectMedia = async (item) => {
-    if (!item || isCallingAPI) return false;
+    if (!item || isCallingAPI || skillsBusyRef.current) return false;
     try {
       let bytes = mediaBytesRef.current.get(item.id);
       if (!bytes) {
@@ -1121,7 +1129,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   };
 
   const removeMedia = (item) => {
-    if (isCallingAPI) return;
+    if (isCallingAPI || skillsBusyRef.current) return;
     setMessages(prev => prev.map(msg => msg.id === item.id ? { ...msg, mediaRemoved: true } : msg));
     setUploadedVideos(prev => prev.filter(video => video.id !== item.id));
     mediaBytesRef.current.delete(item.id);
@@ -1142,7 +1150,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   // never goes stale; it only calls the same handlers the buttons use.
   const agentBridgeRef = useRef(null);
   agentBridgeRef.current = {
-    busy: () => isCallingAPI,
+    busy: () => isCallingAPI || skillsBusyRef.current,
     messages: () => messagesRef.current
       .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
       .map(m => ({ id: m.id, role: m.role, text: m.content })),
@@ -1590,13 +1598,13 @@ export default function App({ skipLanding = false, startWithSample = false } = {
             <div className="rc-overlay">
               {isActive
                 ? <span className="rc-badge">Editing this</span>
-                : <button type="button" className="rc-badge rc-edit" disabled={isCallingAPI} onClick={() => handleSelectMedia(item)}>✎ Edit</button>}
+                : <button type="button" className="rc-badge rc-edit" disabled={editorBusy} onClick={() => handleSelectMedia(item)}>✎ Edit</button>}
               <button
                 type="button"
                 className="media-x"
                 title="Remove from edit"
                 aria-label={`Remove ${item.label} from edit`}
-                disabled={isCallingAPI}
+                disabled={editorBusy}
                 onClick={(e) => { e.stopPropagation(); removeMedia(item); }}
               >×</button>
             </div>
@@ -1609,10 +1617,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           </div>
           <div className="rc-actions">
             {!isActive && (
-              <button className="chip-btn primary" disabled={isCallingAPI} onClick={() => handleSelectMedia(item)}>✎ Edit this</button>
+              <button className="chip-btn primary" disabled={editorBusy} onClick={() => handleSelectMedia(item)}>✎ Edit this</button>
             )}
             {parent && (
-              <button className="chip-btn" disabled={isCallingAPI} onClick={() => handleUndo(item)}>↩ Undo</button>
+              <button className="chip-btn" disabled={editorBusy} onClick={() => handleUndo(item)}>↩ Undo</button>
             )}
             {parent && (
               <button className={`chip-btn${comparing ? ' on' : ''}`} onClick={() => toggleCompare(item.id)}>⇄ Compare</button>
@@ -1764,14 +1772,14 @@ export default function App({ skipLanding = false, startWithSample = false } = {
               key={item.id}
               item={item}
               active={item.id === activeMediaId}
-              disabled={isCallingAPI}
+              disabled={editorBusy}
               onSelect={() => handleSelectMedia(item)}
               onRemove={() => removeMedia(item)}
             />
           ))}
-          <button className="add-btn" onClick={openFilePicker} disabled={isCallingAPI}>+ Add media</button>
+          <button className="add-btn" onClick={openFilePicker} disabled={editorBusy}>+ Add media</button>
           <div className="project-actions">
-            <button type="button" className="chip-btn" onClick={handleNewProject} disabled={isCallingAPI}>New Project / Clear Saved</button>
+            <button type="button" className="chip-btn" onClick={handleNewProject} disabled={editorBusy}>New Project / Clear Saved</button>
             <button type="button" className="chip-btn" onClick={handleExportProjectFile} disabled={!media.length}>Export project</button>
             <button type="button" className="chip-btn" onClick={() => projectImportRef.current?.click()}>Import project</button>
           </div>
@@ -1819,7 +1827,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           {view === 'editor' && (
             <BranchBar
               clipLoaded={Boolean(activeMedia && videoFileData)}
-              disabled={isCallingAPI}
+              disabled={editorBusy}
               resetKey={branchResetKey}
               authKey={isSampleMode ? (sampleAccessToken || 'pending') : 'session'}
               headers={() => (isSampleMode && !sampleAccessToken
@@ -1849,7 +1857,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                     {msg.content && <div className="bubble">{msg.content}</div>}
                     {msg.retryText && (
                       <div className="rc-actions">
-                        <button className="chip-btn primary" disabled={isCallingAPI} onClick={() => handleSend(msg.retryText)}>↻ Retry</button>
+                        <button className="chip-btn primary" disabled={editorBusy} onClick={() => handleSend(msg.retryText)}>↻ Retry</button>
                       </div>
                     )}
                     {msg.videoUrl && renderAttachment(msg)}
@@ -1899,7 +1907,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                 return (
                   <CaptionCueEditor
                     lines={capTrack.lines}
-                    disabled={isCallingAPI}
+                    disabled={editorBusy}
                     hasTranslation={Boolean(
                       capTrack.targetLanguage && capTrack.language && capTrack.targetLanguage !== capTrack.language
                     )}
@@ -1938,7 +1946,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
               bytes={videoFileData}
               mimeType={activeMedia?.mimeType || fileMimeType}
               label={activeMedia?.label}
-              disabled={isCallingAPI}
+              disabled={editorBusy}
               setVideoFileData={setWorkingVideoFileData}
               addMessage={addMessage}
             />
@@ -1949,10 +1957,12 @@ export default function App({ skipLanding = false, startWithSample = false } = {
               bytes={videoFileData}
               mimeType={activeMedia?.mimeType || fileMimeType}
               label={activeMedia?.label}
-              disabled={isCallingAPI}
+              disabled={editorBusy}
               setVideoFileData={setWorkingVideoFileData}
               addMessage={addMessage}
               project={project}
+              media={media}
+              onBusyChange={handleSkillsBusyChange}
             />
           )}
 
@@ -1975,14 +1985,14 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                       <div className="rc-sub">{item.isAudio ? 'audio' : 'video'} · {item.kind}</div>
                       <div className="rc-actions">
                         {item.id !== activeMediaId && (
-                          <button className="chip-btn primary" disabled={isCallingAPI} onClick={() => handleSelectMedia(item)}>✎ Edit this</button>
+                          <button className="chip-btn primary" disabled={editorBusy} onClick={() => handleSelectMedia(item)}>✎ Edit this</button>
                         )}
                         <button className="chip-btn" onClick={() => { downloadFile(item.url, mediaFilename(item)); track('export', { format: String(item.mimeType || 'unknown').split(';')[0].slice(0, 64), placement: 'library' }); track('export_done', { placement: 'library' }); }}>⬇ Download</button>
                         <button className="chip-btn" onClick={() => showMessage(item.id)}>Show in chat</button>
                         <button
                           type="button"
                           className="chip-btn"
-                          disabled={isCallingAPI}
+                          disabled={editorBusy}
                           aria-label={`Remove ${item.label} from edit`}
                           onClick={(e) => { e.stopPropagation(); removeMedia(item); }}
                         >× Remove</button>
@@ -2019,7 +2029,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                   hidden
                 />
                 <input ref={projectImportRef} type="file" accept="application/json,.json" hidden onChange={handleImportProjectFile} />
-                <button className="icon-btn attach-btn" title="Attach video, photo or audio" disabled={isCallingAPI} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); openFilePicker(); }}>📎</button>
+                <button className="icon-btn attach-btn" title="Attach video, photo or audio" disabled={editorBusy} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); openFilePicker(); }}>📎</button>
                 <textarea
                   ref={textareaRef}
                   rows={1}
@@ -2037,11 +2047,11 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                   aria-label="Message input"
                 />
                 {activeMedia && !activeMedia.isAudio && !activeMedia.mimeType?.startsWith('image/') && (
-                  <button className="icon-btn soundtrack-btn" title="Add soundtrack" aria-label="Add soundtrack" disabled={isCallingAPI} onMouseDown={(e) => e.preventDefault()}
+                  <button className="icon-btn soundtrack-btn" title="Add soundtrack" aria-label="Add soundtrack" disabled={editorBusy} onMouseDown={(e) => e.preventDefault()}
                     onClick={(e) => { e.stopPropagation(); handleSampleClick(soundtrackPrompt(previewElsRef.current.get(activeMediaIdRef.current)?.duration)); }}>🎵</button>
                 )}
                 <VoiceButton runPrompt={runVoicePrompt} disabled={false} onNotice={toast} />
-                <button className="send-btn" title={isCallingAPI ? 'Stop' : 'Send'} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); isCallingAPI ? cancelRunning() : handleSend(); }} disabled={!isCallingAPI && !chatInput.trim()}>
+                <button className="send-btn" title={isCallingAPI ? 'Stop' : 'Send'} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); isCallingAPI ? cancelRunning() : handleSend(); }} disabled={!isCallingAPI && (!chatInput.trim() || skillsBusy)}>
                   {isCallingAPI ? '■' : '↑'}
                 </button>
               </div>

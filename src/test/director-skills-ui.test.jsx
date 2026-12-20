@@ -2,7 +2,10 @@
 // Director Mode storyboard preview + Apply commit, and plain-English errors.
 // Pure/mocked — this file never shells out to ffmpeg via child_process.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import { buildMediaIndex } from '../server/mediaIndex.js';
 import { clearApprovedProposals } from '../directorModeClient.js';
 import {
@@ -10,9 +13,12 @@ import {
   buildDirectorProposalFromPrompt,
   createSkillsDirectorClient,
   defaultSkillInput,
+  findProjectMusic,
   formatSkillResult,
   friendlySkillsError,
   normalizeSkill,
+  SKILL_BLOCK_REASONS,
+  skillRunReadiness,
 } from '../skillsDirectorClient.js';
 
 vi.mock('../toolFunctions.js', () => ({
@@ -26,6 +32,9 @@ vi.mock('../toolFunctions.js', () => ({
 
 import DirectorSkillsPanel from '../DirectorSkillsPanel.jsx';
 import { ensureClipTranscript, loadClipMediaIndex, toolFunctions } from '../toolFunctions.js';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const readSrc = (name) => readFileSync(path.join(ROOT, '..', name), 'utf8');
 
 const FINGERPRINT = 'c'.repeat(64);
 
@@ -61,6 +70,57 @@ function jsonResponse(body, { ok = true, status = 200 } = {}) {
     ok,
     status,
     json: async () => body,
+  };
+}
+
+const MUSIC_FINGERPRINT = 'd'.repeat(64);
+
+function sampleMusic(overrides = {}) {
+  return {
+    assetId: 'asset_music',
+    fingerprint: MUSIC_FINGERPRINT,
+    durationSeconds: 12,
+    beats: [{ time: 0, strength: 1 }, { time: 0.5, strength: 0.7 }, { time: 1, strength: 0.7 }],
+    ...overrides,
+  };
+}
+
+function skillRow(title) {
+  return screen.getByText(title).closest('li');
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function previewPayload(index, proposalId = 'dir_preview1') {
+  return {
+    ok: true,
+    preview: {
+      proposalId,
+      beats: [{
+        id: 'sil1',
+        start: 6,
+        end: 7.5,
+        action: 'remove',
+        evidenceIds: [index.silences[0].id],
+        label: 'Remove silent stretch',
+      }],
+      cuts: [{
+        start: 6,
+        end: 7.5,
+        action: 'remove',
+        evidenceIds: [index.silences[0].id],
+      }],
+      critic: { ok: true },
+    },
+    criticNote: 'The critic approved this plan. The clip has not been changed yet.',
   };
 }
 
@@ -412,5 +472,361 @@ describe('DirectorSkillsPanel', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/does not produce a cut/));
     expect(screen.getByRole('button', { name: 'Apply Plan' })).toBeDisabled();
     expect(screen.queryByText(/empty_plan/)).toBeNull();
+  });
+
+  it('disables Apply Plan and asks to preview again after the brief changes', async () => {
+    const index = sampleIndex();
+    loadClipMediaIndex.mockResolvedValue(index);
+    const client = {
+      listSkills: vi.fn(async () => ({ source: 'manifest', skills: builtinSkillCatalog() })),
+      runSkill: vi.fn(),
+      previewDirectorEdit: vi.fn(async () => previewPayload(index, 'dir_old_brief')),
+    };
+    const commitDirector = vi.fn(async () => 'Committed director edit dir_old_brief: 1 step, result 10.5s.');
+    render(
+      <DirectorSkillsPanel
+        bytes={new Uint8Array([1, 2, 3])}
+        mimeType="video/mp4"
+        label="clip.mp4"
+        client={client}
+        commitDirector={commitDirector}
+        addMessage={vi.fn()}
+        setVideoFileData={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByPlaceholderText(/punchy 15s/)).toBeInTheDocument());
+    fireEvent.change(screen.getByPlaceholderText(/punchy 15s/), {
+      target: { value: 'Make a punchy 15s vertical highlight reel with upbeat pacing' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Storyboard' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply Plan' })).toBeEnabled());
+    expect(screen.queryByText('Brief changed — preview again to apply')).toBeNull();
+
+    fireEvent.change(screen.getByPlaceholderText(/punchy 15s/), {
+      target: { value: 'remove silences only' },
+    });
+    expect(screen.getByText('Brief changed — preview again to apply')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply Plan' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Plan' }));
+    expect(commitDirector).not.toHaveBeenCalled();
+    expect(screen.getByTestId('director-storyboard')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/punchy 15s/), {
+      target: { value: 'Make a punchy 15s vertical highlight reel with upbeat pacing' },
+    });
+    expect(screen.queryByText('Brief changed — preview again to apply')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Apply Plan' })).toBeEnabled();
+
+    fireEvent.change(screen.getByPlaceholderText(/punchy 15s/), {
+      target: { value: 'remove silences only' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Storyboard' }));
+    await waitFor(() => expect(client.previewDirectorEdit).toHaveBeenCalledTimes(2));
+    expect(client.previewDirectorEdit).toHaveBeenLastCalledWith(expect.objectContaining({
+      prompt: 'remove silences only',
+    }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply Plan' })).toBeEnabled());
+    expect(screen.queryByText('Brief changed — preview again to apply')).toBeNull();
+  });
+
+  it('disables skills whose required inputs are missing and labels why', async () => {
+    const client = {
+      listSkills: vi.fn(async () => ({ source: 'fallback', skills: builtinSkillCatalog() })),
+      runSkill: vi.fn(),
+      previewDirectorEdit: vi.fn(),
+    };
+    render(
+      <DirectorSkillsPanel
+        bytes={new Uint8Array([1, 2, 3])}
+        client={client}
+        addMessage={vi.fn()}
+        setVideoFileData={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('Align music to picture')).toBeInTheDocument());
+    const musicRow = skillRow('Align music to picture');
+    const graphRow = skillRow('Compose a render graph');
+    expect(within(musicRow).getByText(SKILL_BLOCK_REASONS.align_music_to_video)).toBeInTheDocument();
+    expect(within(graphRow).getByText(SKILL_BLOCK_REASONS.compose_render_graph)).toBeInTheDocument();
+    expect(within(musicRow).getByRole('button', { name: 'Run Skill' })).toBeDisabled();
+    expect(within(graphRow).getByRole('button', { name: 'Run Skill' })).toBeDisabled();
+    expect(within(skillRow('Analyze clip')).getByRole('button', { name: 'Run Skill' })).toBeEnabled();
+
+    fireEvent.click(within(musicRow).getByRole('button', { name: 'Run Skill' }));
+    fireEvent.click(within(graphRow).getByRole('button', { name: 'Run Skill' }));
+    expect(client.runSkill).not.toHaveBeenCalled();
+  });
+
+  it('runs Align music when the project has a usable music track with beats', async () => {
+    const music = sampleMusic();
+    const client = {
+      listSkills: vi.fn(async () => ({
+        source: 'manifest',
+        skills: builtinSkillCatalog().filter((skill) => skill.id === 'align_music_to_video'),
+      })),
+      runSkill: vi.fn(async () => ({
+        ok: true,
+        summary: 'Aligned 3 music cues to the picture. The clip was not changed.',
+      })),
+      previewDirectorEdit: vi.fn(),
+    };
+    render(
+      <DirectorSkillsPanel
+        bytes={new Uint8Array([1, 2, 3])}
+        mimeType="video/mp4"
+        label="clip.mp4"
+        client={client}
+        project={{
+          audioTracks: [{
+            id: 'track-music',
+            kind: 'music',
+            ...music,
+          }],
+        }}
+        addMessage={vi.fn()}
+        setVideoFileData={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('Align music to picture')).toBeInTheDocument());
+    expect(screen.queryByText(SKILL_BLOCK_REASONS.align_music_to_video)).toBeNull();
+    const runButton = screen.getByRole('button', { name: 'Run Skill' });
+    expect(runButton).toBeEnabled();
+    fireEvent.click(runButton);
+    await waitFor(() => expect(client.runSkill).toHaveBeenCalledWith(expect.objectContaining({
+      skillId: 'align_music_to_video',
+      extra: expect.objectContaining({
+        music: expect.objectContaining({
+          assetId: 'asset_music',
+          durationSeconds: 12,
+        }),
+      }),
+    })));
+    expect(screen.getByText(/Aligned 3 music cues/)).toBeInTheDocument();
+  });
+
+  it('keeps Align music disabled when an audio clip has no beat grid', async () => {
+    const client = {
+      listSkills: vi.fn(async () => ({
+        source: 'manifest',
+        skills: builtinSkillCatalog().filter((skill) => skill.id === 'align_music_to_video'),
+      })),
+      runSkill: vi.fn(),
+      previewDirectorEdit: vi.fn(),
+    };
+    render(
+      <DirectorSkillsPanel
+        bytes={new Uint8Array([1, 2, 3])}
+        client={client}
+        media={[{ id: 9, label: 'song.mp3', mimeType: 'audio/mpeg', isAudio: true }]}
+        project={{
+          audioTracks: [{ id: 'track-music', kind: 'music', assetId: 'asset_music', durationSeconds: 12 }],
+        }}
+        addMessage={vi.fn()}
+        setVideoFileData={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('Align music to picture')).toBeInTheDocument());
+    expect(screen.getByText(SKILL_BLOCK_REASONS.align_music_to_video)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run Skill' })).toBeDisabled();
+  });
+
+  it('runs Compose a render graph when the project already has a graph', async () => {
+    const graph = { schemaVersion: 1, inputs: [], layers: [], audioTracks: [] };
+    const client = {
+      listSkills: vi.fn(async () => ({
+        source: 'manifest',
+        skills: builtinSkillCatalog().filter((skill) => skill.id === 'compose_render_graph'),
+      })),
+      runSkill: vi.fn(async () => ({
+        ok: true,
+        summary: 'Render graph checked. ffmpeg was not run.',
+      })),
+      previewDirectorEdit: vi.fn(),
+    };
+    render(
+      <DirectorSkillsPanel
+        bytes={new Uint8Array([1, 2, 3])}
+        client={client}
+        project={{ renderGraph: graph }}
+        addMessage={vi.fn()}
+        setVideoFileData={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('Compose a render graph')).toBeInTheDocument());
+    expect(screen.queryByText(SKILL_BLOCK_REASONS.compose_render_graph)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Run Skill' }));
+    await waitFor(() => expect(client.runSkill).toHaveBeenCalledWith(expect.objectContaining({
+      skillId: 'compose_render_graph',
+      extra: expect.objectContaining({ graph }),
+    })));
+  });
+
+  it('marks the app busy for skill, preview, and apply, then clears busy in finally', async () => {
+    const index = sampleIndex();
+    loadClipMediaIndex.mockResolvedValue(index);
+    const runGate = deferred();
+    const previewGate = deferred();
+    const applyGate = deferred();
+    const onBusyChange = vi.fn();
+    const client = {
+      listSkills: vi.fn(async () => ({
+        source: 'manifest',
+        skills: [{
+          id: 'analyze_and_summarize',
+          title: 'Analyze clip',
+          description: 'Summarize the clip.',
+          category: 'Analysis',
+          tags: ['summary'],
+        }],
+      })),
+      runSkill: vi.fn(() => runGate.promise),
+      previewDirectorEdit: vi.fn(() => previewGate.promise),
+    };
+    const commitDirector = vi.fn(() => applyGate.promise);
+    render(
+      <DirectorSkillsPanel
+        bytes={new Uint8Array([1, 2, 3])}
+        mimeType="video/mp4"
+        label="clip.mp4"
+        client={client}
+        commitDirector={commitDirector}
+        onBusyChange={onBusyChange}
+        addMessage={vi.fn()}
+        setVideoFileData={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run Skill' })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run Skill' }));
+    await waitFor(() => expect(onBusyChange).toHaveBeenCalledWith(true));
+    expect(screen.getByRole('button', { name: 'Running…' })).toBeDisabled();
+    runGate.resolve({ ok: true, summary: 'Clip summary: 12s, 2 shots, 1 silent stretch.' });
+    await waitFor(() => expect(screen.getByText(/Clip summary: 12s/)).toBeInTheDocument());
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+
+    onBusyChange.mockClear();
+    fireEvent.change(screen.getByPlaceholderText(/punchy 15s/), {
+      target: { value: 'Make a punchy 15s vertical highlight reel with upbeat pacing' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Storyboard' }));
+    await waitFor(() => expect(onBusyChange).toHaveBeenCalledWith(true));
+    expect(screen.getByRole('button', { name: 'Previewing…' })).toBeDisabled();
+    previewGate.resolve(previewPayload(index));
+    await waitFor(() => expect(screen.getByTestId('director-storyboard')).toBeInTheDocument());
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+
+    onBusyChange.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Plan' }));
+    await waitFor(() => expect(onBusyChange).toHaveBeenCalledWith(true));
+    expect(screen.getByRole('button', { name: 'Applying…' })).toBeDisabled();
+    applyGate.resolve('Committed director edit dir_preview1: 1 step, result 10.5s.');
+    await waitFor(() => expect(screen.getByText(/Committed director edit/)).toBeInTheDocument());
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('clears app busy when a skill, preview, or apply fails', async () => {
+    const index = sampleIndex();
+    loadClipMediaIndex.mockResolvedValue(index);
+    const onBusyChange = vi.fn();
+    const client = {
+      listSkills: vi.fn(async () => ({
+        source: 'manifest',
+        skills: [{
+          id: 'analyze_and_summarize',
+          title: 'Analyze clip',
+          description: 'Summarize the clip.',
+          category: 'Analysis',
+          tags: ['summary'],
+        }],
+      })),
+      runSkill: vi.fn(async () => {
+        throw new Error('skill exploded');
+      }),
+      previewDirectorEdit: vi.fn(async () => {
+        throw new Error('preview exploded');
+      }),
+    };
+    const commitDirector = vi.fn(async () => {
+      throw new Error('apply exploded');
+    });
+    render(
+      <DirectorSkillsPanel
+        bytes={new Uint8Array([1, 2, 3])}
+        client={client}
+        commitDirector={commitDirector}
+        onBusyChange={onBusyChange}
+        addMessage={vi.fn()}
+        setVideoFileData={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run Skill' })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run Skill' }));
+    await waitFor(() => expect(screen.getByText(/skill exploded|could not run/i)).toBeInTheDocument());
+    expect(onBusyChange).toHaveBeenCalledWith(true);
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+
+    onBusyChange.mockClear();
+    fireEvent.change(screen.getByPlaceholderText(/punchy 15s/), { target: { value: 'Tighten this clip' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Storyboard' }));
+    await waitFor(() => expect(screen.getByText(/preview exploded|Could not preview/)).toBeInTheDocument());
+    expect(onBusyChange).toHaveBeenCalledWith(true);
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+
+    client.previewDirectorEdit.mockResolvedValue(previewPayload(index));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Storyboard' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply Plan' })).toBeEnabled());
+    onBusyChange.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Plan' }));
+    await waitFor(() => expect(screen.getByText(/apply exploded|could not be applied/)).toBeInTheDocument());
+    expect(onBusyChange).toHaveBeenCalledWith(true);
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe('skill input readiness', () => {
+  it('derives music from a project track and blocks skills that would fail', () => {
+    expect(skillRunReadiness('align_music_to_video', {})).toMatchObject({
+      canRun: false,
+      reason: 'Requires a music track in project',
+    });
+    expect(skillRunReadiness('compose_render_graph', { project: {} })).toMatchObject({
+      canRun: false,
+      reason: 'Use chat to supply a custom render graph',
+    });
+    const music = sampleMusic();
+    expect(findProjectMusic({
+      project: { audioTracks: [{ id: 'track-music', kind: 'music', ...music }] },
+    })).toMatchObject({ assetId: 'asset_music', durationSeconds: 12 });
+    expect(skillRunReadiness('align_music_to_video', {
+      project: { music },
+    })).toMatchObject({ canRun: true, extra: { music } });
+    expect(skillRunReadiness('compose_render_graph', {
+      project: { graph: { schemaVersion: 1 } },
+    })).toMatchObject({ canRun: true, extra: { graph: { schemaVersion: 1 } } });
+    expect(skillRunReadiness('analyze_and_summarize', {})).toMatchObject({ canRun: true });
+  });
+});
+
+describe('editor wiring stays modular', () => {
+  it('lifts Skills panel busy state into App so chat and clip switches wait', () => {
+    const src = readSrc('App.jsx');
+    expect(src).toMatch(/onBusyChange=\{handleSkillsBusyChange\}/);
+    expect(src).toMatch(/skillsBusyRef/);
+    expect(src).toMatch(/if \(!text \|\| isCallingAPI \|\| skillsBusyRef\.current\) return;/);
+    expect(src).toMatch(/if \(!item \|\| isCallingAPI \|\| skillsBusyRef\.current\) return false;/);
+    expect(src).toMatch(/media=\{media\}/);
+    expect(src).not.toMatch(/featureFlag|rollout|cohort/i);
+  });
+
+  it('does not import child_process', () => {
+    for (const name of ['DirectorSkillsPanel.jsx', 'skillsDirectorClient.js', '../test/director-skills-ui.test.jsx']) {
+      const src = name.startsWith('../')
+        ? readFileSync(path.join(ROOT, 'director-skills-ui.test.jsx'), 'utf8')
+        : readSrc(name);
+      expect(src).not.toMatch(/from ['"]child_process['"]/);
+      expect(src).not.toMatch(/require\(['"]child_process['"]\)/);
+      expect(src).not.toMatch(/\b(execSync|spawnSync)\s*\(/);
+    }
   });
 });

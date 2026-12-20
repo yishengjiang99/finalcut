@@ -49,10 +49,18 @@
 
 .director-skills-view .ds-skill-desc,
 .director-skills-view .ds-note,
-.director-skills-view .ds-evidence {
+.director-skills-view .ds-evidence,
+.director-skills-view .ds-skill-need,
+.director-skills-view .ds-stale {
   color: var(--text-dim);
   font-size: 13.5px;
   line-height: 1.45;
+}
+
+.director-skills-view .ds-skill-need,
+.director-skills-view .ds-stale {
+  margin: 8px 0 0;
+  font-size: 12.5px;
 }
 
 .director-skills-view .ds-tags {
