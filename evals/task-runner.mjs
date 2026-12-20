@@ -16,7 +16,7 @@ import {
   openClip,
   projectSnapshot,
 } from './executor.mjs';
-import { loadTaskFiles, selectTasks, validateTask } from './load-tasks.mjs';
+import { loadSmokeTaskIds, loadTaskFiles, selectTasks, validateTask } from './load-tasks.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR = path.join(HERE, 'results');
@@ -203,8 +203,8 @@ async function runTask(task, manifest) {
   };
 }
 
-function table(results, skipped) {
-  const lines = ['task                      result'];
+function table(results, skipped, scopeLine) {
+  const lines = [scopeLine, 'task                      result'];
   for (const result of results) {
     lines.push(`${result.id.padEnd(25)} ${result.pass ? 'PASS' : 'FAIL'}`);
     for (const check of result.checks) {
@@ -217,19 +217,24 @@ function table(results, skipped) {
   return lines.join('\n');
 }
 
-function summaryMarkdown(results, skipped, diffLine) {
+function summaryMarkdown(results, skipped, diffLine, scopeLine) {
   const rows = results.map(result => {
     const failed = result.checks.filter(check => !check.pass).map(check => check.id);
     const detail = result.pass ? 'all checks passed' : failed.join(', ');
     return `| ${result.id} | ${result.pass ? 'PASS' : 'FAIL'} | ${detail} |`;
   });
   for (const item of skipped) rows.push(`| ${item.id} | SKIP | ${item.reason} |`);
+  const passed = results.filter(result => result.pass).length;
   return [
     '### eval:tasks',
+    '',
+    scopeLine,
     '',
     '| task | result | detail |',
     '| --- | --- | --- |',
     ...rows,
+    '',
+    `${results.length} tasks: ${passed} passed, ${results.length - passed} failed, ${skipped.length} skipped`,
     '',
     diffLine,
     '',
@@ -242,7 +247,7 @@ async function previousTotals() {
   if (!names.length) return null;
   try {
     const parsed = JSON.parse(await readFile(path.join(RESULTS_DIR, names[names.length - 1]), 'utf8'));
-    return { file: names[names.length - 1], passed: parsed.passed, total: parsed.total };
+    return { file: names[names.length - 1], passed: parsed.passed, total: parsed.total, scope: parsed.scope || 'full' };
   } catch {
     return null;
   }
@@ -251,13 +256,27 @@ async function previousTotals() {
 export async function main(argv = process.argv.slice(2)) {
   const only = flag(argv, 'only') || process.env.EVAL_TASK_ID || '';
   const live = argv.includes('--live') || process.env.EVAL_TASKS_LIVE === '1';
+  const smoke = !only && (argv.includes('--smoke') || process.env.EVAL_TASKS_SMOKE === '1');
   const manifest = await ensureFixtures();
   const tasks = await loadTaskFiles();
-  const { selected, skipped, missing } = selectTasks(tasks, { live, only });
+  const smokeIds = smoke ? await loadSmokeTaskIds() : null;
+  const { selected, skipped, missing, smokeExcluded, smokeMissing } = selectTasks(tasks, { live, only, smoke: smokeIds });
   if (missing) {
     console.error(`eval:tasks: no task with id ${JSON.stringify(only)}`);
     return 1;
   }
+  if (smokeMissing.length) {
+    console.error(`eval:tasks: smoke-tasks.json lists unknown task id(s): ${smokeMissing.join(', ')}`);
+    return 1;
+  }
+  const scope = only ? 'only' : smoke ? 'smoke' : 'full';
+  const context = process.env.EVAL_RUN_CONTEXT || '';
+  const scopeLabel = context ? `${scope} (${context})` : scope;
+  const scopeLine = scope === 'smoke'
+    ? `scope: smoke — ${selected.length} of ${tasks.length} catalog tasks selected (${smokeExcluded} not in evals/smoke-tasks.json, ${skipped.length} live skipped)`
+    : scope === 'only'
+      ? `scope: only — single task ${JSON.stringify(only)}`
+      : `scope: full${context ? ` (${context})` : ''} — ${selected.length} of ${tasks.length} catalog tasks selected (${skipped.length} live skipped)`;
   const previous = await previousTotals();
   const results = [];
   for (const task of selected) {
@@ -277,6 +296,7 @@ export async function main(argv = process.argv.slice(2)) {
   const passed = results.filter(result => result.pass).length;
   const payload = {
     ranAt: new Date().toISOString(),
+    scope: scopeLabel,
     passed,
     failed: results.length - passed,
     skipped: skipped.length,
@@ -288,14 +308,16 @@ export async function main(argv = process.argv.slice(2)) {
   const stamp = payload.ranAt.replace(/[:.]/g, '-');
   const resultPath = path.join(RESULTS_DIR, `${stamp}.json`);
   await writeFile(resultPath, JSON.stringify(payload, null, 2));
-  const diffLine = previous
-    ? `diff vs ${previous.file}: ${previous.passed}/${previous.total} -> ${passed}/${results.length}`
-    : 'diff: no previous results file';
-  console.log(table(results, skipped));
+  const diffLine = !previous
+    ? 'diff: no previous results file'
+    : previous.scope !== scopeLabel
+      ? `diff: previous run ${previous.file} was scope ${previous.scope}, not comparable`
+      : `diff vs ${previous.file}: ${previous.passed}/${previous.total} -> ${passed}/${results.length}`;
+  console.log(table(results, skipped, scopeLine));
   console.log(diffLine);
   console.log(`wrote ${resultPath}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    await appendFile(process.env.GITHUB_STEP_SUMMARY, `${summaryMarkdown(results, skipped, diffLine)}\n`);
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, `${summaryMarkdown(results, skipped, diffLine, scopeLine)}\n`);
   }
   return results.every(result => result.pass) ? 0 : 1;
 }
