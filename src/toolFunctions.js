@@ -2027,8 +2027,29 @@ export const toolFunctions = {
   // them as one plan, and verify the resulting duration.
   delete_transcript_segments: async (args, videoFileData, setVideoFileData, addMessage, project) => {
     const snapshot = videoFileData;
+    const previousMime = currentFileMimeType;
+    let editingOtherClip = false;
     try {
+      if (args?.target?.project) {
+        lastExecution = { executedOn: 'browser', errorCode: 'invalid_arguments' };
+        const text = 'Failed to delete transcript segments: target.project is invalid — transcript evidence IDs belong to one clip\'s media index. Pass target.clipId or omit target. Nothing was changed.';
+        addMessage({ text });
+        return text;
+      }
+      if (args?.target?.trackId) {
+        lastExecution = { executedOn: 'browser', errorCode: 'invalid_arguments' };
+        const text = 'Failed to delete transcript segments: target.trackId is invalid — transcript edits apply to one clip. Nothing was changed.';
+        addMessage({ text });
+        return text;
+      }
       const [target] = await resolveAnalysisClips(args || {}, videoFileData, project);
+      editingOtherClip = Boolean(args?.target?.clipId) && target.bytes !== videoFileData;
+      if (editingOtherClip && typeof project?.replaceClip !== 'function') {
+        lastExecution = { executedOn: 'browser', errorCode: 'invalid_arguments' };
+        const text = 'Failed to delete transcript segments: that clip cannot be written back in this editor. Nothing was changed.';
+        addMessage({ text });
+        return text;
+      }
       let index = await indexForTranscriptEdit(target.bytes);
       if (!index) {
         await mediaAnalysisExecutor.analyzeClip({
@@ -2053,15 +2074,17 @@ export const toolFunctions = {
         addMessage({ text });
         return text;
       }
-      let current = videoFileData;
+      if (target.mimeType) setCurrentFileMimeType(target.mimeType);
+      let current = target.bytes;
       const setCurrent = (next) => {
         current = next;
-        setVideoFileData(next);
+        if (!editingOtherClip) setVideoFileData(next);
       };
+      const stepAddMessage = editingOtherClip ? () => {} : addMessage;
       const result = await runEditPlan(compiled.plan, {
         allowTool: (name) => name === 'remove_range',
         runStep: async (tool, stepArgs) => {
-          const text = await toolFunctions[tool](stepArgs, current, setCurrent, addMessage);
+          const text = await toolFunctions[tool](stepArgs, current, setCurrent, stepAddMessage);
           if (!text || /^Failed\b/i.test(String(text))) {
             return { ok: false, error: 'failed', message: String(text || 'failed') };
           }
@@ -2069,29 +2092,32 @@ export const toolFunctions = {
         },
       });
       if (!result.ok) {
-        setCurrent(snapshot);
+        if (!editingOtherClip) setVideoFileData(snapshot);
         lastExecution = { executedOn: 'browser', errorCode: result.error || 'failed' };
         return `Failed: ${result.message || 'the transcript edit failed'}. Nothing was changed.`;
       }
-      const mimeType = currentFileMimeType || 'video/mp4';
+      const mimeType = target.mimeType || currentFileMimeType || 'video/mp4';
       const actual = await probeDurationSeconds(current, mimeType);
       const mismatch = durationMismatch(actual, compiled.expectedDurationSec);
       if (mismatch) {
-        setCurrent(snapshot);
+        if (!editingOtherClip) setVideoFileData(snapshot);
         lastExecution = { executedOn: 'browser', errorCode: 'duration_mismatch' };
         const text = `Failed to delete transcript segments: the result is ${round1(mismatch.actual)}s but the plan expected ${round1(mismatch.expected)}s. Nothing was changed.`;
         addMessage({ text });
         return text;
       }
+      if (editingOtherClip) project.replaceClip(target.id, current, mimeType);
       lastExecution = { executedOn: 'browser', errorCode: null };
       const done = formatTranscriptEditResult(compiled, { actualDurationSec: actual });
       addMessage({ text: done });
       return done;
     } catch (error) {
-      setVideoFileData(snapshot);
+      if (!editingOtherClip) setVideoFileData(snapshot);
       lastExecution = { executedOn: 'browser', errorCode: error?.code || null };
       addMessage({ text: 'Error deleting transcript segments: ' + error.message });
       return 'Failed to delete transcript segments: ' + error.message;
+    } finally {
+      setCurrentFileMimeType(previousMime);
     }
   },
 

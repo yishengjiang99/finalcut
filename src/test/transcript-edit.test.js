@@ -240,6 +240,11 @@ describe('delete_transcript_segments tool execution', () => {
     global.URL.createObjectURL = vi.fn(() => 'mock-url');
     index = sampleIndex();
     setTranscriptIndexLoaderForTests(() => index);
+    engine.concatClips.mockImplementation(async (clips) => {
+      const encode = (seconds) => new Uint8Array([Math.round(seconds * 10), 7, 7, 7]);
+      const decode = (bytes) => bytes[0] / 10;
+      return encode(clips.reduce((sum, c) => sum + decode(c.bytes), 0));
+    });
   });
 
   afterEach(() => {
@@ -282,7 +287,7 @@ describe('delete_transcript_segments tool execution', () => {
   });
 
   it('fails honestly when the joined duration does not match the plan', async () => {
-    engine.concatClips.mockResolvedValue(clipOf(3));
+    engine.concatClips.mockResolvedValueOnce(clipOf(3));
     const result = await toolFunctions.delete_transcript_segments(
       { evidenceIds: [index.transcript[1].id] },
       clipOf(12),
@@ -304,5 +309,62 @@ describe('delete_transcript_segments tool execution', () => {
     expect(result).toContain('not in this media index');
     expect(engine.processMedia).not.toHaveBeenCalled();
     expect(setVideoFileData).not.toHaveBeenCalled();
+  });
+
+  it('edits a non-open target.clipId and leaves the open clip unchanged', async () => {
+    const open = clipOf(24);
+    const other = clipOf(12);
+    const written = [];
+    const project = {
+      listClips: () => [{ id: '10', label: 'clip 1' }, { id: '20', label: 'clip 2' }],
+      loadClips: async (ids) => ids.map(id => ({
+        bytes: id === '10' ? other : open,
+        mimeType: 'video/mp4',
+      })),
+      replaceClip: (id, bytes) => { written.push({ id, bytes }); },
+    };
+    setTranscriptIndexLoaderForTests((bytes) => {
+      expect(bytes).toBe(other);
+      return index;
+    });
+    const result = await toolFunctions.delete_transcript_segments(
+      { target: { clipId: '10' }, evidenceIds: [index.transcript[0].id] },
+      open,
+      setVideoFileData,
+      addMessage,
+      project,
+    );
+    expect(result).toMatch(/^Delete 1 transcript segment/);
+    expect(result).toContain('Result 10s');
+    expect(setVideoFileData).not.toHaveBeenCalled();
+    expect(open[0] / 10).toBe(24);
+    expect(written).toHaveLength(1);
+    expect(written[0].id).toBe('10');
+    expect(written[0].bytes[0] / 10).toBe(10);
+    expect(engine.processMedia.mock.calls[0][2]).toBe(other);
+  });
+
+  it('rejects target.project:true without mutating any clip', async () => {
+    const open = clipOf(12);
+    const other = clipOf(12);
+    const project = {
+      listClips: () => [{ id: '10', label: 'clip 1' }, { id: '20', label: 'clip 2' }],
+      loadClips: async () => [{ bytes: other, mimeType: 'video/mp4' }, { bytes: open, mimeType: 'video/mp4' }],
+      replaceClip: vi.fn(),
+    };
+    const result = await toolFunctions.delete_transcript_segments(
+      { target: { project: true }, evidenceIds: [index.transcript[0].id] },
+      open,
+      setVideoFileData,
+      addMessage,
+      project,
+    );
+    expect(result).toMatch(/^Failed to delete transcript segments/);
+    expect(result).toMatch(/invalid/);
+    expect(result).toMatch(/Nothing was changed/);
+    expect(engine.processMedia).not.toHaveBeenCalled();
+    expect(setVideoFileData).not.toHaveBeenCalled();
+    expect(project.replaceClip).not.toHaveBeenCalled();
+    expect(project.loadClips).toBeTruthy();
   });
 });

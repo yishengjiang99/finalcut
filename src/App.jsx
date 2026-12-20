@@ -628,6 +628,16 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       }
       return { bytes, mimeType: item.mimeType };
     })),
+    // Write an edit back onto a named clip without changing which clip is open.
+    replaceClip: (id, bytes, mimeType) => {
+      const item = mediaListRef.current.find(m => String(m.id) === String(id));
+      if (!item) throw new Error(`Clip ${id} is not in the project.`);
+      mediaBytesRef.current.set(item.id, bytes);
+      const type = mimeType || item.mimeType || 'video/mp4';
+      const url = URL.createObjectURL(new Blob([bytes], { type }));
+      setMessages(prev => prev.map(msg => (msg.id === item.id ? { ...msg, videoUrl: url, mimeType: type } : msg)));
+      pendingResultBytesRef.current = bytes;
+    },
   };
 
   const getVideoTitle = (videoType) => {
