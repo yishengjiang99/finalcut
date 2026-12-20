@@ -602,7 +602,7 @@ const EDIT_INTENTS = [
     tools: ['resize_video', 'resize_video_preset', 'crop_video', 'apply_edits', 'run_filter_graph'] },
   { id: 'rotate', re: /\brotate\b/i, tools: ['rotate_video', 'apply_edits', 'apply_effect', 'run_filter_graph'] },
   { id: 'text', re: /\b(title|text|caption that says|overlay text)\b/i, tools: ['add_text', 'run_filter_graph'] },
-  { id: 'mute', re: /\b(mute|silence|silent)\b/i,
+  { id: 'mute', re: /\b(mute|muted|no audio|no sound)\b|\bsilence (the|it|that|this|them)\b|\bmake (it|the audio|the sound|that|this) silent\b/i,
     tools: ['adjust_audio_volume', 'volume', 'mute_audio_track', 'apply_effect', 'audio_effect', 'set_clip_original_audio', 'run_filter_graph'] },
   { id: 'volume', re: /\b(volume|louder|quieter|turn (it |the audio |the volume )?(up|down))\b/i,
     tools: ['adjust_audio_volume', 'volume', 'mute_audio_track', 'apply_effect', 'audio_effect', 'set_clip_original_audio', 'run_filter_graph'] },
@@ -677,6 +677,14 @@ function numericVolume(args) {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Filter text of a raw ffmpeg/filter-graph call, for coverage checks. */
+function graphText(call) {
+  const args = call.args || {};
+  const parts = [args.video_filters, args.audio_filters, args.filter, args.command, args.graph]
+    .filter(part => typeof part === 'string');
+  return parts.length ? parts.join(' ') : JSON.stringify(args || {});
+}
+
 function callCoversSaturation(call) {
   if (call.name === 'adjust_saturation') return true;
   if (call.name === 'apply_effect') {
@@ -690,7 +698,13 @@ function callCoversSaturation(call) {
     if (adjusts.some(item => /saturation|vibrance|vivid/.test(item))) return true;
     return typeof call.args?.values?.saturation === 'number';
   }
-  return call.name === 'run_filter_graph' || call.name === 'run_ffmpeg';
+  // A raw filter-graph/ffmpeg call covers saturation only when its filters
+  // actually touch saturation (#238): previously ANY such call counted as
+  // covering saturation AND mute AND volume regardless of its arguments.
+  if (call.name === 'run_filter_graph' || call.name === 'run_ffmpeg') {
+    return /saturation|vibrance|colorbalance|hue\s*=|eq\s*=[^,]*saturation/.test(graphText(call));
+  }
+  return false;
 }
 
 function callCoversMute(call) {
@@ -709,7 +723,13 @@ function callCoversMute(call) {
   if (call.name === 'adjust_audio_volume' || call.name === 'volume') {
     return numericVolume(call.args) === 0;
   }
-  return call.name === 'run_filter_graph' || call.name === 'run_ffmpeg';
+  if (call.name === 'run_filter_graph' || call.name === 'run_ffmpeg') {
+    const text = graphText(call);
+    if (/anull|mute/.test(text)) return true;
+    const volumeMatch = /volume\s*=\s*([0-9]*\.?[0-9]+)/.exec(text);
+    return volumeMatch ? Number(volumeMatch[1]) === 0 : false;
+  }
+  return false;
 }
 
 function callCoversVolume(call) {
@@ -720,7 +740,10 @@ function callCoversVolume(call) {
     const effect = effectName(call.args);
     return effect === 'volume' || effect === 'mute';
   }
-  return call.name === 'run_filter_graph' || call.name === 'run_ffmpeg';
+  if (call.name === 'run_filter_graph' || call.name === 'run_ffmpeg') {
+    return /volume\s*=|loudnorm|dynaudnorm/.test(graphText(call));
+  }
+  return false;
 }
 
 function callCoversIntent(call, intent) {
