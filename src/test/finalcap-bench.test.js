@@ -96,6 +96,9 @@ import { fingerprintBytes } from '../mediaAnalysisClient.js';
 import { toolFunctions, resetEffectLedgerForTests } from '../toolFunctions.js';
 import * as engine from '../wasm/ffmpegEngine.js';
 import { resolveApplyEffect } from '../effects/effectModel.js';
+// Phase D/E/G/H release suites live under evals/finalcapbench/ and register
+// here so `npm run test:bench` covers all 9 phases (A–I).
+import '../../evals/finalcapbench/register.js';
 
 beforeAll(() => setUploadConsentHandler(() => true));
 
