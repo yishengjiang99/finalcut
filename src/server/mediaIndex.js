@@ -123,6 +123,29 @@ function validConfidence(value) {
   return value === null || value === undefined || (isFiniteNumber(value) && value >= 0 && value <= 1);
 }
 
+/** Optional subject box: normalized 0..1 or source pixels, top-left origin. */
+export function validSubjectBox(box) {
+  if (box === undefined || box === null) return true;
+  if (!box || typeof box !== 'object' || Array.isArray(box)) return false;
+  const x = box.x ?? box.left;
+  const y = box.y ?? box.top;
+  const w = box.w ?? box.width;
+  const h = box.h ?? box.height;
+  if (![x, y, w, h].every(isFiniteNumber)) return false;
+  if (!(w > 0) || !(h > 0) || x < 0 || y < 0) return false;
+  return true;
+}
+
+function copySubjectBox(box) {
+  if (!validSubjectBox(box) || box == null) return undefined;
+  return {
+    x: round3(box.x ?? box.left),
+    y: round3(box.y ?? box.top),
+    w: round3(box.w ?? box.width),
+    h: round3(box.h ?? box.height),
+  };
+}
+
 /**
  * Assemble a MediaIndex from analyzed parts, minting evidence IDs.
  * Throws on structurally invalid input — callers (the analyzer) are expected
@@ -192,6 +215,28 @@ export function buildMediaIndex({
       row.text = typeof item.text === 'string' ? item.text.trim().slice(0, MAX_TEXT_LENGTH) : item.text;
     }
     if (kind === 'faces' || kind === 'people') row.count = item.count;
+    if (kind === 'faces' || kind === 'people' || kind === 'animals') {
+      const box = copySubjectBox(item.box || item.boundingBox);
+      if (box) row.box = box;
+      if (typeof item.subjectId === 'string' && item.subjectId.trim()) {
+        row.subjectId = item.subjectId.trim().slice(0, 64);
+      }
+      if (Array.isArray(item.boxes) && item.boxes.length) {
+        row.boxes = item.boxes.map((entry) => {
+          const nested = copySubjectBox(entry?.box || entry?.boundingBox || entry);
+          if (!nested) return null;
+          return {
+            ...nested,
+            ...(typeof entry?.subjectId === 'string' && entry.subjectId.trim()
+              ? { subjectId: entry.subjectId.trim().slice(0, 64) }
+              : {}),
+            ...(entry?.confidence !== undefined
+              ? { confidence: entry.confidence === null ? null : clamp01(entry.confidence) }
+              : {}),
+          };
+        }).filter(Boolean);
+      }
+    }
     if (kind === 'aesthetic') {
       row.overallScore = measuredNumber(item.overallScore);
       row.isUtility = item.isUtility;
@@ -292,6 +337,24 @@ export function validateMediaIndex(index) {
       if (opts.count && (!Number.isInteger(item?.count) || item.count < 1)) {
         errors.push(`${label}[${i}].count must be an integer >= 1`);
       }
+      if (opts.box) {
+        if (item?.box !== undefined && !validSubjectBox(item.box)) {
+          errors.push(`${label}[${i}].box must be a finite {x,y,w,h} with w>0 and h>0`);
+        }
+        if (item?.subjectId !== undefined && (typeof item.subjectId !== 'string' || !item.subjectId.trim())) {
+          errors.push(`${label}[${i}].subjectId must be a non-empty string`);
+        }
+        if (item?.boxes !== undefined) {
+          if (!Array.isArray(item.boxes)) errors.push(`${label}[${i}].boxes must be an array`);
+          else {
+            item.boxes.forEach((entry, j) => {
+              if (!validSubjectBox(entry?.box || entry)) {
+                errors.push(`${label}[${i}].boxes[${j}] must be a finite {x,y,w,h} with w>0 and h>0`);
+              }
+            });
+          }
+        }
+      }
       if (opts.aesthetic) {
         if (!isFiniteNumber(item?.overallScore)) errors.push(`${label}[${i}].overallScore must be a finite number`);
         if (typeof item?.isUtility !== 'boolean') errors.push(`${label}[${i}].isUtility must be a boolean`);
@@ -315,9 +378,9 @@ export function validateMediaIndex(index) {
   checkCollection(index.silences, 'silences', {}, true);
   checkCollection(index.blackSegments, 'blackSegments', {}, true);
   checkCollection(index.transcript, 'transcript', { text: 'transcript' }, true);
-  checkCollection(index.faces, 'faces', { count: true }, visualRequired);
-  checkCollection(index.people, 'people', { count: true }, visualRequired);
-  checkCollection(index.animals, 'animals', { text: true }, visualRequired);
+  checkCollection(index.faces, 'faces', { count: true, box: true }, visualRequired);
+  checkCollection(index.people, 'people', { count: true, box: true }, visualRequired);
+  checkCollection(index.animals, 'animals', { text: true, box: true }, visualRequired);
   checkCollection(index.labels, 'labels', { text: true }, visualRequired);
   checkCollection(index.aesthetics, 'aesthetics', { aesthetic: true }, visualRequired);
   checkCollection(index.horizons, 'horizons', { horizon: true }, visualRequired);

@@ -3,8 +3,25 @@
 // keyframes. This module turns those keyframes into one FFmpeg crop + scale
 // graph. With no keyframes it center-crops to the preset. The filter string
 // is built only from validated numbers.
+//
+// Phase D tracking options (`observations`, `mediaIndex`, `selectedSubjectId`,
+// `manualKeyframes`, `safeArea`, `maxZoom`, `smoothing`) plan a bounded
+// keyframe path first, then compile it. Existing callers that pass only
+// `preset` or phone `keyframes` keep the original filter strings.
+
+import {
+  compileKeyframeCropFilter,
+  planReframeKeyframes,
+  planUsesTrackingOptions,
+} from './reframeKeyframes.js';
 
 export const REFRAME_TOOL_NAME = 'reframe_video';
+
+export {
+  compileKeyframeCropFilter,
+  planReframeKeyframes,
+  planUsesTrackingOptions,
+} from './reframeKeyframes.js';
 
 /**
  * First FinalCap-iOS build whose chat executor runs reframe_video.
@@ -137,13 +154,32 @@ function normalizeKeyframes(raw, sourceWidth, sourceHeight) {
   return frames;
 }
 
+function plannedReframeFilter(source) {
+  const plan = planReframeKeyframes(source);
+  return compileKeyframeCropFilter(plan, {
+    width: plan.outputWidth,
+    height: plan.outputHeight,
+  });
+}
+
 /**
  * FFmpeg video filter for a reframe. No keyframes (or an empty list) is a
  * center crop to the preset. Keyframes are a moving crop of a fixed window,
  * then a scale to the preset size.
+ *
+ * Tracking options from Phase D (`observations` / `mediaIndex`,
+ * `selectedSubjectId`, `manualKeyframes`, `safeArea`, `maxZoom`, `smoothing`)
+ * build the crop path on the server. Phone-supplied `keyframes` still win
+ * when no tracking observations are present, so existing iOS jobs stay
+ * unchanged.
  */
 export function buildReframeFilter(args = {}) {
   const source = args && typeof args === 'object' ? args : {};
+  const phoneKeyframes = Array.isArray(source.keyframes) && source.keyframes.length > 0;
+  const tracking = planUsesTrackingOptions(source);
+  if (tracking && !(phoneKeyframes && source.observations == null && source.mediaIndex == null && source.manualKeyframes == null && source.selectedSubjectId == null && source.anchor == null)) {
+    return plannedReframeFilter(source);
+  }
   const preset = String(source.preset ?? '').trim();
   const size = REFRAME_PRESETS[preset];
   if (!size) throw invalid(`preset must be one of: ${PRESET_ENUM.join(', ')}`);
