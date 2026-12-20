@@ -1,0 +1,108 @@
+name: Change Verification Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+
+jobs:
+  verify-change:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium and ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npx playwright install --with-deps chromium
+
+      - name: Build production app
+        run: npm run build
+
+      - name: Resolve baseline snapshot
+        id: baseline
+        run: |
+          mkdir -p artifacts/verify-change
+          if git cat-file -e "origin/${{ github.base_ref }}:evals/change-verify-baseline.json" 2>/dev/null; then
+            git show "origin/${{ github.base_ref }}:evals/change-verify-baseline.json" > artifacts/verify-change/base-baseline.json
+            echo "path=artifacts/verify-change/base-baseline.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=evals/change-verify-baseline.json" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run change verification
+        id: verify
+        run: |
+          set +e
+          npm run verify:change -- --skip-build --baseline "${{ steps.baseline.outputs.path }}" --md-out verify-scorecard.md --json-out verify-scorecard.json --screenshots-dir artifacts/verify-change
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload verification screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-change-screenshots
+          path: artifacts/verify-change
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Post sticky scorecard comment
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- finalcap-verify-change -->';
+            let body = marker + '\n';
+            if (fs.existsSync('verify-scorecard.md')) {
+              body += fs.readFileSync('verify-scorecard.md', 'utf8');
+            } else {
+              body += '## Change Verification Scorecard\n\nThe verification run did not produce a scorecard.\n';
+            }
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number, per_page: 100,
+            });
+            const existing = comments.find((comment) => (comment.body || '').includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner, repo, comment_id: existing.id, body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number, body,
+              });
+            }
+
+      - name: Fail when the verdict is REGRESSED
+        if: always()
+        run: |
+          if [ ! -f verify-scorecard.json ]; then
+            echo "verify-scorecard.json is missing"
+            exit 1
+          fi
+          verdict=$(node -e "const r=require('./verify-scorecard.json'); process.stdout.write(String(r.verdict||''))")
+          echo "Verdict: $verdict"
+          if [ "$verdict" = "REGRESSED" ] || [ "${{ steps.verify.outputs.exit_code }}" != "0" ]; then
+            exit 1
+          fi
