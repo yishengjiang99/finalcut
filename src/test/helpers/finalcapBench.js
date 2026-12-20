@@ -62,8 +62,11 @@ export function snapshotOutput({
 }
 
 /**
- * True when any release-quality output signal moved: duration, frame size,
- * pixel/effect bytes, or the clip the edit targeted.
+ * True when a MEASURED output signal moved: duration, frame size, or the
+ * output bytes themselves. clipId / effectState are author-supplied labels
+ * — a caller can type a different string without changing any media — so
+ * they are kept in snapshots for diagnostics but never count as change
+ * evidence (#232).
  */
 export function outputChanged(before, after) {
   if (!before || !after) return false;
@@ -71,8 +74,6 @@ export function outputChanged(before, after) {
     && before.durationSeconds !== after.durationSeconds) return true;
   if (before.width != null && after.width != null && before.width !== after.width) return true;
   if (before.height != null && after.height != null && before.height !== after.height) return true;
-  if (before.clipId != null && after.clipId != null && before.clipId !== after.clipId) return true;
-  if (before.effectState != null && after.effectState != null && before.effectState !== after.effectState) return true;
   if (before.bytes && after.bytes && !bytesEqual(before.bytes, after.bytes)) return true;
   return false;
 }
@@ -216,12 +217,63 @@ export function probeBenchMedia(bytes, state) {
   };
 }
 
+const NEUTRAL_ONE_KEYS = /volume|speed|rate|opacity|scale|zoom/i;
+
+/**
+ * Flatten args into "path=value" leaves, dropping neutral leaves (null,
+ * undefined, '', false, numeric 0, and 1 for volume/speed-like keys). What
+ * remains is the call's EFFECTIVE request: the part that would actually
+ * change media in a real engine (#232).
+ */
+function effectiveLeaves(value, path, out) {
+  if (value === null || value === undefined || value === '' || value === false) return;
+  if (typeof value === 'number') {
+    if (value === 0) return;
+    const key = path.split('.').pop() || '';
+    if (value === 1 && NEUTRAL_ONE_KEYS.test(key)) return;
+    out.push(`${path}=${value}`);
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => effectiveLeaves(item, `${path}[${i}]`, out));
+    return;
+  }
+  if (typeof value === 'object') {
+    for (const key of Object.keys(value).sort()) {
+      effectiveLeaves(value[key], path ? `${path}.${key}` : key, out);
+    }
+    return;
+  }
+  out.push(`${path}=${String(value)}`);
+}
+
+function fnv1a(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash;
+}
+
+/**
+ * Mock engine whose output is a deterministic FUNCTION of the requested
+ * operation and its effective arguments (#232). The old mock bumped a tag
+ * byte on every invocation, so outputChanged()'s byte leg passed for any
+ * engine call at all — including no-op or wrong-argument calls. Now:
+ * - a call with no effective arguments returns the input bytes unchanged;
+ * - the output tag derives from a hash of operation + effective args, so
+ *   the same effective call on the same input yields identical bytes,
+ *   and a different effective call yields different bytes;
+ * - trim and speed change the encoded duration from their arguments;
+ * - rotate/crop still drive the shared frame-size state (unless frozen).
+ */
 export async function benchProcessMedia(operation, args, bytes, state) {
   const duration = decodeClipDuration(bytes) ?? 10;
-  const tag = ((bytes?.[1] || 7) + 1) % 250 || 1;
   if (operation === 'trim_video') {
     const start = Number(args?.start ?? 0);
     const end = Number(args?.end);
+    const tag = ((bytes?.[1] || 7) + 1) % 250 || 1;
     return { data: encodeClip({ durationSeconds: Math.max(0.1, end - start), tag }), contentType: 'video/mp4' };
   }
   if (!state.freezeFrameSize && operation === 'rotate_video') {
@@ -252,8 +304,37 @@ export async function benchProcessMedia(operation, args, bytes, state) {
       }
     }
   }
+  const leaves = [];
+  effectiveLeaves(args || {}, '', leaves);
+  if (!leaves.length) {
+    // No effective request: a real engine would hand back the same media.
+    return { data: bytes, contentType: 'video/mp4' };
+  }
+  // A zero-strength effect (params present but every param neutralized,
+  // e.g. brightness: 0) is also a no-op, even though the effect name leaf
+  // survives flattening.
+  if (args?.params && typeof args.params === 'object') {
+    const paramLeaves = [];
+    effectiveLeaves(args.params, 'params', paramLeaves);
+    const nonParamLeaves = leaves.filter((leaf) => !leaf.startsWith('params.') && !leaf.startsWith('effect='));
+    if (!paramLeaves.length && !nonParamLeaves.length) {
+      return { data: bytes, contentType: 'video/mp4' };
+    }
+  }
+  // The output is a function of the operation, its effective arguments,
+  // AND the input bytes: an effect applied over already-effected pixels
+  // (stacking, or re-rendering a subset from a base) lands differently
+  // than the same call on the original.
+  const signature = `${operation}|${leaves.join(',')}|in:${bytes?.[1] ?? 'x'}:${duration}`;
+  let tag = (fnv1a(signature) % 249) + 1;
+  if (tag === bytes?.[1]) tag = (tag % 249) + 1;
+  let nextDuration = duration;
+  if ((operation === 'speed_video' || operation === 'adjust_speed' || operation === 'set_clip_speed')
+    && Number.isFinite(Number(args?.speed)) && Number(args.speed) > 0 && Number(args.speed) !== 1) {
+    nextDuration = Math.max(0.1, duration / Number(args.speed));
+  }
   const next = isDurationClip(bytes)
-    ? encodeClip({ durationSeconds: duration, tag })
+    ? encodeClip({ durationSeconds: nextDuration, tag })
     : new Uint8Array([...(bytes || []), tag]);
   return { data: next, contentType: 'video/mp4' };
 }
