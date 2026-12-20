@@ -366,10 +366,20 @@ export function compileEditProposal(proposal, { durationSeconds } = {}) {
 
 function intervalAgreesWithEvidence(start, end, items) {
   if (!items.length) return false;
-  const minStart = Math.min(...items.map(item => item.start));
-  const maxEnd = Math.max(...items.map(item => item.end));
-  const overlaps = items.some(item => intervalsOverlap(start, end, item.start, item.end));
-  return overlaps && start >= minStart - ALIGN_SLACK && end <= maxEnd + ALIGN_SLACK;
+  // The interval must be COVERED by the cited evidence, not merely overlap
+  // it (#229): the old span check (start >= earliest evidence start, end <=
+  // latest evidence end) let a cut stretch across a long uncited gap
+  // between two small cited items. Merge the cited intervals and require
+  // every part of [start, end] to sit inside them (± ALIGN_SLACK).
+  const merged = mergeIntervals(items.map(item => ({ start: item.start, end: item.end })));
+  let cursor = start;
+  for (const span of merged) {
+    if (span.end < cursor - ALIGN_SLACK) continue;
+    if (span.start > cursor + ALIGN_SLACK) return false;
+    cursor = Math.max(cursor, span.end);
+    if (cursor >= end - ALIGN_SLACK) return true;
+  }
+  return cursor >= end - ALIGN_SLACK;
 }
 
 function collectCitedIntervals(proposal) {
@@ -388,6 +398,16 @@ function collectCitedIntervals(proposal) {
         start: args.start,
         end: args.end,
         evidenceIds: step.evidenceIds || [],
+      });
+    } else if (Array.isArray(step?.evidenceIds) && step.evidenceIds.length) {
+      // A step that cites evidence but carries no finite interval must not
+      // escape the evidence checks (#229): include it with NaN bounds so
+      // the critic flags it as an invalid interval.
+      rows.push({
+        path: `steps[${i}]`,
+        start: NaN,
+        end: NaN,
+        evidenceIds: step.evidenceIds,
       });
     }
   }
@@ -555,6 +575,30 @@ export async function criticizeEditProposal(proposal, index, { knownTools = null
   const expected = expectedDurationAfterCuts(duration, cuts);
   if (expected !== null && expected < 0.05) {
     violations.push(violation('empty_plan', 'the proposal would remove the entire clip'));
+  }
+  // Steps-vs-cuts consistency (#229): when a proposal carries BOTH explicit
+  // steps and cuts, compileEditProposal runs the steps verbatim while the
+  // duration expectation comes from the cuts — if the two disagree, the
+  // commit-time duration check grades the wrong plan. When every step is a
+  // remove_range with finite bounds, derive the expectation from the steps
+  // too and refuse when they describe different edits.
+  if (expected !== null
+    && Array.isArray(proposal.steps) && proposal.steps.length
+    && cuts.length
+    && compiled.steps.length
+    && compiled.steps.every(step => step.tool === 'remove_range'
+      && isFiniteNumber(step.arguments?.start) && isFiniteNumber(step.arguments?.end))) {
+    const removedBySteps = mergeIntervals(compiled.steps.map(step => ({
+      start: step.arguments.start,
+      end: step.arguments.end,
+    }))).reduce((sum, item) => sum + (item.end - item.start), 0);
+    const stepsExpected = round3(Math.max(0, duration - removedBySteps));
+    if (Math.abs(stepsExpected - expected) > 0.25) {
+      violations.push(violation(
+        'contradictory_steps',
+        `the steps remove down to ${stepsExpected}s but the cuts describe ${expected}s — steps and cuts must describe the same edit`,
+      ));
+    }
   }
   const maxDuration = proposal.brief?.constraints?.maxDurationSeconds;
   if (isFiniteNumber(maxDuration) && expected !== null && expected > maxDuration + ALIGN_SLACK) {

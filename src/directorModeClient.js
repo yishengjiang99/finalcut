@@ -10,13 +10,33 @@ import {
 
 const approved = new Map();
 
+// An approval is a single-use, short-lived capability (#229): it is
+// consumed by the first successful commit check and expires after
+// APPROVAL_TTL_MS, so a proposalId the model captured earlier cannot be
+// replayed indefinitely by just calling commit_director_edit again.
+export const APPROVAL_TTL_MS = 30 * 60 * 1000;
+
 export function rememberApprovedProposal(proposal, plan, expectedDurationSeconds) {
   if (!proposal?.proposalId) return;
-  approved.set(proposal.proposalId, { proposal, plan, expectedDurationSeconds });
+  approved.set(proposal.proposalId, {
+    proposal,
+    plan,
+    expectedDurationSeconds,
+    expiresAt: Date.now() + APPROVAL_TTL_MS,
+  });
 }
 
 export function approvedProposal(proposalId) {
-  return approved.get(proposalId) || null;
+  const entry = approved.get(proposalId) || null;
+  if (entry && Number.isFinite(entry.expiresAt) && Date.now() > entry.expiresAt) {
+    approved.delete(proposalId);
+    return null;
+  }
+  return entry;
+}
+
+export function consumeApprovedProposal(proposalId) {
+  return approved.delete(proposalId);
 }
 
 export function clearApprovedProposals() {
@@ -78,7 +98,9 @@ export async function criticForCommit({ proposalId, index, knownTools = null }) 
     });
     return { ok: false, critic, preview, message: formatDirectorPreview(preview) };
   }
-  rememberApprovedProposal(critic.proposal, critic.plan, critic.expectedDurationSeconds);
+  // Single-use: a successful commit check consumes the approval (#229), so
+  // the same proposalId cannot be committed twice.
+  consumeApprovedProposal(proposalId);
   return {
     ok: true,
     proposal: critic.proposal,
