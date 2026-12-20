@@ -51,6 +51,13 @@ describe('overlay', () => {
 });
 
 describe('edits after captioning (safe behavior: follow, shift exactly, or clear with a notice)', () => {
+  it('undo restores the previous clip without treating the caption overlay as a timing change', () => {
+    const a = new Uint8Array([1]); const b = new Uint8Array([2]);
+    setTrack(a, { lines });
+    expect(carryTrackOnEdit(b, a, 'undo_last_edit', {})).toBe('none');
+    expect(getTrack(a).lines).toHaveLength(3);
+  });
+
   it('timeline-preserving edits carry the captions and the style to the new clip', () => {
     const a = new Uint8Array([1]); const b = new Uint8Array([2]);
     setTrack(a, { lines, style: { positionFromBottomPct: 33 } });

@@ -63,12 +63,11 @@ describe('Captions tab viewer/editor', () => {
 
   it('keeps a cue when its text is cleared so the user can retype', () => {
     const bytes = new Uint8Array([5, 5, 5]);
-    setTrack(bytes, { lines });
-    updateTrackLines(bytes, [{ ...lines[0], text: '' }, lines[1]]);
-    expect(getTrack(bytes).lines).toHaveLength(2);
-    expect(getTrack(bytes).lines[0].text).toBe('');
+    setTrack(bytes, { lines: [{ start: 0, end: 1, text: 'Hello', translation: '' }, { start: 1, end: 2, text: 'World', translation: '' }] });
+    updateTrackLines(bytes, [{ start: 0, end: 1, text: '', translation: '' }, { start: 1, end: 2, text: 'World', translation: '' }]);
+    expect(getTrack(bytes).lines.map(l => l.text)).toEqual(['', 'World']);
     expect(getTrack(bytes).lines[0].start).toBe(0);
-    expect(getTrack(bytes).lines[0].end).toBe(1.5);
+    expect(getTrack(bytes).lines[0].end).toBe(1);
   });
 
   it('lets the user clear a cue and retype without losing the cue or its timestamps', () => {

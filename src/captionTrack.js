@@ -187,6 +187,8 @@ export const CAPTIONS_CLEARED_NOTICE = 'I removed the caption overlay because th
 export function carryTrackOnEdit(previous, next, tool, args = {}) {
   const track = getTrack(previous);
   if (!track || !isObject(next) || previous === next) return 'none';
+  // Undo restores the previous clip, which still owns its own caption track.
+  if (tool === 'undo_last_edit') return 'none';
   if (videoHasBurnedCaptions(next)) return 'cleared'; // a burn happened: never overlay on top of it
   if (keepsTimeline(tool, args)) {
     setTrack(next, track);
