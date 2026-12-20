@@ -12,6 +12,7 @@ import { IOS_CAPTION_TOOLS } from './iosCaptionTools.js';
 import { MEDIA_ANALYSIS_TOOLS, MEDIA_ANALYSIS_TOOL_NAMES } from './mediaAnalysisTools.js';
 import { DIRECTOR_TOOLS, DIRECTOR_TOOL_NAMES } from './directorTools.js';
 import { EDIT_BRANCH_TOOLS, EDIT_BRANCH_TOOL_NAMES } from './editBranchTools.js';
+import { TRANSCRIPT_EDIT_TOOL_NAMES } from './transcriptEditTools.js';
 import { BEAT_SYNC_TOOLS, SYNC_CUTS_TO_BEATS_TOOL_NAME } from './beatSyncTool.js';
 import { HIGHLIGHT_REEL_TOOL, HIGHLIGHT_REEL_TOOL_NAME } from './highlightReelTools.js';
 import { IOS_VISION_TOOLS, IOS_VISION_TOOL_MEDIA_TYPES, LEVEL_HORIZON_TOOL_NAME, PICK_THUMBNAIL_TOOL_NAME } from './iosVisionTools.js';
@@ -54,6 +55,7 @@ export function mediaTypesForTool(name) {
   if (MEDIA_ANALYSIS_TOOL_NAMES.includes(name)) return ['video', 'audio'];
   if (DIRECTOR_TOOL_NAMES.includes(name)) return ['video', 'audio'];
   if (EDIT_BRANCH_TOOL_NAMES.includes(name)) return ['video', 'audio'];
+  if (TRANSCRIPT_EDIT_TOOL_NAMES.includes(name)) return ['video', 'audio'];
   if (name === HIGHLIGHT_REEL_TOOL_NAME) return ['video'];
   if (Object.prototype.hasOwnProperty.call(IOS_VISION_TOOL_MEDIA_TYPES, name)) return [...IOS_VISION_TOOL_MEDIA_TYPES[name]];
   if (Object.prototype.hasOwnProperty.call(IOS_TIMELINE_TOOL_MEDIA_TYPES, name)) return [...IOS_TIMELINE_TOOL_MEDIA_TYPES[name]];
@@ -94,6 +96,7 @@ function isStillVideoAnnotatable(name) {
   if (MEDIA_ANALYSIS_TOOL_NAMES.includes(name)) return false;
   if (DIRECTOR_TOOL_NAMES.includes(name)) return false;
   if (EDIT_BRANCH_TOOL_NAMES.includes(name)) return false;
+  if (TRANSCRIPT_EDIT_TOOL_NAMES.includes(name)) return false;
   if (name === SYNC_CUTS_TO_BEATS_TOOL_NAME) return false;
   if (name === HIGHLIGHT_REEL_TOOL_NAME || name === EDIT_RECIPE_TOOL_NAME) return false;
   if (name === LEVEL_HORIZON_TOOL_NAME) return false;
@@ -137,6 +140,7 @@ export function offeredToolsFor({ userAgent, mediaType } = {}) {
             && !MEDIA_ANALYSIS_TOOL_NAMES.includes(n)
             && !DIRECTOR_TOOL_NAMES.includes(n)
             && !EDIT_BRANCH_TOOL_NAMES.includes(n)
+            && !TRANSCRIPT_EDIT_TOOL_NAMES.includes(n)
             && n !== HIGHLIGHT_REEL_TOOL_NAME
             && n !== PICK_THUMBNAIL_TOOL_NAME
             && !HEAVY_EDIT_TOOL_NAMES.includes(n) && !timeline.has(n);

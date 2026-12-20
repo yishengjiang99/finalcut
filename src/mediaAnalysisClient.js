@@ -315,6 +315,43 @@ export function createMediaAnalysisExecutor(deps = {}) {
     return index;
   }
 
+  /**
+   * Transcript segments for a clip that analyze_media already ran. Used by
+   * the editor's transcript panel and delete_transcript_segments. Callers
+   * must not put this payload in model context.
+   */
+  async function loadTranscriptForClip({ bytes, jobId } = {}) {
+    let id = jobId || null;
+    if (!id && bytes) {
+      const fingerprint = await fingerprintBytes(bytes, { sha256 });
+      const entry = cachedEntryForBytes(fingerprint);
+      if (entry) id = entry.jobId;
+    }
+    if (!id) return null;
+    const transcriptRes = await fetchImpl(`${baseUrl}/api/jobs/${id}/transcript`, { headers: headers() });
+    if (transcriptRes.ok) {
+      const body = await transcriptRes.json().catch(() => null);
+      if (body?.ok && Array.isArray(body.segments)) return body;
+    }
+    const index = await loadIndexForClip({ bytes, jobId: id });
+    if (!index) return null;
+    const segments = Array.isArray(index.transcript) ? index.transcript.map(segment => ({
+      evidenceId: segment.id,
+      start: segment.start,
+      end: segment.end,
+      text: typeof segment.text === 'string' ? segment.text : '',
+      ...(segment.speaker ? { speaker: segment.speaker } : {}),
+    })) : [];
+    return {
+      ok: true,
+      assetId: index.assetId,
+      durationSeconds: index.durationSeconds,
+      transcriptStatus: index.features?.transcript?.status || 'skipped',
+      segmentCount: segments.length,
+      segments,
+    };
+  }
+
   async function searchClip({ bytes, jobId, query, kinds, range, limit, cursor } = {}) {
     let id = jobId || null;
     if (!id && bytes) {
@@ -341,6 +378,7 @@ export function createMediaAnalysisExecutor(deps = {}) {
     analyzeClip,
     searchClip,
     loadIndexForClip,
+    loadTranscriptForClip,
     cacheSize: () => cache.size,
     clearCache: () => cache.clear(),
     /** A new user turn starts: a decline from an earlier turn no longer mutes the prompt. */
