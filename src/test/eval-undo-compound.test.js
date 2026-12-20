@@ -120,17 +120,42 @@ describe('followup-undo-bw product handling', () => {
     expect(undoRecoveryMessage(failed, { undoOffered: false })).toContain('nothing was changed');
   });
 
-  it('blocks clear_effect and colour rebuilds after an undo request until undo succeeds', () => {
+  it('blocks clear_effect and colour rebuilds only after undo_last_edit failed, or when undo is not offered', () => {
     const start = [{ role: 'user', content: UNDO_PROMPT }];
-    const rebuild = undoRebuildCalls(start, [
+    expect(undoRebuildCalls(start, [
+      { name: 'clear_effect', arguments: { target: { clipId: 'clip' } } },
+      { name: 'undo_last_edit', arguments: {} },
+    ], { undoOffered: true })).toEqual([]);
+
+    const failed = convo(UNDO_PROMPT, ['undo_last_edit', {}, { ok: false, error: 'unsupported_on_device' }]);
+    const rebuild = undoRebuildCalls(failed, [
       { name: 'clear_effect', arguments: { target: { clipId: 'clip' } } },
       { name: 'apply_color_filter', arguments: { filter: 'none' } },
       { name: 'undo_last_edit', arguments: {} },
-    ]);
+    ], { undoOffered: false });
     expect(rebuild.map(call => call.name)).toEqual(['clear_effect', 'apply_color_filter']);
 
     const afterSuccess = convo(UNDO_PROMPT, ['undo_last_edit', {}, { ok: true }]);
     expect(undoRebuildCalls(afterSuccess, [{ name: 'clear_effect', arguments: {} }])).toEqual([]);
+  });
+
+  it('does not drop the first grayscale call in "Turn it black and white, then undo that change."', () => {
+    const prompt = 'Turn it black and white, then undo that change.';
+    const start = [{ role: 'user', content: prompt }];
+    expect(undoRequested(start)).toBe(true);
+    expect(undoRebuildCalls(start, [
+      { name: 'apply_color_filter', arguments: { filter: 'black_and_white' } },
+      { name: 'apply_effect', arguments: { effect: 'color_filter', params: { filter: 'black_and_white' } } },
+    ], { undoOffered: true })).toEqual([]);
+  });
+
+  it('does not treat "Go back to the beginning and trim the first 2 seconds" as an undo request', () => {
+    const prompt = 'Go back to the beginning and trim the first 2 seconds';
+    const start = [{ role: 'user', content: prompt }];
+    expect(undoRequested(start)).toBe(false);
+    expect(undoRebuildCalls(start, [
+      { name: 'trim_video', arguments: { start: 2, end: 24 } },
+    ], { undoOffered: true })).toEqual([]);
   });
 
   it('asks for recovery when the undo reply never mentions undo', () => {
@@ -217,6 +242,25 @@ describe('skipped-speed-saturate-mute-end completion check', () => {
     expect(missingCompoundEdits(m)).toEqual(['mute']);
   });
 
+  it('does not treat a louder/volume-up compound request as a missing mute', () => {
+    const prompt = 'Make it vertical for TikTok, add the title "SALE" in the centre, and turn the volume up.';
+    const done = convo(
+      prompt,
+      ['resize_video_preset', { preset: '9:16' }],
+      ['add_text', { text: 'SALE' }],
+      ['apply_effect', { effect: 'volume', params: { volume: 1.5 } }],
+    );
+    expect(missingCompoundEdits(done)).toEqual([]);
+
+    const louder = convo(
+      'Make it vertical, add a title that says SALE, and make it louder.',
+      ['resize_video_preset', { preset: '9:16' }],
+      ['add_text', { text: 'SALE' }],
+      ['adjust_audio_volume', { volume: 1.5 }],
+    );
+    expect(missingCompoundEdits(louder)).toEqual([]);
+  });
+
   it('tells the model that last-N-seconds mutes use the post-speed timeline', () => {
     const { content } = buildSystemMessage({ mediaType: 'video', undoTool: true });
     expect(content).toContain('the last 3 seconds');
@@ -292,6 +336,21 @@ describe('web chat recovery for the two eval failures', () => {
     expect(body.message).toMatch(/undo/i);
     expect(xaiCalls).toHaveLength(2);
     expect(xaiCalls[1].messages.at(-1).content).toContain('tap the Undo button');
+    expect(ffmpegSpy).not.toHaveBeenCalled();
+  });
+
+  it('forwards the first grayscale call for "Turn it black and white, then undo that change."', async () => {
+    xaiResponder = () => jsonResponse(completion({
+      content: null,
+      tool_calls: [toolCall('c1', 'apply_effect', { target: { clipId: 'clip' }, effect: 'color_filter', params: { filter: 'black_and_white' } })],
+    }));
+    const res = await post({
+      messages: [{ role: 'user', content: 'Turn it black and white, then undo that change.' }],
+      media: { type: 'video', duration: 24, width: 1280, height: 720 },
+    });
+    const body = await res.json();
+    expect(body.status).toBe('tool_calls');
+    expect(body.toolCalls.map(call => call.name)).toEqual(['apply_effect']);
     expect(ffmpegSpy).not.toHaveBeenCalled();
   });
 

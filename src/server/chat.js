@@ -818,11 +818,13 @@ export async function handleClientExecution(req, res, userId, profile = null) {
         continue;
       }
     }
-    // Undo request: a failed or skipped undo is not a cue to rebuild the earlier
-    // look with clear_effect or another mutation. Ask once more, and drop those
-    // rebuild calls so they never reach the editor.
+    // Undo request: a failed undo is not a cue to rebuild the earlier look with
+    // clear_effect or another mutation. Ask once more, and drop those rebuild
+    // calls so they never reach the editor. Do not drop the forward edit in a
+    // "do X, then undo" request before undo has been tried.
     if (!undoRecoveryAsked) {
-      const rebuild = undoRebuildCalls(conversation, modelToolCalls);
+      const undoOffered = offeredTools.some(t => t.function.name === 'undo_last_edit');
+      const rebuild = undoRebuildCalls(conversation, modelToolCalls, { undoOffered });
       if (rebuild.length) {
         const kept = modelToolCalls.filter(call => !rebuild.includes(call));
         if (kept.length) {
@@ -831,9 +833,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
           undoRecoveryAsked = true;
           modelMessages.push({
             role: 'system',
-            content: undoRecoveryMessage(conversation, {
-              undoOffered: offeredTools.some(t => t.function.name === 'undo_last_edit'),
-            }),
+            content: undoRecoveryMessage(conversation, { undoOffered }),
           });
           continue;
         }
@@ -841,9 +841,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
         undoRecoveryAsked = true;
         modelMessages.push({
           role: 'system',
-          content: undoRecoveryMessage(conversation, {
-            undoOffered: offeredTools.some(t => t.function.name === 'undo_last_edit'),
-          }),
+          content: undoRecoveryMessage(conversation, { undoOffered }),
         });
         continue;
       }

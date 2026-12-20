@@ -602,7 +602,9 @@ const EDIT_INTENTS = [
     tools: ['resize_video', 'resize_video_preset', 'crop_video', 'apply_edits', 'run_filter_graph'] },
   { id: 'rotate', re: /\brotate\b/i, tools: ['rotate_video', 'apply_edits', 'apply_effect', 'run_filter_graph'] },
   { id: 'text', re: /\b(title|text|caption that says|overlay text)\b/i, tools: ['add_text', 'run_filter_graph'] },
-  { id: 'mute', re: /\b(mute|volume|louder|quieter|turn (it |the audio )?(up|down))\b/i,
+  { id: 'mute', re: /\b(mute|silence|silent)\b/i,
+    tools: ['adjust_audio_volume', 'volume', 'mute_audio_track', 'apply_effect', 'audio_effect', 'set_clip_original_audio', 'run_filter_graph'] },
+  { id: 'volume', re: /\b(volume|louder|quieter|turn (it |the audio |the volume )?(up|down))\b/i,
     tools: ['adjust_audio_volume', 'volume', 'mute_audio_track', 'apply_effect', 'audio_effect', 'set_clip_original_audio', 'run_filter_graph'] },
   { id: 'captions', re: /\b(captions|subtitles)\b/i, tools: ['generate_captions', 'lyric_captions', 'style_captions'] },
   { id: 'blur', re: /\bblur\b/i, tools: ['blur_sharpen', 'run_ffmpeg', 'run_filter_graph', 'apply_effect'] },
@@ -650,7 +652,7 @@ const UNDO_FAILED_NOTE =
   'Do not clear effects, restore colour, apply a filter, or rebuild the earlier version with other tools. ' +
   'Tell the user to tap the Undo button in the editor, mention undo, and say nothing was changed.';
 
-const UNDO_REQUEST_RE = /\b(undo|revert|take (that|it) back|go back)\b/i;
+const UNDO_REQUEST_RE = /\bundo\b|\brevert (?:that|this|it|the last (?:edit|change)|the (?:edit|change))\b|\btake (?:that|it) back\b/i;
 const UNDO_KEEP_TOOLS = new Set([
   ...INFO_TOOLS,
   'undo_last_edit',
@@ -710,10 +712,22 @@ function callCoversMute(call) {
   return call.name === 'run_filter_graph' || call.name === 'run_ffmpeg';
 }
 
+function callCoversVolume(call) {
+  if (['adjust_audio_volume', 'volume', 'mute_audio_track', 'audio_effect', 'set_clip_original_audio'].includes(call.name)) {
+    return true;
+  }
+  if (call.name === 'apply_effect') {
+    const effect = effectName(call.args);
+    return effect === 'volume' || effect === 'mute';
+  }
+  return call.name === 'run_filter_graph' || call.name === 'run_ffmpeg';
+}
+
 function callCoversIntent(call, intent) {
   if (!call?.name) return false;
   if (intent.id === 'saturation') return callCoversSaturation(call);
   if (intent.id === 'mute') return callCoversMute(call);
+  if (intent.id === 'volume') return callCoversVolume(call);
   if (call.name === 'apply_edits') return false;
   return intent.tools.includes(call.name);
 }
@@ -723,7 +737,8 @@ function callCoversIntent(call, intent) {
  * more distinct edits and the model gives a final answer, return the requested
  * edits that no successful tool call covers. Conservative: only fires for 3+
  * detected edits, so single and two-part requests are never re-prompted.
- * apply_effect covers saturation or mute only when the effect matches that edit.
+ * apply_effect covers saturation, mute, or volume only when the effect matches that edit.
+ * Mute/silence requests need volume 0; louder/quieter/volume requests accept any volume change.
  */
 export function missingCompoundEdits(messages) {
   const text = userText(messages);
@@ -763,9 +778,14 @@ export function undoFailedInTurn(messages) {
   return false;
 }
 
-/** Mutating calls that would fake an undo when the user asked to undo and undo has not succeeded. */
-export function undoRebuildCalls(messages, calls) {
+/**
+ * Mutating calls that would fake an undo. Only after undo_last_edit was tried
+ * and failed, or when that tool is not offered. Forward edits that come before
+ * an undo in the same request are left alone.
+ */
+export function undoRebuildCalls(messages, calls, { undoOffered = true } = {}) {
   if (!undoRequested(messages) || undoSucceededInTurn(messages)) return [];
+  if (!undoFailedInTurn(messages) && undoOffered) return [];
   return (calls || []).filter(call => {
     const name = call.function?.name ?? call.name;
     return Boolean(name) && !UNDO_KEEP_TOOLS.has(name);
