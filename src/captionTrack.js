@@ -115,7 +115,9 @@ export function formatCaptionTimestamp(sec) {
   return stamp(sec, false);
 }
 
-/** Replace the cue list of an existing track. Empty list clears the track. */
+/** Replace the cue list of an existing track. Empty list clears the track.
+ * Blank cue text is kept so an in-progress edit is not deleted mid-keystroke;
+ * trackToSrt already skips blank cues on export. Delete is explicit. */
 export function updateTrackLines(bytes, lines) {
   const track = getTrack(bytes);
   if (!track) return null;
@@ -125,8 +127,7 @@ export function updateTrackLines(bytes, lines) {
       end: Number(l.end),
       text: String(l.text ?? ''),
       translation: String(l.translation ?? ''),
-    }))
-    .filter(l => l.text.trim() || l.translation.trim());
+    }));
   if (!nextLines.length) {
     clearTrack(bytes);
     return null;

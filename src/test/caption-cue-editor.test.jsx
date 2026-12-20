@@ -1,7 +1,24 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useState } from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import CaptionCueEditor from '../CaptionCueEditor.jsx';
 import { setTrack, getTrack, updateTrackLines, formatCaptionTimestamp } from '../captionTrack.js';
+
+function LiveCueEditor({ initial, hasTranslation = false }) {
+  const [lines, setLines] = useState(initial);
+  return (
+    <CaptionCueEditor
+      lines={lines}
+      hasTranslation={hasTranslation}
+      onChangeLine={(index, text, translation) => {
+        setLines(prev => prev.map((line, i) => (
+          i === index ? { ...line, text, ...(translation !== undefined ? { translation } : {}) } : line
+        )));
+      }}
+      onDeleteLine={(index) => setLines(prev => prev.filter((_, i) => i !== index))}
+    />
+  );
+}
 
 const lines = [
   { start: 0, end: 1.5, text: 'Hello there', translation: '' },
@@ -14,7 +31,7 @@ describe('Captions tab viewer/editor', () => {
   });
 
   it('renders start/end timestamps and editable text for each cue', () => {
-    render(<CaptionCueEditor lines={lines} />);
+    render(<CaptionCueEditor lines={lines} hasTranslation />);
     expect(screen.getByTestId('caption-cue-editor')).toBeInTheDocument();
     expect(screen.getByTestId('caption-cue-start-0')).toHaveTextContent(formatCaptionTimestamp(0));
     expect(screen.getByTestId('caption-cue-end-0')).toHaveTextContent(formatCaptionTimestamp(1.5));
@@ -26,7 +43,7 @@ describe('Captions tab viewer/editor', () => {
   it('lets the user edit a line and delete another', () => {
     const onChangeLine = vi.fn();
     const onDeleteLine = vi.fn();
-    render(<CaptionCueEditor lines={lines} onChangeLine={onChangeLine} onDeleteLine={onDeleteLine} />);
+    render(<CaptionCueEditor lines={lines} hasTranslation onChangeLine={onChangeLine} onDeleteLine={onDeleteLine} />);
     fireEvent.change(screen.getByTestId('caption-cue-text-0'), { target: { value: 'Hello edited' } });
     expect(onChangeLine).toHaveBeenCalledWith(0, 'Hello edited');
     fireEvent.click(screen.getByTestId('caption-cue-delete-1'));
@@ -42,6 +59,47 @@ describe('Captions tab viewer/editor', () => {
     expect(getTrack(bytes).lines).toHaveLength(1);
     updateTrackLines(bytes, []);
     expect(getTrack(bytes)).toBeNull();
+  });
+
+  it('keeps a cue when its text is cleared so the user can retype', () => {
+    const bytes = new Uint8Array([5, 5, 5]);
+    setTrack(bytes, { lines });
+    updateTrackLines(bytes, [{ ...lines[0], text: '' }, lines[1]]);
+    expect(getTrack(bytes).lines).toHaveLength(2);
+    expect(getTrack(bytes).lines[0].text).toBe('');
+    expect(getTrack(bytes).lines[0].start).toBe(0);
+    expect(getTrack(bytes).lines[0].end).toBe(1.5);
+  });
+
+  it('lets the user clear a cue and retype without losing the cue or its timestamps', () => {
+    render(<LiveCueEditor initial={[{ start: 0, end: 1.5, text: 'Hello there', translation: '' }]} />);
+    const field = screen.getByTestId('caption-cue-text-0');
+    fireEvent.change(field, { target: { value: '' } });
+    expect(screen.getByTestId('caption-cue-0')).toBeInTheDocument();
+    expect(screen.getByTestId('caption-cue-text-0')).toHaveValue('');
+    expect(screen.getByTestId('caption-cue-start-0')).toHaveTextContent(formatCaptionTimestamp(0));
+    expect(screen.getByTestId('caption-cue-end-0')).toHaveTextContent(formatCaptionTimestamp(1.5));
+    fireEvent.change(screen.getByTestId('caption-cue-text-0'), { target: { value: 'Retyped line' } });
+    expect(screen.getByTestId('caption-cue-text-0')).toHaveValue('Retyped line');
+    expect(screen.getByTestId('caption-cue-start-0')).toHaveTextContent(formatCaptionTimestamp(0));
+    expect(screen.getByTestId('caption-cue-end-0')).toHaveTextContent(formatCaptionTimestamp(1.5));
+  });
+
+  it('keeps the translation field mounted after the translation is cleared', () => {
+    const onChangeLine = vi.fn();
+    const { rerender } = render(
+      <CaptionCueEditor lines={lines} hasTranslation onChangeLine={onChangeLine} />,
+    );
+    fireEvent.change(screen.getByTestId('caption-cue-translation-1'), { target: { value: '' } });
+    expect(onChangeLine).toHaveBeenCalledWith(1, 'Second line', '');
+    rerender(
+      <CaptionCueEditor
+        lines={[lines[0], { ...lines[1], translation: '' }]}
+        hasTranslation
+        onChangeLine={onChangeLine}
+      />,
+    );
+    expect(screen.getByTestId('caption-cue-translation-1')).toHaveValue('');
   });
 
   it('shows an empty state when there are no cues', () => {

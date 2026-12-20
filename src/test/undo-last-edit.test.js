@@ -1,6 +1,6 @@
 // True undo + the web chat undo_last_edit tool. Pure / mocked — no ffmpeg.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { planUndoLastEdit } from '../editUndo.js';
+import { planUndoLastEdit, applyUndoStep, mediaForUndo, lastEditAfterUndo } from '../editUndo.js';
 import { webToolsFor, WEB_PROFILE } from '../server/v2.js';
 import { UNDO_LAST_EDIT_TOOL_NAME, undoLastEditToolDefinition, mediaTypesForTool } from '../server/toolsSchema.js';
 import { toolFunctions } from '../toolFunctions.js';
@@ -27,6 +27,44 @@ describe('true undo planning', () => {
 
   it('fails honestly on an original clip', () => {
     expect(planUndoLastEdit({ media, activeId: 1 })).toEqual({ ok: false, error: 'nothing_to_undo' });
+  });
+
+  it('keeps a restored clip\'s real parent so a second undo can walk the chain', () => {
+    const history = new Map(media.map(item => [item.id, item]));
+    const staleRendered = [{ id: 1, parentId: null, label: 'original' }];
+    const first = applyUndoStep({
+      media: staleRendered,
+      history,
+      activeId: 3,
+      lastEdit: { resultId: 3, parentId: 2 },
+    });
+    expect(first).toMatchObject({ ok: true, restoreId: 2, activeId: 2 });
+    expect(first.lastEdit).toEqual({ resultId: 2, parentId: 1 });
+
+    const second = applyUndoStep({
+      media: first.media,
+      history: first.media,
+      activeId: first.activeId,
+      lastEdit: first.lastEdit,
+      removedIds: first.removedIds,
+    });
+    expect(second).toMatchObject({ ok: true, restoreId: 1, activeId: 1 });
+    expect(second.lastEdit).toBeNull();
+  });
+
+  it('does not rewrite a known parent to parentId null when the rendered list is stale', () => {
+    const history = [
+      { id: 1, parentId: null },
+      { id: 2, parentId: 1 },
+      { id: 3, parentId: 2 },
+    ];
+    const snapshot = mediaForUndo({
+      rendered: [{ id: 1, parentId: null }],
+      history,
+      lastEdit: { resultId: 3, parentId: 2 },
+    });
+    expect(snapshot.find(item => item.id === 2)).toMatchObject({ id: 2, parentId: 1 });
+    expect(lastEditAfterUndo(snapshot, 2)).toEqual({ resultId: 2, parentId: 1 });
   });
 });
 

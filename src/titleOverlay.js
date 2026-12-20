@@ -125,8 +125,9 @@ export function titleDrawCoord(value, axis, fallback) {
   if (value === 'right' && axis === 'x') return '(w-text_w)-10';
   if (value === 'top' && axis === 'y') return '40';
   if (value === 'left' && axis === 'x') return '10';
+  if (value == null || value === '') return String(fallback);
   const n = Number(value);
-  if (Number.isFinite(n)) return String(Math.round(n));
+  if (Number.isFinite(n)) return String(Math.round(Math.min(16384, Math.max(0, n))));
   return String(fallback);
 }
 

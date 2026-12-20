@@ -8,6 +8,7 @@ import { formatCaptionTimestamp } from './captionTrack.js';
 export default function CaptionCueEditor({
   lines = [],
   disabled = false,
+  hasTranslation = false,
   onChangeLine,
   onDeleteLine,
 }) {
@@ -33,12 +34,12 @@ export default function CaptionCueEditor({
               onChange={(event) => onChangeLine?.(index, event.target.value)}
             />
           </label>
-          {line.translation ? (
+          {hasTranslation ? (
             <label className="caption-cue-text">
               <span className="sr-only">Translation line {index + 1}</span>
               <textarea
                 data-testid={`caption-cue-translation-${index}`}
-                value={line.translation}
+                value={line.translation || ''}
                 disabled={disabled}
                 rows={2}
                 onChange={(event) => onChangeLine?.(index, line.text, event.target.value)}

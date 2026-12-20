@@ -26,7 +26,7 @@ import { takePendingPrompt } from './pendingPrompt.js';
 import { newBuildAvailable } from './buildInfo.js';
 import { makeShareFile, canShareFile, shareOrDownload } from './shareFile.js';
 import { subscribeTracks, tracksVersion, getTrack, restoreTrack, trackToSrt, updateTrackLines } from './captionTrack.js';
-import { planUndoLastEdit, undoFailureMessage } from './editUndo.js';
+import { planUndoLastEdit, undoFailureMessage, mediaForUndo, lastEditAfterUndo } from './editUndo.js';
 import { videoHasBurnedCaptions } from './captionLineage.js';
 import { createClientLog } from './clientLog.js';
 import { exportCaptionedVideo, EXPORT_NOTICES } from './captionExport.js';
@@ -298,6 +298,8 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const mediaBytesRef = useRef(new Map()); // message id → Uint8Array
   const pendingResultBytesRef = useRef(null); // set by a tool just before it posts its result message
   const lastEditRef = useRef(null); // { resultId, parentId } of the latest produced clip, for same-turn undo
+  const editHistoryRef = useRef(new Map()); // id → { id, parentId } kept in sync before React re-renders
+  const removedMediaIdsRef = useRef(new Set());
 
   const activateMedia = (id) => {
     activeMediaIdRef.current = id;
@@ -597,6 +599,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         mediaBytesRef.current.set(id, resultBytes);
         parentId = activeMediaIdRef.current;
         lastEditRef.current = { resultId: id, parentId };
+        editHistoryRef.current.set(id, { id, parentId });
+        if (parentId != null && !editHistoryRef.current.has(parentId)) {
+          editHistoryRef.current.set(parentId, { id: parentId, parentId: null });
+        }
         activateMedia(id);
         if (currentJobRef.current) {
           const jobId = currentJobRef.current.id;
@@ -715,6 +721,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
         });
 
         mediaBytesRef.current.set(newVideos[newVideos.length - 1].id, data);
+        editHistoryRef.current.set(newVideos[newVideos.length - 1].id, { id: newVideos[newVideos.length - 1].id, parentId: null });
 
         // For the first file, set it as the main video for backward compatibility
         if (i === 0) {
@@ -953,26 +960,16 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     if (await selectMedia(item)) toast(`Edits now apply to “${item.label}”`);
   };
 
-  const mediaSnapshotForUndo = () => {
-    const rendered = mediaListRef.current;
-    if (rendered.length) return rendered;
-    return [];
-  };
-
   const undoLastEdit = async (targetId) => {
     const activeId = activeMediaIdRef.current;
     const last = lastEditRef.current;
     const undoId = targetId ?? (last?.resultId === activeId ? last.resultId : activeId);
-    let snapshot = mediaSnapshotForUndo();
-    if (!snapshot.find(item => item.id === undoId) && last?.resultId === undoId) {
-      snapshot = [
-        ...snapshot,
-        { id: last.resultId, parentId: last.parentId, label: 'edit result' },
-        ...(last.parentId != null && !snapshot.find(item => item.id === last.parentId)
-          ? [{ id: last.parentId, parentId: null, label: 'previous clip' }]
-          : []),
-      ];
-    }
+    const snapshot = mediaForUndo({
+      rendered: mediaListRef.current,
+      history: editHistoryRef.current,
+      lastEdit: last,
+      removedIds: [...removedMediaIdsRef.current],
+    });
     const plan = planUndoLastEdit({ media: snapshot, activeId, targetId: undoId });
     if (!plan.ok) {
       const message = undoFailureMessage(plan.error);
@@ -985,17 +982,19 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       toast(message);
       return { ok: false, message };
     }
-    const parentItem = mediaById(plan.restoreId) || { id: plan.restoreId, label: 'previous clip' };
+    const parentItem = snapshot.find(item => item.id === plan.restoreId) || { id: plan.restoreId, label: 'previous clip', parentId: null };
     setVideoFileData(parentBytes);
     activateMedia(plan.restoreId);
     const remove = new Set(plan.removeIds);
     setMessages(prev => prev.map(msg => (remove.has(msg.id) ? { ...msg, mediaRemoved: true } : msg)));
-    for (const id of plan.removeIds) mediaBytesRef.current.delete(id);
-    lastEditRef.current = parentItem.parentId != null
-      ? { resultId: parentItem.id, parentId: parentItem.parentId }
-      : null;
+    for (const id of plan.removeIds) {
+      mediaBytesRef.current.delete(id);
+      removedMediaIdsRef.current.add(id);
+      editHistoryRef.current.delete(id);
+    }
+    lastEditRef.current = lastEditAfterUndo(snapshot, plan.restoreId);
     const message = `Undid the last edit. The previous clip is active again, and the undone result was removed from Project Media.`;
-    toast(`Undid the last edit. Editing “${parentItem.label}”.`);
+    toast(`Undid the last edit. Editing “${parentItem.label || 'previous clip'}”.`);
     return { ok: true, bytes: parentBytes, restoreId: plan.restoreId, removeIds: plan.removeIds, message };
   };
 
@@ -1016,6 +1015,8 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     setMessages(prev => prev.map(msg => msg.id === item.id ? { ...msg, mediaRemoved: true } : msg));
     setUploadedVideos(prev => prev.filter(video => video.id !== item.id));
     mediaBytesRef.current.delete(item.id);
+    removedMediaIdsRef.current.add(item.id);
+    editHistoryRef.current.delete(item.id);
     if (item.id === activeMediaId) {
       const remaining = media.filter(other => other.id !== item.id);
       if (remaining.length > 0) {
@@ -1185,6 +1186,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
 
       const uploadedMessage = { role: 'user', content: '', apiContent: 'A video file is available for editing.', videoUrl: url, videoType: 'original', mimeType: 'video/mp4', name: 'sample-lake.mp4', id: messageIdCounterRef.current++ };
       mediaBytesRef.current.set(uploadedMessage.id, data);
+      editHistoryRef.current.set(uploadedMessage.id, { id: uploadedMessage.id, parentId: null });
       activateMedia(uploadedMessage.id);
       setMessages(prev => [...prev, uploadedMessage]);
       toast('Sample video loaded and ready for editing');
@@ -1514,6 +1516,9 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                   <CaptionCueEditor
                     lines={capTrack.lines}
                     disabled={isCallingAPI}
+                    hasTranslation={Boolean(
+                      capTrack.targetLanguage && capTrack.language && capTrack.targetLanguage !== capTrack.language
+                    )}
                     onChangeLine={(index, text, translation) => {
                       if (!bytes) return;
                       const next = capTrack.lines.map((line, i) => (

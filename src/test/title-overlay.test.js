@@ -64,6 +64,13 @@ describe('qualitative title size mapping', () => {
     expect(titleDrawCoord(resolved.y, 'y', 10)).toBe('(h-text_h)/2');
   });
 
+  it('falls back when a coordinate is null or empty instead of treating it as 0', () => {
+    expect(titleDrawCoord(null, 'x', 10)).toBe('10');
+    expect(titleDrawCoord('', 'y', 10)).toBe('10');
+    expect(titleDrawCoord(undefined, 'x', 10)).toBe('10');
+    expect(titleDrawCoord(24, 'x', 10)).toBe('24');
+  });
+
   it('offers qualitative size and position on the web add_text tool', () => {
     const tool = webToolsFor({ mediaType: 'video' }).find(t => t.function.name === 'add_text');
     expect(tool.function.description).toMatch(/big\/large 68/);
