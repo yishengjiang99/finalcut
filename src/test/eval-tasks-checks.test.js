@@ -15,7 +15,7 @@ import {
 } from '../../evals/executor.mjs';
 import { ensureFixtures, SILENCE } from '../../evals/fixtures/generate-fixtures.mjs';
 import { loadTaskFiles, selectTasks, validateTask } from '../../evals/load-tasks.mjs';
-import { detectBlack, detectSilence } from '../../evals/media.mjs';
+import { audioCorrelation, AUDIO_REPLACED_MAX_CORR, detectBlack, detectSilence } from '../../evals/media.mjs';
 
 const ffmpeg = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0;
 const tasksDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../evals/tasks');
@@ -544,4 +544,82 @@ describe.skipIf(!ffmpeg)('artifact checks against known good and bad outputs', (
     const plainRes = await one(vigCheck, { artifactPath: plain });
     expect(plainRes.pass).toBe(false);
   }, 180_000);
+
+  it('audio_replaced (differ) passes a real replacement and fails untouched or original-kept artifacts', async () => {
+    const one = async (check, ctx) => (await gradeTask({ id: 'x', checks: [check] }, ctx)).checks[0];
+    const task = tasks['gbk-epic-orchestral-ios'];
+    const replacedCheck = task.checks.find(c => c.id === 'audio_replaced');
+
+    // Untouched artifact: the original audio is still there — must fail.
+    // (Regression: the old ZCR reading also had to fail this; correlation
+    // keeps it failing at corr=1.)
+    const untouched = await sessionFor(manifest, task);
+    const un = await one(replacedCheck, ctxFrom(untouched.session));
+    expect(un.pass, un.evidence).toBe(false);
+    expect(un.evidence).toContain('corr=1');
+
+    // Stand-in soundtrack with the original removed: must pass. The old ZCR
+    // check failed exactly this case (330 Hz bed zcr 0.083 vs source 0.110,
+    // inside the 0.05 tolerance) on Main eval runs 30-35.
+    const replaced = await sessionFor(manifest, task);
+    const addRes = await executeTool(replaced.session, { name: 'add_soundtrack', args: { original_volume: 0 } });
+    expect(addRes.ok, addRes.message).toBe(true);
+    const rep = await one(replacedCheck, ctxFrom(replaced.session));
+    expect(rep.pass, rep.evidence).toBe(true);
+    expect(rep.evidence).toContain('corr=0');
+
+    // Stand-in mixed UNDER the untouched original (the executor default):
+    // the original is still audible, so "replaced" must fail (corr ~0.94).
+    const mixed = await sessionFor(manifest, task);
+    const mixRes = await executeTool(mixed.session, { name: 'add_soundtrack', args: {} });
+    expect(mixRes.ok, mixRes.message).toBe(true);
+    const mix = await one(replacedCheck, ctxFrom(mixed.session));
+    expect(mix.pass, mix.evidence).toBe(false);
+  }, 180_000);
+});
+
+describe('audioCorrelation', () => {
+  const sr = 8000;
+  const dec = (samples) => {
+    const pcm = Buffer.alloc(samples.length * 2);
+    samples.forEach((s, i) => pcm.writeInt16LE(Math.round(s), i * 2));
+    return { pcm, sampleRate: sr };
+  };
+  const sine = (hz, seconds, amp = 0.5) => {
+    const n = Math.floor(seconds * sr);
+    return Array.from({ length: n }, (_, i) => Math.sin(2 * Math.PI * hz * i / sr) * amp * 32767);
+  };
+
+  it('identical windows correlate at 1, a different tone at ~0', () => {
+    const src = dec(sine(440, 4));
+    const same = audioCorrelation(src, src, [1, 3], [1, 3]);
+    expect(same.corr).toBeGreaterThan(0.99);
+    const diff = audioCorrelation(dec(sine(330, 4)), src, [1, 3], [1, 3]);
+    expect(Math.abs(diff.corr)).toBeLessThan(AUDIO_REPLACED_MAX_CORR);
+  });
+
+  it('recovers the alignment of a shifted noise signal', () => {
+    let seed = 42;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648 - 0.5;
+    const base = Array.from({ length: 4 * sr }, () => rnd() * 20000);
+    const shifted = [...new Array(800).fill(0), ...base];
+    const r = audioCorrelation(dec(shifted), dec(base), [1, 3], [1, 3]);
+    expect(r.corr).toBeGreaterThan(0.99);
+    expect(r.lagSec).toBeCloseTo(-0.1, 2);
+  });
+
+  it('returns corr null with a reason when a window is silent', () => {
+    const tone = dec(sine(440, 4));
+    const mute = dec(new Array(4 * sr).fill(0));
+    expect(audioCorrelation(mute, tone, [1, 3], [1, 3])).toMatchObject({ corr: null, reason: 'out-silent' });
+    expect(audioCorrelation(tone, mute, [1, 3], [1, 3])).toMatchObject({ corr: null, reason: 'src-silent' });
+    expect(audioCorrelation(mute, mute, [1, 3], [1, 3])).toMatchObject({ corr: null, reason: 'both-silent' });
+  });
+
+  it('compares windows of different lengths over the shorter one', () => {
+    const src = dec(sine(440, 4));
+    const r = audioCorrelation(src, src, [1, 2], [1, 3]);
+    expect(r.samples).toBe(8000);
+    expect(r.corr).toBeGreaterThan(0.99);
+  });
 });

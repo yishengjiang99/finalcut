@@ -131,6 +131,98 @@ export function audioSignature(pcm, sampleRate, start, end) {
   };
 }
 
+/**
+ * Bar for "the original audio is gone": the largest absolute Pearson
+ * correlation between the output window and the source window (searched over
+ * small lags) must stay below this. Measured 2026-12-19 on the clip3 fixture
+ * through the executor's own mux: a genuinely replaced window (330 Hz stand-in
+ * bed, original_volume 0) scored 0.000; the unmodified source scored 1.000
+ * (raw copy and AAC re-encode alike); the same bed mixed UNDER the untouched
+ * original scored 0.944 absolute. 0.4 sits far from both sides.
+ */
+export const AUDIO_REPLACED_MAX_CORR = 0.4;
+
+const CORR_QUIET_RMS = 0.002;
+
+function windowSamples(pcm, sampleRate, start, end) {
+  const from = Math.max(0, Math.floor(start * sampleRate));
+  const to = Math.min(pcm.length / 2, Math.floor(end * sampleRate));
+  const out = new Float64Array(Math.max(0, to - from));
+  for (let i = 0; i < out.length; i += 1) out[i] = pcm.readInt16LE((from + i) * 2);
+  return out;
+}
+
+function rmsOfSamples(samples) {
+  if (!samples.length) return 0;
+  let sumSq = 0;
+  for (const s of samples) sumSq += s * s;
+  return Math.sqrt(sumSq / samples.length) / 32768;
+}
+
+/**
+ * Pearson correlation between an output window and a source window, both from
+ * decodeMono results ({ pcm, sampleRate }); the two decodes must share a
+ * sample rate. The reported corr is the largest ABSOLUTE correlation over
+ * lags within ±maxLagSec — the strictest reading: if the output matches the
+ * source at any nearby alignment, it is the source. corr is null when either
+ * window is near-silent (correlation undefined); callers decide from the
+ * returned rms values. Windows of different lengths compare over the shorter.
+ */
+export function audioCorrelation(outDec, srcDec, outWin, srcWin, { maxLagSec = 0.25 } = {}) {
+  if (outDec.sampleRate !== srcDec.sampleRate) {
+    throw new Error(`audioCorrelation: sample rates differ (${outDec.sampleRate} vs ${srcDec.sampleRate})`);
+  }
+  const sampleRate = outDec.sampleRate;
+  const outSamples = windowSamples(outDec.pcm, sampleRate, outWin[0], outWin[1]);
+  const srcSamples = windowSamples(srcDec.pcm, sampleRate, srcWin[0], srcWin[1]);
+  const outRms = rmsOfSamples(outSamples);
+  const srcRms = rmsOfSamples(srcSamples);
+  const n = Math.min(outSamples.length, srcSamples.length);
+  const base = { outRms, srcRms, samples: n, lagSec: 0 };
+  const outQuiet = outRms < CORR_QUIET_RMS;
+  const srcQuiet = srcRms < CORR_QUIET_RMS;
+  if (outQuiet || srcQuiet || n < 80) {
+    const reason = n < 80 ? 'short' : outQuiet && srcQuiet ? 'both-silent' : outQuiet ? 'out-silent' : 'src-silent';
+    return { ...base, corr: null, reason };
+  }
+  // The source is read with ±maxLagSec of padding around its window so a mux
+  // offset in either direction still finds its alignment inside the read.
+  const padFrom = Math.max(0, Math.floor((srcWin[0] - maxLagSec) * sampleRate));
+  const nominal = Math.floor(srcWin[0] * sampleRate) - padFrom;
+  const srcPad = windowSamples(srcDec.pcm, sampleRate, srcWin[0] - maxLagSec, srcWin[1] + maxLagSec);
+  const out = outSamples.subarray(0, n);
+  // Prefix sums over the padded source make each lag's mean/variance O(1).
+  const prefix = new Float64Array(srcPad.length + 1);
+  const prefixSq = new Float64Array(srcPad.length + 1);
+  for (let i = 0; i < srcPad.length; i += 1) {
+    prefix[i + 1] = prefix[i] + srcPad[i];
+    prefixSq[i + 1] = prefixSq[i] + srcPad[i] * srcPad[i];
+  }
+  let sumOut = 0;
+  let sumOutSq = 0;
+  for (let i = 0; i < n; i += 1) { sumOut += out[i]; sumOutSq += out[i] * out[i]; }
+  const varOut = n * sumOutSq - sumOut * sumOut;
+  if (varOut <= 0) return { ...base, corr: null, reason: 'flat' };
+  const maxLag = Math.floor(maxLagSec * sampleRate);
+  const lo = Math.max(0, nominal - maxLag);
+  const hi = Math.min(srcPad.length - n, nominal + maxLag);
+  let best = null;
+  for (let start = lo; start <= hi; start += 1) {
+    const sumSrc = prefix[start + n] - prefix[start];
+    const sumSrcSq = prefixSq[start + n] - prefixSq[start];
+    const varSrc = n * sumSrcSq - sumSrc * sumSrc;
+    if (varSrc <= 0) continue;
+    let cross = 0;
+    for (let i = 0; i < n; i += 1) cross += out[i] * srcPad[start + i];
+    const corr = (n * cross - sumOut * sumSrc) / Math.sqrt(varOut * varSrc);
+    if (best == null || Math.abs(corr) > Math.abs(best.corr)) {
+      best = { corr, lagSec: (start - nominal) / sampleRate };
+    }
+  }
+  if (!best) return { ...base, corr: null, reason: 'flat' };
+  return { ...base, corr: best.corr, lagSec: best.lagSec };
+}
+
 /** Same tone: zero-crossing rate close and neither side is silence while the other is not. */
 export function signaturesMatch(a, b, { zcrTol = 0.05 } = {}) {
   if (!a || !b || a.samples < 80 || b.samples < 80) return false;

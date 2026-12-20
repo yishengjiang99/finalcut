@@ -4,6 +4,8 @@ import { access, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import {
   ffmpeg,
+  AUDIO_REPLACED_MAX_CORR,
+  audioCorrelation,
   audioCutTimes,
   audioSignature,
   clusterTimes,
@@ -822,11 +824,33 @@ function checkTraceCall(check, ctx) {
 async function checkAudioSignature(check, ctx) {
   if (!ctx.artifactPath || !ctx.sourcePath) return fail('signature=missing');
   const [out, src] = await Promise.all([decodeMono(ctx.artifactPath), decodeMono(ctx.sourcePath)]);
+  if (check.differ) return checkAudioReplaced(check, out, src);
   const a = audioSignature(out.pcm, out.sampleRate, check.out[0], check.out[1]);
   const b = audioSignature(src.pcm, src.sampleRate, check.src[0], check.src[1]);
   const match = signaturesMatch(a, b);
-  const pass = check.differ ? !match : match;
-  return { pass, evidence: 'out@' + check.out.join('-') + ' vs src@' + check.src.join('-') + ': ' + (match ? 'match' : 'diff') + ' zcr=' + round3(a.zcr) + '/' + round3(b.zcr) };
+  return { pass: match, evidence: 'out@' + check.out.join('-') + ' vs src@' + check.src.join('-') + ': ' + (match ? 'match' : 'diff') + ' zcr=' + round3(a.zcr) + '/' + round3(b.zcr) };
+}
+
+/**
+ * differ:true — "the original audio in this window is gone", graded by
+ * correlation against the source window instead of tone statistics. The old
+ * ZCR-proximity reading called the executor's 330 Hz stand-in bed the same
+ * tone as the 440 Hz source (zcr 0.083 vs 0.110, inside the 0.05 tolerance)
+ * and failed genuinely replaced artifacts on Main eval runs 30–35.
+ * Correlation separates the cases by ~0.94 (see AUDIO_REPLACED_MAX_CORR).
+ */
+function checkAudioReplaced(check, out, src) {
+  const windows = 'out@' + check.out.join('-') + ' vs src@' + check.src.join('-');
+  const r = audioCorrelation(out, src, check.out, check.src);
+  if (r.corr == null) {
+    // Correlation is undefined when a window is near-silent. Output silent
+    // where the source had sound = replaced; sound where the source was
+    // silent = new audio; silence on both sides proves nothing (fail, strict).
+    const replaced = r.reason === 'out-silent' || r.reason === 'src-silent';
+    return { pass: replaced, evidence: `${windows}: corr=n/a(${r.reason}) outRms=${round3(r.outRms)} srcRms=${round3(r.srcRms)}` };
+  }
+  const pass = Math.abs(r.corr) < AUDIO_REPLACED_MAX_CORR;
+  return { pass, evidence: `${windows}: corr=${round3(r.corr)} lag=${round3(r.lagSec)}s max=${AUDIO_REPLACED_MAX_CORR}` };
 }
 
 function checkProjectClipCount(check, ctx) {
