@@ -5,6 +5,7 @@ import VideoPreview from './VideoPreview.jsx';
 import TimelineStrip from './TimelineStrip.jsx';
 import TranscriptPanel from './TranscriptPanel.jsx';
 import CaptionCueEditor from './CaptionCueEditor.jsx';
+import BranchBar from './BranchBar.jsx';
 import { soundtrackPrompt } from './soundtrackPrompt.js';
 
 // Timeline strip switch. (It was briefly set false on 2026-10-27 under a
@@ -304,6 +305,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const [health, setHealth] = useState(null); // null while checking, then { ok, ffmpegVersion }
   const [jobs, setJobs] = useState([]); // One per sent prompt, newest first
   const [compareIds, setCompareIds] = useState(() => new Set());
+  const [branchResetKey, setBranchResetKey] = useState(0);
   const [toastText, setToastText] = useState('');
   const toastTimerRef = useRef(null);
   const jobIdCounterRef = useRef(1);
@@ -1419,6 +1421,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     releaseExportBlobUrl();
     setExportConfirm(null);
     setExportSheet(null);
+    setBranchResetKey((key) => key + 1);
     toast('Started a new project');
   };
 
@@ -1810,6 +1813,31 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                     />}
               </div>
             </div>
+          )}
+          {view === 'editor' && (
+            <BranchBar
+              clipLoaded={Boolean(activeMedia && videoFileData)}
+              disabled={isCallingAPI}
+              resetKey={branchResetKey}
+              authKey={isSampleMode ? (sampleAccessToken || 'pending') : 'session'}
+              headers={() => (isSampleMode && !sampleAccessToken
+                ? { 'sample-mode-pending': '1' }
+                : getSampleAuthHeaders())}
+              getClipState={() => ({
+                bytes: videoFileData,
+                mediaId: activeMediaIdRef.current,
+                lastEdit: lastEditRef.current,
+              })}
+              getBytesForMedia={(id) => mediaBytesRef.current.get(id) || null}
+              restoreClipState={async ({ mediaId, lastEdit }) => {
+                const item = mediaListRef.current.find((row) => row.id === mediaId);
+                if (!item) return false;
+                const ok = await selectMedia(item);
+                if (ok) lastEditRef.current = lastEdit ?? null;
+                return ok;
+              }}
+              onNotice={toast}
+            />
           )}
           {view === 'editor' && (
             <div className="chat" ref={chatWindowRef}>

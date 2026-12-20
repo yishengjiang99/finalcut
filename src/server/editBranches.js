@@ -457,6 +457,15 @@ export function createEditBranchStore({
       return diffBranchPlans(left, right);
     },
 
+    async renameBranch({ userId, id, name } = {}) {
+      sanitizeUserId(userId);
+      const record = await readOwned(userId, id);
+      if (!record) return null;
+      record.name = normalizeName(name);
+      record.updatedAt = nowIso(now);
+      return writeRecord(record);
+    },
+
     async deleteBranch({ userId, id } = {}) {
       sanitizeUserId(userId);
       const record = await readOwned(userId, id);
@@ -503,6 +512,9 @@ export async function getBranch(input) {
 }
 export async function diffBranches(input) {
   return getEditBranchStore().diffBranches(input);
+}
+export async function renameBranch(input) {
+  return getEditBranchStore().renameBranch(input);
 }
 export async function deleteBranch(input) {
   return getEditBranchStore().deleteBranch(input);

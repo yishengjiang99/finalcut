@@ -2,6 +2,7 @@
 //
 //   POST   /api/edit-branches              create
 //   POST   /api/edit-branches/:id/fork     fork
+//   POST   /api/edit-branches/:id/rename   rename { name }
 //   GET    /api/edit-branches              list (?baseFingerprint=)
 //   GET    /api/edit-branches/:id          get
 //   POST   /api/edit-branches/diff         diff { leftId, rightId }
@@ -103,6 +104,22 @@ router.get('/api/edit-branches/:id', apiLimiter, requireAuthenticatedUser, async
   if (!userId) return;
   try {
     const branch = await getEditBranchStore().getBranch({ userId, id: req.params.id });
+    if (!branch) return res.status(404).json({ error: 'Edit branch not found', code: 'not_found' });
+    res.json({ ok: true, branch });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.post('/api/edit-branches/:id/rename', apiLimiter, requireAuthenticatedUser, async (req, res) => {
+  const userId = requireUser(req, res);
+  if (!userId) return;
+  try {
+    const branch = await getEditBranchStore().renameBranch({
+      userId,
+      id: req.params.id,
+      name: req.body?.name,
+    });
     if (!branch) return res.status(404).json({ error: 'Edit branch not found', code: 'not_found' });
     res.json({ ok: true, branch });
   } catch (error) {
