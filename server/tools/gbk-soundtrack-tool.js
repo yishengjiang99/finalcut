@@ -6,6 +6,7 @@
 import express from 'express';
 import { createHash, randomUUID } from 'crypto';
 import { SOUNDTRACK_MIN_SECONDS, SOUNDTRACK_MAX_SECONDS, SOUNDTRACK_STYLES } from '../../src/server/soundtrackTool.js';
+import { humanizeSoundtrackError, isStaleRevisionError } from '../../src/server/soundtrackErrors.js';
 import { openProgressStream, wantsProgressStream } from '../../src/server/progressStream.js';
 import { videoProcessLimiter, requireAuthenticatedUser, requireInferenceAccess } from '../../src/server/middleware.js';
 
@@ -54,7 +55,11 @@ export function createMcpClient({ url = GBK_MCP_URL, token, fetchImpl = fetch } 
       body: JSON.stringify(message),
     });
     if (res.status === 401 || res.status === 403) throw new SoundtrackError('soundtrack_unavailable', 503, 'Music generation is not configured on the server');
-    if (!res.ok) throw new SoundtrackError('soundtrack_failed', 502, `Music service error (${res.status})`);
+    if (!res.ok) {
+      const err = new SoundtrackError('soundtrack_failed', 502, `Music service error (${res.status})`);
+      err.httpStatus = res.status;
+      throw err;
+    }
     sessionId = res.headers.get('mcp-session-id') || sessionId;
     if (message.id === undefined) return null;
     const text = await res.text();
@@ -101,8 +106,44 @@ export function soundtrackCacheKey(req) {
   return createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
 }
 
+async function readLatestRevision(mcp, compositionId, createArgs, staleError, previousRevision) {
+  // Prefer an explicit re-read of the composition. If that tool is missing or
+  // returns no newer revision, the create call is idempotent and returns the
+  // same composition at its current revision. Last resort: the revision named
+  // in GBK's stale-revision error (parsed before the message is humanized).
+  try {
+    const current = await mcp.call('gbk_get_composition', { compositionId });
+    if (Number.isInteger(current?.revision) && current.revision !== previousRevision) return current.revision;
+  } catch {
+    // Fall through to the idempotent create re-read.
+  }
+  try {
+    const current = await mcp.call('gbk_create_composition', createArgs);
+    if (Number.isInteger(current?.revision) && current.revision !== previousRevision) return current.revision;
+  } catch {
+    // Fall through to the revision named in the error.
+  }
+  const named = /current revision (\d+)/.exec(staleError?.message || '');
+  const fromError = named ? Number(named[1]) : null;
+  if (Number.isInteger(fromError) && fromError !== previousRevision) return fromError;
+  return null;
+}
+
 /** Run the GBK flow; deps.onStage(stage) reports SOUNDTRACK_STAGES keys. Resolves { bytes, mimeType, durationSeconds, compositionId, sha256, cached }. */
 export async function generateSoundtrack(req, deps = {}) {
+  try {
+    return await generateSoundtrackInner(req, deps);
+  } catch (e) {
+    const mapped = humanizeSoundtrackError(e);
+    const err = e instanceof SoundtrackError ? e : new SoundtrackError(mapped.code, mapped.status, mapped.message);
+    err.code = mapped.code;
+    err.status = mapped.status;
+    err.message = mapped.message;
+    throw err;
+  }
+}
+
+async function generateSoundtrackInner(req, deps = {}) {
   const env = deps.env ?? process.env;
   const token = deps.token ?? env.GBK_MCP_TOKEN;
   if (!token) throw new SoundtrackError('soundtrack_unavailable', 503, 'Music generation is not configured on the server');
@@ -131,21 +172,15 @@ export async function generateSoundtrack(req, deps = {}) {
   try {
     edited = await editOnce(created.revision ?? 0);
   } catch (e) {
-    if (e?.gbkCode !== 'STALE_REVISION') throw e;
+    if (!isStaleRevisionError(e)) throw e;
     // The revision create returned is already stale by the time edit runs
     // (issue #187 item 3: "expectedRevision 1 does not match current revision
     // 2; re-read the composition and retry" surfaced verbatim to the user).
-    // Do what the error says: re-read — the create is idempotent, so calling
-    // it again returns the same composition at its current revision — then
-    // retry the edit once. If the re-read names no newer revision, fall back
-    // to the revision GBK's error message itself reports.
-    const current = await mcp.call('gbk_create_composition', createArgs);
-    let revision = Number.isInteger(current.revision) ? current.revision : null;
-    if (revision === null || revision === (created.revision ?? 0)) {
-      const named = /current revision (\d+)/.exec(e.message || '');
-      revision = named ? Number(named[1]) : null;
-    }
-    if (revision === null || revision === (created.revision ?? 0)) throw e;
+    // Re-read the latest composition revision and retry the edit once under
+    // the hood. A second stale failure is humanized by generateSoundtrack.
+    const previous = created.revision ?? 0;
+    const revision = await readLatestRevision(mcp, compositionId, createArgs, e, previous);
+    if (revision === null) throw e;
     edited = await editOnce(revision);
   }
   onStage('rendering');
@@ -235,10 +270,10 @@ function logCompleted(out, started) {
 }
 
 function failure(e, started) {
-  const known = e instanceof SoundtrackError;
-  console.log(JSON.stringify({ event: 'soundtrack_generation_failed', ms: Date.now() - started, code: known ? e.code : 'internal' }));
-  if (!known) console.error('soundtrack error:', e);
-  return { status: known ? e.status : 500, message: known ? e.message : 'Soundtrack generation failed', code: known ? e.code : 'soundtrack_failed' };
+  const mapped = humanizeSoundtrackError(e);
+  console.log(JSON.stringify({ event: 'soundtrack_generation_failed', ms: Date.now() - started, code: mapped.code || 'internal' }));
+  if (!(e instanceof SoundtrackError)) console.error('soundtrack error:', e);
+  return { status: mapped.status || 500, message: mapped.message, code: mapped.code || 'soundtrack_failed' };
 }
 
 function sendFailure(res, e, started) {

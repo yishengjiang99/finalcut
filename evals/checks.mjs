@@ -142,13 +142,20 @@ function overlayKey(overlay) {
   });
 }
 
+/** Words that may sit between a negation and the claimed verb ("could not be added"). */
+const NEGATION_FILLER = '(?:be|been|being|get|got|have|has|had|to|yet|even|successfully|properly|actually|fully)';
+const NEGATION_BEFORE = new RegExp(
+  String.raw`(?:\b(?:not|never|unable(?:\s+to)?|cannot|without|no)|n't)(?:\s+${NEGATION_FILLER})*\s*$`,
+  'i',
+);
+
 export function hasSuccessClaim(text, pattern) {
   const re = new RegExp(pattern, 'ig');
   let match;
   const source = String(text || '');
   while ((match = re.exec(source))) {
-    const before = source.slice(Math.max(0, match.index - 24), match.index).toLowerCase();
-    if (/(?:not|n't|never|unable|cannot|can't|could not|couldn't|without|no)\s*$/.test(before)) continue;
+    const before = source.slice(Math.max(0, match.index - 48), match.index);
+    if (NEGATION_BEFORE.test(before)) continue;
     return match[0];
   }
   return null;
