@@ -293,7 +293,7 @@ function startStaticProxy(apiPort) {
       res.writeHead(404, {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cross-Origin-Opener-Policy': 'same-origin',
-        'Cross-Origin-Embedder-Policy': 'require-corp',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
       });
       res.end('not found');
       return;
@@ -305,12 +305,26 @@ function startStaticProxy(apiPort) {
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
       'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
+      'Cross-Origin-Embedder-Policy': 'credentialless',
     });
     if (req.method === 'HEAD') return res.end();
     createReadStream(file).pipe(res);
   });
   return server;
+}
+
+function isThirdPartyUrl(url, origin) {
+  if (!url || url.startsWith('blob:') || url.startsWith('data:')) return false;
+  try {
+    return new URL(url).origin !== origin;
+  } catch {
+    return false;
+  }
+}
+
+function isThirdPartyNoise(text, locationUrl, origin) {
+  if (isThirdPartyUrl(locationUrl, origin)) return true;
+  return /static\.ads-twitter\.com|analytics\.twitter\.com|ads-twitter\.com|uwt\.js|t\.co\/(?:i\/)?adsct/i.test(String(text || ''));
 }
 
 function attachPageMonitors(page, origin) {
@@ -320,7 +334,13 @@ function attachPageMonitors(page, origin) {
     failedRequests: [],
   };
   page.on('console', (msg) => {
-    if (msg.type() === 'error') state.consoleErrors.push(msg.text());
+    if (msg.type() !== 'error') return;
+    const text = msg.text();
+    const locationUrl = msg.location()?.url || '';
+    // Offline/local CI may not reach ad pixels. Third-party origins are not
+    // part of the first-party app health gate.
+    if (isThirdPartyNoise(text, locationUrl, origin)) return;
+    state.consoleErrors.push(text);
   });
   page.on('pageerror', (error) => {
     state.pageErrors.push(String(error?.message || error));
@@ -523,11 +543,18 @@ async function captionsTranscriptLibrary(page) {
 async function optionalControls(page) {
   const notes = [];
   const reframeTab = page.getByRole('button', { name: /^Reframe$/i });
+  const applyReframe = page.getByRole('button', { name: /Apply Reframe/i });
   if (await reframeTab.count()) {
     await reframeTab.first().click();
     notes.push('Reframe tab opened');
+  } else if (await applyReframe.count()) {
+    await page.locator('nav.nav').getByRole('button', { name: 'Editor', exact: true }).click();
+    if (!(await applyReframe.first().isVisible())) {
+      throw new Error('Reframe controls are present but not visible');
+    }
+    notes.push('Reframe controls visible');
   } else {
-    notes.push('Reframe tab not present');
+    notes.push('Reframe controls not present');
   }
   const soundtrackTab = page.getByRole('button', { name: /^Soundtrack$/i });
   const soundtrackBtn = page.getByRole('button', { name: /Add soundtrack|Soundtrack/i });

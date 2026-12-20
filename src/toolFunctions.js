@@ -154,7 +154,7 @@ async function processVideoOnServer(operation, args, videoFileData) {
       'Content-Type': fileMimeType,
       'x-operation': operation,
       'x-args': JSON.stringify(args),
-      ...(sampleModeAccessToken ? { 'sample-access-token': sampleModeAccessToken } : {})
+      ...(sampleModeEnabled && sampleModeAccessToken ? { 'sample-access-token': sampleModeAccessToken } : {})
     },
     body: videoFileData
   });
@@ -191,7 +191,7 @@ const toolStatus = (text, progress, hint) => toolStatusListener?.({ text, ...(Nu
 // A named stage of a long tool run; the chat shows it with the elapsed seconds.
 const toolStage = (text) => toolStatusListener?.({ text, stage: true });
 
-export const sampleAuthHeaders = () => (sampleModeAccessToken ? { 'sample-access-token': sampleModeAccessToken } : {});
+export const sampleAuthHeaders = () => (sampleModeEnabled && sampleModeAccessToken ? { 'sample-access-token': sampleModeAccessToken } : {});
 
 // Failures that mean "this browser cannot do it", as opposed to a bad request or a bad file.
 const CAN_FALL_BACK = new Set(['unsupported_in_browser', 'wasm_load_failed', 'wasm_timeout']);
@@ -346,7 +346,7 @@ const FFMPEG_CLI_MIME_TYPES = {
   jpg: 'image/jpeg', png: 'image/png'
 };
 
-const ffmpegCliAuthHeaders = () => (sampleModeAccessToken ? { 'sample-access-token': sampleModeAccessToken } : {});
+const ffmpegCliAuthHeaders = () => (sampleModeEnabled && sampleModeAccessToken ? { 'sample-access-token': sampleModeAccessToken } : {});
 
 // Uploads the current media to POST /api/ffmpeg-cli/run and shows the result. Throws on failure,
 // with the FFmpeg stderr tail on error.stderr.

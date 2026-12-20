@@ -1041,7 +1041,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     // Sample sessions must wait for the short-lived sample token. Fetching
     // earlier sends no credentials and the browser logs the 401 as a console error.
     if ((startWithSample || isSampleMode) && !sampleAccessToken) return undefined;
-    const headers = sampleAccessToken
+    // Send the sample token only while the sample session is active. After the
+    // user uploads their own file, leftover sample credentials must not skip
+    // the signed-in session check.
+    const headers = ((startWithSample || isSampleMode) && sampleAccessToken)
       ? { 'sample-access-token': sampleAccessToken }
       : sampleAuthHeaders();
     let cancelled = false;

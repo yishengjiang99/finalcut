@@ -19,7 +19,7 @@ npm run verify:change -- --baseline evals/change-verify-baseline.json
 
 Screenshots land in `artifacts/verify-change/` (gitignored). The process exits `0` for `PASS` or `IMPROVED`, and `1` for `REGRESSED`.
 
-No third-party API keys are required. The runner starts `server.js` with local dummy session credentials and serves the real production build.
+No third-party API keys are required. The runner starts `server.js` with local dummy session credentials and serves the real production build with the same document isolation headers as grepawk.com (`COOP: same-origin`, `COEP: credentialless`).
 
 ## What the gate checks
 
