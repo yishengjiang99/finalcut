@@ -1419,6 +1419,9 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     }
     setShowLanding(false);
     setView(record.view === 'captions' || record.view === 'library' || record.view === 'transcript' || record.view === 'skills' || record.view === 'soundtrack' ? record.view : 'editor');
+    setSoundtrackResetKey((key) => key + 1);
+    setSoundtrackBusy(false);
+    soundtrackBusyRef.current = false;
     return true;
   };
 

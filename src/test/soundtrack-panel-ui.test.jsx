@@ -369,6 +369,33 @@ describe('SoundtrackPanel', () => {
     expect(screen.getByTestId('soundtrack-score-summary')).toHaveTextContent(/ducked under 1 speech stretch/);
   });
 
+  it('keeps status and score summary when re-rendered with the mixed bytes', async () => {
+    const mixed = new Uint8Array([8, 8, 8, 8]);
+    const generateMix = vi.fn(async ({ setVideoFileData }) => {
+      setVideoFileData?.(mixed);
+      return {
+        bytes: mixed,
+        summary: 'Upbeat soundtrack added and ducked under speech.',
+        scoreSummary: '120 BPM · pop · upbeat · music ducked under 1 speech stretch',
+      };
+    });
+    const { rerender } = renderPanel({ generateMix, setVideoFileData: vi.fn() });
+    fireEvent.click(screen.getByTestId('generate-mix-soundtrack'));
+    expect(await screen.findByText(/Upbeat soundtrack added/)).toBeInTheDocument();
+    rerender(
+      <SoundtrackPanel
+        bytes={mixed}
+        mimeType="video/mp4"
+        label="clip.mp4"
+        generateMix={generateMix}
+        setVideoFileData={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Upbeat soundtrack added/)).toBeInTheDocument();
+    expect(screen.getByTestId('soundtrack-score-summary')).toHaveTextContent(/120 BPM/);
+    expect(screen.getByTestId('soundtrack-score-summary')).toHaveTextContent(/ducked under 1 speech stretch/);
+  });
+
   it('sends duckUnderSpeech false after the toggle is turned off', async () => {
     const generateMix = vi.fn(async () => ({ summary: 'Upbeat soundtrack added.' }));
     renderPanel({ generateMix });
@@ -494,6 +521,7 @@ describe('soundtrack UI stays modular and off the ffmpeg binary', () => {
     expect(src).toMatch(/onBusyChange=\{handleSoundtrackBusyChange\}/);
     expect(src).toMatch(/soundtrackBusyRef/);
     expect(src).toMatch(/setSoundtrackResetKey/);
+    expect(src).toMatch(/restoreProjectRecord[\s\S]*setSoundtrackResetKey/);
     expect(src).toMatch(/\['soundtrack', 'Music'\]/);
     expect(src).not.toMatch(/featureFlag|rollout|cohort/i);
   });
