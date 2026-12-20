@@ -1478,7 +1478,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const handleImportProjectFile = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || editorBusy) return;
     try {
       const record = importProjectManifest(await file.text());
       if (!restoreProjectRecord(record)) {
@@ -1815,7 +1815,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
           <div className="project-actions">
             <button type="button" className="chip-btn" onClick={handleNewProject} disabled={editorBusy}>New Project / Clear Saved</button>
             <button type="button" className="chip-btn" onClick={handleExportProjectFile} disabled={!media.length}>Export project</button>
-            <button type="button" className="chip-btn" onClick={() => projectImportRef.current?.click()}>Import project</button>
+            <button type="button" className="chip-btn" onClick={() => projectImportRef.current?.click()} disabled={editorBusy}>Import project</button>
           </div>
           <h3 className="spaced">Recent jobs</h3>
           {finishedJobs.length === 0 && <p className="rail-empty">Finished edits show up here.</p>}

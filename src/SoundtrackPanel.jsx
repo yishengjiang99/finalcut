@@ -89,6 +89,7 @@ export default function SoundtrackPanel({
   const onBusyChangeRef = useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
   const lastGeneratedBytesRef = useRef(null);
+  const runTokenRef = useRef(0);
 
   const hasClip = Boolean(bytes);
   const video = isVideoClip({ mimeType, isAudio });
@@ -104,6 +105,7 @@ export default function SoundtrackPanel({
   };
 
   useEffect(() => {
+    runTokenRef.current += 1;
     lastGeneratedBytesRef.current = null;
     setMood(DEFAULT_SOUNDTRACK_MOOD);
     setCustomStyle('');
@@ -114,6 +116,9 @@ export default function SoundtrackPanel({
     setError('');
     setScoreSummary('');
     markAppBusy(false);
+    return () => {
+      runTokenRef.current += 1;
+    };
     // Reset is driven by a new project, not by callback identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
@@ -129,6 +134,8 @@ export default function SoundtrackPanel({
 
   const generate = async () => {
     if (blocked) return;
+    const token = runTokenRef.current;
+    const stale = () => token !== runTokenRef.current;
     setGenerating(true);
     setError('');
     setStatus('');
@@ -146,26 +153,36 @@ export default function SoundtrackPanel({
         duckUnderSpeech,
         busy: false,
         setVideoFileData: (data) => {
+          if (stale()) return;
           lastGeneratedBytesRef.current = data ?? null;
           if (typeof setVideoFileData === 'function') setVideoFileData(data);
         },
-        addMessage,
+        addMessage: (message) => {
+          if (stale()) return;
+          if (typeof addMessage === 'function') addMessage(message);
+        },
         loadIndex,
         analyzeClip,
-        onProgress: (labelText) => setProgress(labelText),
+        onProgress: (labelText) => {
+          if (!stale()) setProgress(labelText);
+        },
       });
+      if (stale()) return;
       if (result?.bytes) lastGeneratedBytesRef.current = result.bytes;
       setProgress('');
       setStatus(result?.summary || `${chosen.label} soundtrack added.`);
       setScoreSummary(result?.scoreSummary || '');
     } catch (err) {
+      if (stale()) return;
       setProgress('');
       setStatus('');
       setScoreSummary('');
       setError(friendlySoundtrackClientError(err));
     } finally {
-      setGenerating(false);
-      markAppBusy(false);
+      if (!stale()) {
+        setGenerating(false);
+        markAppBusy(false);
+      }
     }
   };
 

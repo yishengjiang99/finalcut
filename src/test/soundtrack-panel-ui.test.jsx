@@ -493,6 +493,55 @@ describe('SoundtrackPanel', () => {
     await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
   });
 
+  it('drops a late soundtrack result after resetKey changes mid-generation', async () => {
+    const mixed = new Uint8Array([7, 7, 7, 7]);
+    const setVideoFileData = vi.fn();
+    const addMessage = vi.fn();
+    let resolveMix;
+    const generateMix = vi.fn(({ setVideoFileData: applyBytes, addMessage: notify }) => new Promise((resolve) => {
+      resolveMix = () => {
+        applyBytes?.(mixed);
+        notify?.({ text: 'Processed video (adaptive soundtrack)' });
+        resolve({
+          bytes: mixed,
+          summary: 'Upbeat soundtrack added and ducked under speech.',
+          scoreSummary: '120 BPM · pop · upbeat',
+        });
+      };
+    }));
+    const { rerender } = render(
+      <SoundtrackPanel
+        bytes={VIDEO_BYTES}
+        mimeType="video/mp4"
+        label="clip.mp4"
+        resetKey={0}
+        generateMix={generateMix}
+        setVideoFileData={setVideoFileData}
+        addMessage={addMessage}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('generate-mix-soundtrack'));
+    expect(await screen.findByText('Analyzing clip…')).toBeInTheDocument();
+    rerender(
+      <SoundtrackPanel
+        bytes={VIDEO_BYTES}
+        mimeType="video/mp4"
+        label="clip.mp4"
+        resetKey={1}
+        generateMix={generateMix}
+        setVideoFileData={setVideoFileData}
+        addMessage={addMessage}
+      />,
+    );
+    resolveMix();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Upbeat' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(setVideoFileData).not.toHaveBeenCalled();
+    expect(addMessage).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Upbeat soundtrack added/)).toBeNull();
+    expect(screen.queryByTestId('soundtrack-score-summary')).toBeNull();
+    expect(screen.queryByText('Analyzing clip…')).toBeNull();
+  });
+
   it('resets mood, ducking, and status when a new project starts', () => {
     const { rerender } = renderPanel({ resetKey: 0 });
     fireEvent.click(screen.getByRole('button', { name: 'Ambient' }));
@@ -522,6 +571,8 @@ describe('soundtrack UI stays modular and off the ffmpeg binary', () => {
     expect(src).toMatch(/soundtrackBusyRef/);
     expect(src).toMatch(/setSoundtrackResetKey/);
     expect(src).toMatch(/restoreProjectRecord[\s\S]*setSoundtrackResetKey/);
+    expect(src).toMatch(/Import project<\/button>/);
+    expect(src).toMatch(/projectImportRef\.current\?\.click\(\)\} disabled=\{editorBusy\}/);
     expect(src).toMatch(/\['soundtrack', 'Music'\]/);
     expect(src).not.toMatch(/featureFlag|rollout|cohort/i);
   });
