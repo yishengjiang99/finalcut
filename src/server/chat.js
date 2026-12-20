@@ -181,9 +181,15 @@ const ROLE =
   'Not every message is an edit. Greetings, small talk, and questions or requests on any topic (general knowledge, advice, writing, code, anything else) ' +
   'are ordinary conversation: answer them directly and helpfully, as a general-purpose assistant would, without calling tools. ' +
   'Never decline a message because it is not about editing, and do not steer the user back to editing. ' +
-  'Only say an edit was made, changed or reverted when a tool result in this conversation confirms it; never describe an action you did not perform with a tool. ' +
+  'Only say an edit was made, changed or reverted when a tool result in this conversation confirms it; never describe an action you did not perform with a tool.';
+
+const UNDO_UNAVAILABLE =
   'You cannot undo or redo: no tool does it, and calling other tools to rebuild an earlier version is not an undo. ' +
   'When the user asks to undo, redo or go back to an earlier version, tell them to tap the Undo button in the editor, and say nothing was changed.';
+
+const UNDO_WITH_TOOL =
+  'When the user asks to undo, revert, or take back the last edit, call undo_last_edit. ' +
+  'Only say an edit was reverted when that tool result confirms it. Do not rebuild an earlier version with other tools.';
 
 function photoToolHints(effectIndex) {
   const color = effectIndex
@@ -236,7 +242,7 @@ function mediaGuidance(mediaType, { ffmpegFallback = false, stillVideoFromPhotos
       : ffmpegFallback ? ` These photo limits take priority over the routing rule below: never call ${FFMPEG_CLI_TOOL_NAME} on a photo.` : '');
 }
 
-export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, captionOverlay = false, stillVideoFromPhotos = false, speechAnswers = false, effectIndex = true } = {}) {
+export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, captionStyle = false, captionOverlay = false, stillVideoFromPhotos = false, speechAnswers = false, effectIndex = true, undoTool = false } = {}) {
   // The FFmpeg fallback handles videos and audio only, so it is never described for a photo.
   const fallbackGuidance = mediaType === 'image' || mediaType === 'none' ? ''
     : ffmpegFallback === 'filter_graph' ? RUN_FILTER_GRAPH_GUIDANCE
@@ -245,6 +251,7 @@ export function buildSystemMessage({ ffmpegFallback = false, mediaType = null, c
     : ffmpegFallback ? FFMPEG_FALLBACK_GUIDANCE : '';
   const sections = [
     ROLE,
+    undoTool ? UNDO_WITH_TOOL : UNDO_UNAVAILABLE,
     // Speech questions are not small talk: the audio is readable via read_speech.
     // Omitted unless that tool is offered, so web and older iOS builds are unchanged.
     speechAnswers ? SPEECH_ANSWER_GUIDANCE : '',
@@ -688,7 +695,8 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   const speechAnswers = offeredTools.some(t => t.function.name === READ_SPEECH_TOOL_NAME);
   const effectIndex = offeredTools.some(t => t.function.name === 'apply_effect');
   const captionOverlay = iosInfo.isFinalCapIos && Number.isSafeInteger(iosInfo.build) && iosInfo.build >= CAPTION_OVERLAY_MIN_BUILD;
-  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, captionOverlay, stillVideoFromPhotos, speechAnswers, effectIndex });
+  const undoTool = offeredTools.some(t => t.function.name === 'undo_last_edit');
+  const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, captionOverlay, stillVideoFromPhotos, speechAnswers, effectIndex, undoTool });
   const systemMessage = { role: 'system', content: `${baseSystem.content}\n\n${stableLines.join('\n')}` };
 
   const modelMessages = [systemMessage];

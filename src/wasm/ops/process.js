@@ -4,6 +4,7 @@
 import { buildTrimArgs } from './trim.js';
 import { X264 } from './encode.js';
 import { buildTextRecolorFilter } from '../../textRecolor.js';
+import { titleDrawCoord, titleDrawFontsize } from '../../titleOverlay.js';
 
 export class OpArgsError extends Error {
   constructor(message, code = 'invalid_arguments') {
@@ -238,9 +239,9 @@ export function buildVisualFilter(operation, args = {}, { isPhoto = false, fontF
     case 'add_text': {
       if (typeof args.text !== 'string' || !args.text.trim()) throw new OpArgsError('text is required for add_text');
       if (!fontFile) throw new OpArgsError('add_text needs a font file');
-      const x = Math.round(opt(args.x, 'x', 10, { min: 0, max: 16384 }));
-      const y = Math.round(opt(args.y, 'y', 10, { min: 0, max: 16384 }));
-      const fontsize = Math.round(opt(args.fontsize, 'fontsize', 24, { min: 1, max: 1000 }));
+      const x = titleDrawCoord(args.x, 'x', 10);
+      const y = titleDrawCoord(args.y, 'y', 10);
+      const fontsize = titleDrawFontsize(args.fontsize ?? args.size, 24);
       // The wasm core has no fontconfig, so drawtext is given the bundled font file.
       return `drawtext=fontfile=${fontFile}:expansion=none:text=${escapeDrawtext(args.text)}:x=${x}:y=${y}:fontsize=${fontsize}:fontcolor=${safeColor(args.color)}`;
     }

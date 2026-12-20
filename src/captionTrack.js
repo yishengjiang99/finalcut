@@ -110,6 +110,35 @@ const stamp = (sec, comma) => {
 // Markup in a cue (<i>…</i>) crashed Apple players when it reached a mov_text track, so it never does.
 const plainCue = (t) => String(t ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 
+/** Display timestamp for a caption cue (HH:MM:SS.mmm). */
+export function formatCaptionTimestamp(sec) {
+  return stamp(sec, false);
+}
+
+/** Replace the cue list of an existing track. Empty list clears the track.
+ * Blank cue text is kept so an in-progress edit is not deleted mid-keystroke;
+ * trackToSrt already skips blank cues on export. Delete is explicit. */
+export function updateTrackLines(bytes, lines) {
+  const track = getTrack(bytes);
+  if (!track) return null;
+  const nextLines = (lines || [])
+    .map(l => ({
+      start: Number(l.start),
+      end: Number(l.end),
+      text: String(l.text ?? ''),
+      translation: String(l.translation ?? ''),
+    }));
+  if (!nextLines.length) {
+    clearTrack(bytes);
+    return null;
+  }
+  const next = { ...track, lines: nextLines };
+  tracks.set(bytes, next);
+  persistTrack(bytes, next);
+  emit();
+  return next;
+}
+
 export function trackToSrt(track) {
   return track.lines
     .map(l => ({ l, text: plainCue(l.text), tr: translationToShow(l) ? plainCue(l.translation) : '' }))
@@ -158,6 +187,8 @@ export const CAPTIONS_CLEARED_NOTICE = 'I removed the caption overlay because th
 export function carryTrackOnEdit(previous, next, tool, args = {}) {
   const track = getTrack(previous);
   if (!track || !isObject(next) || previous === next) return 'none';
+  // Undo restores the previous clip, which still owns its own caption track.
+  if (tool === 'undo_last_edit') return 'none';
   if (videoHasBurnedCaptions(next)) return 'cleared'; // a burn happened: never overlay on top of it
   if (keepsTimeline(tool, args)) {
     setTrack(next, track);

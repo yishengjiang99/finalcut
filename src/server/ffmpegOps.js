@@ -10,6 +10,7 @@ import { stabilizeOptions } from './stabilize.js';
 import { assertPlanPresent, runFilterGraphToFile } from './filterGraphJob.js';
 import { buildReframeFilter } from './reframeVideo.js';
 import { buildTextRecolorFilter } from '../textRecolor.js';
+import { titleDrawCoord, titleDrawFontsize } from '../titleOverlay.js';
 import {
   EffectArgError,
   fillFfmpegTemplate,
@@ -364,9 +365,9 @@ export function buildVisualFilter(operation, parsedArgs = {}, mediaType = MEDIA_
       if (typeof parsedArgs.text !== 'string' || !parsedArgs.text.trim()) {
         throw new OpValidationError('text is required for add_text');
       }
-      const x = optionalInt(parsedArgs.x, 'x', 10, { min: 0, max: 16384 });
-      const y = optionalInt(parsedArgs.y, 'y', 10, { min: 0, max: 16384 });
-      const fontsize = optionalInt(parsedArgs.fontsize, 'fontsize', 24, { min: 1, max: 1000 });
+      const x = titleDrawCoord(parsedArgs.x, 'x', 10);
+      const y = titleDrawCoord(parsedArgs.y, 'y', 10);
+      const fontsize = titleDrawFontsize(parsedArgs.fontsize ?? parsedArgs.size, 24);
       const color = safeColor(parsedArgs.color, 'white');
       return `drawtext=expansion=none:text=${escapeDrawtext(parsedArgs.text)}:x=${x}:y=${y}:fontsize=${fontsize}:fontcolor=${color}`;
     }
@@ -737,7 +738,7 @@ export function applyOperation(command, operation, parsedArgs = {}, { mediaDurat
         .replace(/\r/g, '')
         .replace(/\t/g, '\\t');
       return command.videoFilters(
-        `drawtext=text='${escapedText}':x=${parsedArgs.x || 10}:y=${parsedArgs.y || 10}:fontsize=${parsedArgs.fontsize || 24}:fontcolor=${parsedArgs.color || 'white'}`
+        `drawtext=text='${escapedText}':x=${titleDrawCoord(parsedArgs.x, 'x', 10)}:y=${titleDrawCoord(parsedArgs.y, 'y', 10)}:fontsize=${titleDrawFontsize(parsedArgs.fontsize ?? parsedArgs.size, 24)}:fontcolor=${parsedArgs.color || 'white'}`
       ).audioCodec('copy');
     }
     case 'trim_video':

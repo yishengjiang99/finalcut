@@ -6,6 +6,8 @@
 import { runEditPlan } from './editPlan.js';
 import { captionSourceFor, videoHasBurnedCaptions } from './captionLineage.js';
 import { setTrack, getTrack, updateTrackStyle, trackToSrt } from './captionTrack.js';
+import { resolveTitleArgs } from './titleOverlay.js';
+import { srtHasSpeech, NO_SPEECH_CLIP_MESSAGE } from './server/captionHelpers.js';
 import { runLyricCaptionsWeb, describeSong, friendlyLyricCaptionsError } from './lyricCaptionsClient.js';
 import {
   streamingAvailable, runStreamingCaptions, friendlyStreamingError,
@@ -255,6 +257,25 @@ let effectLedger = { base: null, rendered: null, stack: [] };
 
 export function resetEffectLedgerForTests() {
   effectLedger = { base: null, rendered: null, stack: [] };
+}
+
+// Title ledger: add_text bakes onto a remembered pre-title base so a later
+// resize / move / reword / replace re-renders that title instead of stacking
+// a second overlay on the already-titled clip.
+let titleLedger = { base: null, rendered: null, args: null };
+
+export function resetTitleLedgerForTests() {
+  titleLedger = { base: null, rendered: null, args: null };
+}
+
+function titleBaseFor(bytes) {
+  if (titleLedger.rendered && bytes === titleLedger.rendered && titleLedger.base) return titleLedger.base;
+  return bytes;
+}
+
+function titlePreviousFor(bytes) {
+  if (titleLedger.rendered && bytes === titleLedger.rendered) return titleLedger.args;
+  return null;
 }
 
 function ledgerBaseFor(bytes) {
@@ -516,7 +537,11 @@ async function transcribeSpeech(videoFileData, fileMimeType, language) {
     form.append('language', language);
     const response = await fetch('/api/v2/transcribe-audio', { method: 'POST', headers: sampleAuthHeaders(), body: form });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error || `Cloud transcription failed (${response.status})`);
+    if (!response.ok) {
+      const err = new Error(body.error || `Cloud transcription failed (${response.status})`);
+      if (body.code) err.code = body.code;
+      throw err;
+    }
     return { srt: body.srt, vtt: body.vtt, how: `cloud transcription (uploaded ${Math.round(wav.length / 1024)} KB of audio, no video)` };
   }
   const { transcribeOnDevice } = await import('./whisper.js');
@@ -539,7 +564,11 @@ async function generateCaptionsInBrowser(args, inputVideoFileData, setVideoFileD
   const langDesc = language === 'auto' ? 'auto-detected' : language;
 
   const { srt, vtt, how } = await transcribeSpeech(videoFileData, fileMimeType, language);
-  if (!srt || !String(srt).trim()) throw new Error('No captions were generated from the audio');
+  if (!srtHasSpeech(srt)) {
+    const err = new Error(NO_SPEECH_CLIP_MESSAGE);
+    err.code = 'no_speech';
+    throw err;
+  }
   lastExecution.executedOn = 'browser';
 
   let translatedSrt = null;
@@ -577,7 +606,11 @@ async function generateCaptionsInBrowser(args, inputVideoFileData, setVideoFileD
   const primary = dedupeSrtCues(srt);
   const translatedTrack = translatedSrt ? translatedTrackWithoutDuplicates(primary, dedupeSrtCues(translatedSrt)) : '';
   const lines = srtToLines(primary, translatedTrack);
-  if (!lines.length) throw new Error('No captions were generated from the audio');
+  if (!lines.length || !srtHasSpeech(primary)) {
+    const err = new Error(NO_SPEECH_CLIP_MESSAGE);
+    err.code = 'no_speech';
+    throw err;
+  }
   const { height } = engine.summarizeProbe(await engine.probeMedia(videoFileData, fileMimeType));
   const styleSummary = attachCaptionTrack({
     source: videoFileData, lines, language, targetLanguage: translateLanguage || language, replacing, addMessage, videoHeight: height,
@@ -1004,19 +1037,47 @@ export const toolFunctions = {
   
   add_text: async (args, videoFileData, setVideoFileData, addMessage) => {
     try {
-      // Validate inputs - explicitly reject empty strings along with null/undefined
-      if (typeof args.text !== 'string' || args.text === '') {
+      const previous = titlePreviousFor(videoFileData);
+      const resolved = resolveTitleArgs(args || {}, previous);
+      if (typeof resolved.text !== 'string' || resolved.text.trim() === '') {
         throw new Error('Text is required and cannot be empty');
       }
 
-      const data = await processMedia('add_text', args, videoFileData);
-      setVideoFileData(data); // Update video data for subsequent edits
-      const videoUrl = URL.createObjectURL(new Blob([data], { type: 'video/mp4' }));
-      addMessage({ text: 'Processed video (text added):', videoUrl: videoUrl, mimeType: 'video/mp4' });
-      return 'Text added to video successfully.';
+      const base = titleBaseFor(videoFileData);
+      const data = await processMedia('add_text', resolved, base);
+      titleLedger = { base, rendered: data, args: resolved };
+      setVideoFileData(data);
+      const videoUrl = URL.createObjectURL(new Blob([data], { type: lastResultContentType || 'video/mp4' }));
+      const mimeType = (lastResultContentType || 'video/mp4').split(';')[0].trim();
+      addMessage({
+        text: previous ? 'Processed video (title replaced):' : 'Processed video (text added):',
+        videoUrl,
+        mimeType,
+      });
+      return previous
+        ? `Title replaced successfully (${resolved.fontsize}px).`
+        : `Text added to video successfully (${resolved.fontsize}px).`;
     } catch (error) {
       addMessage({ text: 'Error adding text to video: ' + error.message });
       return 'Failed to add text to video: ' + error.message;
+    }
+  },
+
+  undo_last_edit: async (_args, videoFileData, setVideoFileData, addMessage, project) => {
+    try {
+      if (typeof project?.undoLastEdit !== 'function') {
+        throw new Error('Undo is not available in this editor session');
+      }
+      const result = await project.undoLastEdit();
+      if (!result?.ok) {
+        throw new Error(result?.message || 'There is no edit to undo.');
+      }
+      if (result.bytes) setVideoFileData(result.bytes);
+      addMessage({ text: result.message || 'Undid the last edit.' });
+      return result.message || 'Undid the last edit. The previous clip is active again, and the undone result was removed from Project Media.';
+    } catch (error) {
+      addMessage({ text: 'Error undoing: ' + error.message });
+      return 'Failed to undo: ' + error.message + '. Nothing was changed.';
     }
   },
   
@@ -2153,6 +2214,11 @@ export const toolFunctions = {
     try {
       return await generateCaptionsInBrowser(args, inputVideoFileData, setVideoFileData, addMessage);
     } catch (error) {
+      if (error?.code === 'no_speech' || /no speech detected/i.test(error?.message || '')) {
+        lastExecution.errorCode = 'no_speech';
+        addMessage({ text: NO_SPEECH_CLIP_MESSAGE });
+        return `Failed to generate captions: ${NO_SPEECH_CLIP_MESSAGE}. 0 caption lines. Nothing was changed.`;
+      }
       addMessage({ text: 'Error generating captions: ' + error.message });
       return 'Failed to generate captions: ' + error.message;
     }

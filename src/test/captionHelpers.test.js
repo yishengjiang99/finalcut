@@ -67,5 +67,13 @@ Mundo`;
   it('rejects trivial silence hallucinations', () => {
     const you = `1\n00:00:00,000 --> 00:00:02,000\nyou`;
     expect(srtHasSpeech(you)).toBe(false);
+    expect(srtHasSpeech('1\n00:00:00,000 --> 00:00:01,000\n.')).toBe(false);
+    expect(srtHasSpeech('1\n00:00:00,000 --> 00:00:02,000\nThanks for watching.')).toBe(false);
+    expect(srtHasSpeech('   ')).toBe(false);
+    expect(srtHasSpeech('1\n00:00:00,000 --> 00:00:02,000\nHello everyone', { segments: [] })).toBe(false);
+  });
+
+  it('keeps real short speech such as Hello world', () => {
+    expect(srtHasSpeech('1\n00:00:00,000 --> 00:00:02,000\nHello world')).toBe(true);
   });
 
