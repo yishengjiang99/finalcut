@@ -158,6 +158,9 @@ export function mediaContextText(media, { thumbnailCount = 0, thumbnailsAsImages
   }
   if (media.codec) parts.push(`codec=${media.codec}`);
   let text = `Media context: ${parts.join(', ')}.`;
+  if (media.type === 'video' && media.duration !== undefined) {
+    text += ` The clip runs from 0s to ${media.duration}s. Use that duration when a cut names the middle or a dead section without timestamps.`;
+  }
   if (thumbnailCount > 0) {
     text += thumbnailsAsImages
       ? ` ${thumbnailCount} thumbnail frame(s) are attached as images for visual context.`

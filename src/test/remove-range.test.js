@@ -26,6 +26,13 @@ vi.mock('../wasm/ffmpegEngine.js', async (importOriginal) => {
         { codec_type: 'audio', codec_name: 'aac' },
       ],
     })),
+    captureAnalysisLog: vi.fn(async (_bytes, _mime, buildArgv) => {
+      const argv = buildArgv({ input: 'in.mp4' }).join(' ');
+      if (argv.includes('blackdetect')) {
+        return '[blackdetect @ 0x1] black_start:8 black_end:14 black_duration:6';
+      }
+      return '[silencedetect @ 0x1] silence_start: 8\n[silencedetect @ 0x1] silence_end: 14 | silence_duration: 6';
+    }),
   };
 });
 
@@ -103,6 +110,21 @@ describe('remove_range', () => {
     await expect(toolFunctions.remove_range({ start: 10, end: 10 }, clipOf(24), setVideoFileData, addMessage)).resolves.toMatch(/^Failed to remove range/);
     expect(engine.processMedia).not.toHaveBeenCalled();
     expect(setVideoFileData).not.toHaveBeenCalled();
+  });
+
+  it('cuts the measured dead middle when start and end are omitted', async () => {
+    const result = await toolFunctions.remove_range({}, clipOf(24), setVideoFileData, addMessage);
+    expect(result).toMatch(/^Removed 8–14s and joined the remaining parts into one video \(18s\)\./);
+    expect(engine.captureAnalysisLog).toHaveBeenCalled();
+    expect(engine.processMedia).toHaveBeenCalledWith('trim_video', { start: 0, end: 8, precise: true }, expect.anything(), expect.anything());
+    expect(engine.processMedia).toHaveBeenCalledWith('trim_video', { start: 14, end: 24, precise: true }, expect.anything(), expect.anything());
+    expect(setVideoFileData.mock.calls[0][0][0]).toBe(18);
+  });
+
+  it('still honors explicit timestamps when they are provided', async () => {
+    const result = await toolFunctions.remove_range({ start: 8, end: 14 }, clipOf(24), setVideoFileData, addMessage);
+    expect(result).toMatch(/^Removed 8–14s/);
+    expect(engine.captureAnalysisLog).not.toHaveBeenCalled();
   });
 });
 

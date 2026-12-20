@@ -19,12 +19,15 @@ import {
 } from '../src/server/silenceCut.js';
 import { fetchYouTubeAudio, parseYouTubeVideoId } from '../server/tools/youtube-audio-tool.js';
 import {
+  detectBlack,
+  detectSilence,
   drawtextFilter,
   ffmpeg,
   ffprobe,
   joinWithoutRange,
   renderFilters,
 } from './media.mjs';
+import { resolveRemoveRangeTimes } from '../src/removeRange.js';
 
 // Grouped iOS colour/look tools (build 67+). Each is stored on the clip as an
 // effect entry named after the tool, and rendered with an ffmpeg approximation.
@@ -1097,9 +1100,25 @@ export async function executeTool(session, call) {
     return ok(`Added text on ${ids.join(', ')}.`);
   }
   if (name === 'remove_range') {
-    const start = parseClock(args.start);
-    const end = parseClock(args.end);
-    if (start == null || end == null || end <= start) return fail('invalid_arguments', 'start and end must be a range');
+    let start = parseClock(args.start);
+    let end = parseClock(args.end);
+    if (start == null || end == null) {
+      const clip = openClip(session);
+      const info = await ffprobe(clip.renderedPath);
+      const silences = await detectSilence(clip.renderedPath, { minSec: 0.5 });
+      const blacks = await detectBlack(clip.renderedPath, { minSec: 0.5 });
+      const resolved = resolveRemoveRangeTimes({
+        start,
+        end,
+        duration: info.duration,
+        silences,
+        blacks,
+      });
+      if (!resolved) return fail('invalid_arguments', 'could not determine the middle section to remove');
+      start = resolved.start;
+      end = resolved.end;
+    }
+    if (end <= start) return fail('invalid_arguments', 'start and end must be a range');
     return cutOpenClip(session, start, end, 'Removed');
   }
   if (name === 'trim_video') {
