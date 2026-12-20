@@ -24,7 +24,7 @@ describe('compound request completion check', () => {
   });
 
   it('counts steps inside a successful run_edit_plan', () => {
-    const m = convo(COMBO, ['run_edit_plan', { steps: [{ tool: 'trim_video' }, { tool: 'adjust_speed' }, { tool: 'apply_effect' }] }]);
+    const m = convo(COMBO, ['run_edit_plan', { steps: [{ tool: 'trim_video' }, { tool: 'adjust_speed' }, { tool: 'apply_effect', arguments: { effect: 'saturation' } }] }]);
     expect(missingCompoundEdits(m)).toEqual([]);
   });
 

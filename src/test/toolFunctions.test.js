@@ -283,7 +283,8 @@ describe('toolFunctions', () => {
         mockSetVideoFileData,
         mockAddMessage
       );
-      expect(result).toBe('Video speed adjusted successfully.');
+      expect(result).toContain('Video speed adjusted successfully.');
+      expect(result).toContain('current timeline');
     });
 
     it('should handle slow speeds (< 0.5)', async () => {
@@ -293,7 +294,7 @@ describe('toolFunctions', () => {
         mockSetVideoFileData,
         mockAddMessage
       );
-      expect(result).toBe('Video speed adjusted successfully.');
+      expect(result).toContain('Video speed adjusted successfully.');
     });
 
     it('should handle fast speeds (> 2.0)', async () => {
@@ -303,7 +304,7 @@ describe('toolFunctions', () => {
         mockSetVideoFileData,
         mockAddMessage
       );
-      expect(result).toBe('Video speed adjusted successfully.');
+      expect(result).toContain('Video speed adjusted successfully.');
     });
   });
 

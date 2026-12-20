@@ -98,7 +98,7 @@ export const tools = [
     type: 'function',
     function: {
       name: 'adjust_speed',
-      description: 'Change the playback speed of the video and audio. A factor >1 speeds up, <1 slows down. Videos only — not supported for photos.',
+      description: 'Change the playback speed of the video and audio. A factor >1 speeds up, <1 slows down. Duration becomes duration / speed. Later edits use the new timeline: "the last 3 seconds" means the last 3 seconds of the clip after this speed change. Videos only — not supported for photos.',
       parameters: {
         type: 'object',
         properties: {
