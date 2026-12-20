@@ -35,6 +35,7 @@ Authenticated (`requireAuthenticatedUser`):
 
 - `POST /api/edit-branches` create
 - `POST /api/edit-branches/:id/fork` fork
+- `POST /api/edit-branches/:id/rename` rename `{ name }`
 - `GET /api/edit-branches?baseFingerprint=` list
 - `GET /api/edit-branches/:id` get
 - `POST /api/edit-branches/diff` `{ leftId, rightId }`

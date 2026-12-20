@@ -15,6 +15,7 @@ import {
   getBranch,
   diffBranches,
   deleteBranch,
+  renameBranch,
   matchBranchFingerprint,
   sanitizeUserId,
   setEditBranchStoreForTests,
@@ -293,6 +294,14 @@ describe('edit branch HTTP API', () => {
     expect(diffRes.status).toBe(200);
     const diff = (await diffRes.json()).diff;
     expect(diff.steps.some((row) => row.status === 'changed')).toBe(true);
+
+    const renameRes = await as('tok-a', `/api/edit-branches/${created.id}/rename`, {
+      method: 'POST',
+      body: { name: 'tighter cut' },
+    });
+    expect(renameRes.status).toBe(200);
+    expect((await renameRes.json()).branch.name).toBe('tighter cut');
+    expect((await renameBranch({ userId: 1, id: created.id, name: 'tighter cut' })).name).toBe('tighter cut');
 
     const delRes = await as('tok-a', `/api/edit-branches/${forked.id}`, { method: 'DELETE' });
     expect(delRes.status).toBe(200);
