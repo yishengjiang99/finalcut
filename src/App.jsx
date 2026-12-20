@@ -8,6 +8,7 @@ import DirectorSkillsPanel from './DirectorSkillsPanel.jsx';
 import SoundtrackPanel from './SoundtrackPanel.jsx';
 import CaptionCueEditor from './CaptionCueEditor.jsx';
 import BranchBar from './BranchBar.jsx';
+import ReframeControls, { SafeAreaOverlay } from './ReframeControls.jsx';
 import { soundtrackPrompt } from './soundtrackPrompt.js';
 
 // Timeline strip switch. (It was briefly set false on 2026-10-27 under a
@@ -253,6 +254,11 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const [soundtrackBusy, setSoundtrackBusy] = useState(false); // Adaptive soundtrack generate/mix in flight
   const soundtrackBusyRef = useRef(false);
   const [soundtrackResetKey, setSoundtrackResetKey] = useState(0);
+  const [reframeBusy, setReframeBusy] = useState(false); // Intelligent reframe in flight
+  const reframeBusyRef = useRef(false);
+  const [reframeResetKey, setReframeResetKey] = useState(0);
+  const [reframeSafeAreas, setReframeSafeAreas] = useState(false);
+  const [reframePreset, setReframePreset] = useState('9:16');
   const videoRef = useRef(null);
   const messageRef = useRef(null);
 
@@ -869,7 +875,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   const handleSend = async (textOverride = null) => {
     const hasStringOverride = typeof textOverride === 'string';
     const text = (hasStringOverride ? textOverride : chatInput).trim();
-    if (!text || isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current) return;
+    if (!text || isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current || reframeBusyRef.current) return;
     if (!hasStringOverride) setChatInput('');
     // Dismiss the on-screen keyboard after sending (the box shrinks back to one row via chatInput).
     textareaRef.current?.blur();
@@ -913,7 +919,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   // Voice: run a spoken request through the same chat/edit flow, then return the reply to speak.
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const editorBusy = isCallingAPI || skillsBusy || soundtrackBusy;
+  const editorBusy = isCallingAPI || skillsBusy || soundtrackBusy || reframeBusy;
   const busyRef = useRef(editorBusy);
   busyRef.current = editorBusy;
   const handleSkillsBusyChange = (busy) => {
@@ -925,6 +931,11 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     const next = Boolean(busy);
     soundtrackBusyRef.current = next;
     setSoundtrackBusy(next);
+  };
+  const handleReframeBusyChange = (busy) => {
+    const next = Boolean(busy);
+    reframeBusyRef.current = next;
+    setReframeBusy(next);
   };
   const runVoicePrompt = async (text) => {
     if (!text.trim()) return 'I did not catch an instruction.';
@@ -1062,7 +1073,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
 
   // Make a clip the target of the next edit.
   const selectMedia = async (item) => {
-    if (!item || isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current) return false;
+    if (!item || isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current || reframeBusyRef.current) return false;
     try {
       let bytes = mediaBytesRef.current.get(item.id);
       if (!bytes) {
@@ -1138,7 +1149,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   };
 
   const removeMedia = (item) => {
-    if (isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current) return;
+    if (isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current || reframeBusyRef.current) return;
     setMessages(prev => prev.map(msg => msg.id === item.id ? { ...msg, mediaRemoved: true } : msg));
     setUploadedVideos(prev => prev.filter(video => video.id !== item.id));
     mediaBytesRef.current.delete(item.id);
@@ -1159,7 +1170,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
   // never goes stale; it only calls the same handlers the buttons use.
   const agentBridgeRef = useRef(null);
   agentBridgeRef.current = {
-    busy: () => isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current,
+    busy: () => isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current || reframeBusyRef.current,
     messages: () => messagesRef.current
       .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
       .map(m => ({ id: m.id, role: m.role, text: m.content })),
@@ -1446,6 +1457,11 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     setSoundtrackResetKey((key) => key + 1);
     setSoundtrackBusy(false);
     soundtrackBusyRef.current = false;
+    setReframeResetKey((key) => key + 1);
+    setReframeSafeAreas(false);
+    setReframePreset('9:16');
+    setReframeBusy(false);
+    reframeBusyRef.current = false;
     toast('Started a new project');
   };
 
@@ -1471,6 +1487,9 @@ export default function App({ skipLanding = false, startWithSample = false } = {
       }
       await saveProject(record);
       setBranchResetKey((key) => key + 1);
+      setReframeResetKey((key) => key + 1);
+      setReframeSafeAreas(false);
+      setReframePreset('9:16');
       toast('Project restored from file');
     } catch (error) {
       toast('Could not import that project: ' + error.message);
@@ -1825,19 +1844,40 @@ export default function App({ skipLanding = false, startWithSample = false } = {
             <div className="preview-stage" data-testid="preview-stage">
               <div className="preview-stage-inner">
                 <div className="preview-stage-label">{activeMedia.label}</div>
-                {activeMedia.mimeType?.startsWith('image/')
-                  ? <img className="preview-stage-still" src={activeMedia.url} alt={activeMedia.label} />
-                  : <VideoPreview
-                      key={`stage-${activeMedia.id}`}
-                      videoUrl={activeMedia.url}
-                      title={activeMedia.label}
-                      mimeType={activeMedia.mimeType}
-                      captionTrack={trackOfMedia(activeMedia.id)}
-                      prominent
-                      onVideoMount={(el) => registerPreviewEl(activeMedia.id, el)}
-                    />}
+                <div className="preview-stage-picture">
+                  {activeMedia.mimeType?.startsWith('image/')
+                    ? <img className="preview-stage-still" src={activeMedia.url} alt={activeMedia.label} />
+                    : <VideoPreview
+                        key={`stage-${activeMedia.id}`}
+                        videoUrl={activeMedia.url}
+                        title={activeMedia.label}
+                        mimeType={activeMedia.mimeType}
+                        captionTrack={trackOfMedia(activeMedia.id)}
+                        prominent
+                        onVideoMount={(el) => registerPreviewEl(activeMedia.id, el)}
+                      />}
+                  {!activeMedia.isAudio && !activeMedia.mimeType?.startsWith('image/') && (
+                    <SafeAreaOverlay visible={reframeSafeAreas} preset={reframePreset} />
+                  )}
+                </div>
               </div>
             </div>
+          )}
+          {view === 'editor' && activeMedia && (
+            <ReframeControls
+              bytes={videoFileData}
+              mimeType={activeMedia.mimeType || fileMimeType}
+              label={activeMedia.label}
+              isAudio={Boolean(activeMedia.isAudio)}
+              busy={editorBusy}
+              resetKey={reframeResetKey}
+              showSafeAreas={reframeSafeAreas}
+              onShowSafeAreasChange={setReframeSafeAreas}
+              onPresetChange={setReframePreset}
+              onBusyChange={handleReframeBusyChange}
+              setVideoFileData={setWorkingVideoFileData}
+              addMessage={addMessage}
+            />
           )}
           {view === 'editor' && (
             <BranchBar
@@ -2080,7 +2120,7 @@ export default function App({ skipLanding = false, startWithSample = false } = {
                     onClick={(e) => { e.stopPropagation(); handleSampleClick(soundtrackPrompt(previewElsRef.current.get(activeMediaIdRef.current)?.duration)); }}>🎵</button>
                 )}
                 <VoiceButton runPrompt={runVoicePrompt} disabled={false} onNotice={toast} />
-                <button className="send-btn" title={isCallingAPI ? 'Stop' : 'Send'} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); isCallingAPI ? cancelRunning() : handleSend(); }} disabled={!isCallingAPI && (!chatInput.trim() || skillsBusy || soundtrackBusy)}>
+                <button className="send-btn" title={isCallingAPI ? 'Stop' : 'Send'} onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); isCallingAPI ? cancelRunning() : handleSend(); }} disabled={!isCallingAPI && (!chatInput.trim() || skillsBusy || soundtrackBusy || reframeBusy)}>
                   {isCallingAPI ? '■' : '↑'}
                 </button>
               </div>
