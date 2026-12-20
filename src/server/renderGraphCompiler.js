@@ -453,7 +453,12 @@ export function migrateSingleChainToRenderGraph(spec = {}) {
     : Array.isArray(spec.steps) ? spec.steps
       : [];
 
-  for (const step of steps) {
+  // Steps the migration cannot represent must fail loudly (#231): silently
+  // dropping remove_range / resize_video / concat steps produced a graph
+  // that rendered the uncut, unresized clip while reporting success.
+  const droppedSteps = [];
+
+  for (const [stepIndex, step] of steps.entries()) {
     const tool = toolName(step);
     const args = stepArgs(step);
     if (tool === 'trim_video' || tool === 'trim' || tool === 'trim_clip') {
@@ -492,7 +497,20 @@ export function migrateSingleChainToRenderGraph(spec = {}) {
       if (args.mute === true || args.enabled === false || args.volume === 0) originalAudio.mute = true;
     } else if (foundLegacyVideoEffect(tool)) {
       base.effects.push(legacyToolToEffect(tool, args));
+    } else {
+      droppedSteps.push({ index: stepIndex, tool: tool || null });
     }
+  }
+
+  if (droppedSteps.length) {
+    const names = droppedSteps.map(d => d.tool || '(unnamed step)').join(', ');
+    const error = new RenderGraphError(
+      `migration cannot represent these steps in a render graph: ${names}. `
+      + 'Refusing to migrate rather than silently dropping them.',
+    );
+    error.code = 'migration_dropped_steps';
+    error.droppedSteps = droppedSteps;
+    throw error;
   }
 
   const effectList = Array.isArray(spec.effects) ? spec.effects : [];

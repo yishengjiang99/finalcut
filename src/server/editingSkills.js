@@ -491,7 +491,18 @@ async function runComposeRenderGraph(input) {
     if (!input.spec || typeof input.spec !== 'object') {
       return fail('invalid_input', 'spec is required for migrate');
     }
-    const graph = migrateSingleChainToRenderGraph(input.spec);
+    let graph;
+    try {
+      graph = migrateSingleChainToRenderGraph(input.spec);
+    } catch (error) {
+      // Migration refuses specs with unrepresentable steps (#231): surface
+      // the dropped-steps list instead of an unhandled throw or, worse, a
+      // graph that silently omits them.
+      return fail(error?.code || 'migration_failed', error?.message || 'migration failed', {
+        ...(Array.isArray(error?.droppedSteps) ? { droppedSteps: error.droppedSteps } : {}),
+        ...(Array.isArray(error?.errors) ? { errors: error.errors } : {}),
+      });
+    }
     const checked = validateRenderGraph(graph);
     if (!checked.ok) {
       return fail('validation_failed', checked.errors?.[0] || 'migrated graph is invalid', {
