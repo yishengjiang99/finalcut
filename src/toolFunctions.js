@@ -1851,10 +1851,14 @@ export const toolFunctions = {
         : parseTimeToSeconds(args.end, 'end');
 
       // Missing times are not a reason to stall: find the interior dead /
-      // silent / black section, or the middle third of the measured duration.
+      // silent / black section and cut that. If none is found — or detection
+      // itself fails — cut nothing and say so; guessing a middle third
+      // would silently delete good content (#235).
+      let resolvedSource = 'explicit';
       if (start === null || end === null) {
         let silences = [];
         let blacks = [];
+        let detectionFailed = false;
         try {
           const silenceLog = await engine.captureAnalysisLog(videoFileData, mimeType, ({ input }) => [
             '-hide_banner', '-nostdin', '-i', input, '-af', silenceDetectFilter(SILENCE_DEFAULTS), '-vn', '-f', 'null', '-',
@@ -1870,11 +1874,17 @@ export const toolFunctions = {
           if (parsedBlack.openStart != null) blacks.push({ start: parsedBlack.openStart, end: total });
           lastExecution.executedOn = 'browser';
         } catch {
+          detectionFailed = true;
           silences = [];
           blacks = [];
         }
         const resolved = resolveRemoveRangeTimes({ start, end, duration: total, silences, blacks });
-        if (!resolved) throw new Error('The middle section to remove could not be determined from the clip');
+        if (!resolved) {
+          throw new Error(detectionFailed
+            ? 'The clip could not be analyzed for a silent or black section, and no start/end times were given — nothing was cut. Give the start and end times to remove.'
+            : 'No silent or black section was found in this clip, and no start/end times were given — nothing was cut. Give the start and end times to remove.');
+        }
+        resolvedSource = resolved.source;
         start = resolved.start;
         end = resolved.end;
       }
@@ -1908,7 +1918,16 @@ export const toolFunctions = {
       setVideoFileData(data);
       const videoUrl = URL.createObjectURL(new Blob([data], { type: lastResultContentType || 'video/mp4' }));
       addMessage({ text: `Processed video (removed ${round1(start)}–${round1(removeEnd)}s and joined the rest):`, videoUrl, mimeType: lastResultContentType || 'video/mp4' });
-      return `Removed ${round1(start)}–${round1(removeEnd)}s and joined the remaining parts into one video${actual !== null ? ` (${round1(actual)}s)` : ''}.`;
+      // Say how the range was chosen: a measured dead section or a lone
+      // explicit bound must not read as if both times were given (#235).
+      const sourceNote = {
+        silence: ' That range was the detected silent section.',
+        black: ' That range was the detected black section.',
+        silence_and_black: ' That range was the detected silent/black section.',
+        explicit_start: ' That cut ran from the start time given to the end of the clip.',
+        explicit_end: ' That cut ran from the start of the clip to the end time given.',
+      }[resolvedSource] || '';
+      return `Removed ${round1(start)}–${round1(removeEnd)}s and joined the remaining parts into one video${actual !== null ? ` (${round1(actual)}s)` : ''}.${sourceNote}`;
     } catch (error) {
       addMessage({ text: 'Error removing range: ' + error.message });
       return 'Failed to remove range: ' + error.message;

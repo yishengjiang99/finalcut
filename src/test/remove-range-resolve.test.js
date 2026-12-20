@@ -43,13 +43,25 @@ describe('remove-middle range resolution', () => {
     })).toBeNull();
   });
 
-  it('falls back to the middle third from clip duration when no dead section is measured', () => {
+  it('resolves to null when no dead section is measured — no middle-third guess (#235)', () => {
+    expect(resolveRemoveRangeTimes({ duration: 24 })).toBeNull();
+    expect(resolveRemoveRangeTimes({ duration: 24, silences: [], blacks: [] })).toBeNull();
+  });
+
+  it('keeps the middle third only as an explicit opt-in fallback', () => {
     expect(middleThirdRange(24)).toEqual({ start: 8, end: 16 });
-    expect(resolveRemoveRangeTimes({ duration: 24 })).toEqual({
+    expect(resolveRemoveRangeTimes({ duration: 24, fallback: 'middle_third' })).toEqual({
       start: 8,
       end: 16,
       source: 'middle_third',
     });
+  });
+
+  it('honors a lone explicit bound instead of discarding it (#235)', () => {
+    expect(resolveRemoveRangeTimes({ start: 8, duration: 24, silences: [{ start: 10, end: 12 }] }))
+      .toEqual({ start: 8, end: 24, source: 'explicit_start' });
+    expect(resolveRemoveRangeTimes({ end: 6, duration: 24 }))
+      .toEqual({ start: 0, end: 6, source: 'explicit_end' });
   });
 
   it('parses blackdetect log lines used to find a dead middle', () => {

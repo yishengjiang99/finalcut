@@ -126,6 +126,47 @@ describe('remove_range', () => {
     expect(result).toMatch(/^Removed 8–14s/);
     expect(engine.captureAnalysisLog).not.toHaveBeenCalled();
   });
+
+  it('honors a lone start bound: cuts from there to the end of the clip (#235)', async () => {
+    const result = await toolFunctions.remove_range({ start: 8 }, clipOf(24), setVideoFileData, addMessage);
+    expect(result).toMatch(/^Removed 8–24s and joined the remaining parts into one video \(8s\)\./);
+    expect(result).toContain('from the start time given to the end of the clip');
+    expect(engine.processMedia).toHaveBeenCalledTimes(1);
+    expect(engine.processMedia).toHaveBeenCalledWith('trim_video', { start: 0, end: 8, precise: true }, expect.anything(), expect.anything());
+  });
+
+  it('honors a lone end bound: cuts from the start of the clip to there (#235)', async () => {
+    const result = await toolFunctions.remove_range({ end: 6 }, clipOf(24), setVideoFileData, addMessage);
+    expect(result).toMatch(/^Removed 0–6s and joined the remaining parts into one video \(18s\)\./);
+    expect(result).toContain('from the start of the clip to the end time given');
+    expect(engine.processMedia).toHaveBeenCalledTimes(1);
+    expect(engine.processMedia).toHaveBeenCalledWith('trim_video', { start: 6, end: 24, precise: true }, expect.anything(), expect.anything());
+  });
+
+  it('cuts nothing and says so when detection finds no dead section (#235)', async () => {
+    engine.captureAnalysisLog.mockResolvedValueOnce('[silencedetect @ 0x1] silence_start: 0\n[silencedetect @ 0x1] silence_end: 0.4 | silence_duration: 0.4');
+    engine.captureAnalysisLog.mockResolvedValueOnce('[blackdetect @ 0x1] no black frames');
+    const result = await toolFunctions.remove_range({}, clipOf(24), setVideoFileData, addMessage);
+    expect(result).toMatch(/^Failed to remove range/);
+    expect(result).toContain('nothing was cut');
+    expect(engine.processMedia).not.toHaveBeenCalled();
+    expect(setVideoFileData).not.toHaveBeenCalled();
+  });
+
+  it('cuts nothing and says so when detection itself throws (#235)', async () => {
+    engine.captureAnalysisLog.mockRejectedValueOnce(new Error('engine busy'));
+    const result = await toolFunctions.remove_range({}, clipOf(24), setVideoFileData, addMessage);
+    expect(result).toMatch(/^Failed to remove range/);
+    expect(result).toContain('could not be analyzed');
+    expect(result).toContain('nothing was cut');
+    expect(engine.processMedia).not.toHaveBeenCalled();
+    expect(setVideoFileData).not.toHaveBeenCalled();
+  });
+
+  it('says the cut range was the detected section, not a given one (#235)', async () => {
+    const result = await toolFunctions.remove_range({}, clipOf(24), setVideoFileData, addMessage);
+    expect(result).toContain('That range was the detected silent/black section.');
+  });
 });
 
 describe('trim_video duration verification', () => {

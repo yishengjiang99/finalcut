@@ -1,7 +1,10 @@
-// Resolve the window remove_range should cut. Explicit timestamps always win.
-// When the user asked to cut a dead / silent / black middle (or "the middle")
-// without times, pick the measured interior dead section; if none is found,
-// fall back to the middle third of the clip duration.
+// Resolve the window remove_range should cut. Explicit timestamps always win
+// (a single explicit bound is honored too — the other side runs to the clip
+// edge). When the user asked to cut a dead / silent / black middle without
+// times, pick the measured interior dead section. If none is found, resolve
+// to null: cutting the middle third anyway would silently delete good
+// content and report it as a measured success (#235). The middle-third
+// fallback remains available only as an explicit opt-in.
 
 export const REMOVE_RANGE_EDGE_EPS = 0.05;
 export const REMOVE_RANGE_MIN_DEAD_SEC = 0.5;
@@ -117,8 +120,10 @@ export function pickInteriorDeadRange({ duration, silences = [], blacks = [], mi
 
 /**
  * Resolve start/end for a remove_range call.
- * Explicit timestamps always win. Otherwise use a detected interior dead
- * section, then the middle third of the duration.
+ * Explicit timestamps always win; a lone explicit bound is honored with the
+ * other side at the clip edge. Otherwise use a detected interior dead
+ * section. When nothing is detected, return null (cut nothing) unless the
+ * caller explicitly opts into the middle-third fallback.
  */
 export function resolveRemoveRangeTimes({
   start,
@@ -126,12 +131,18 @@ export function resolveRemoveRangeTimes({
   duration,
   silences = [],
   blacks = [],
-  fallback = 'middle_third',
+  fallback = 'none',
 } = {}) {
   const explicitStart = finiteNumber(start);
   const explicitEnd = finiteNumber(end);
   if (explicitStart !== null && explicitEnd !== null) {
     return { start: explicitStart, end: explicitEnd, source: 'explicit' };
+  }
+  if (explicitStart !== null || explicitEnd !== null) {
+    const total = finiteNumber(duration);
+    if (total === null || total <= 0) return null;
+    if (explicitStart !== null) return { start: explicitStart, end: total, source: 'explicit_start' };
+    return { start: 0, end: explicitEnd, source: 'explicit_end' };
   }
 
   const detected = pickInteriorDeadRange({ duration, silences, blacks });
