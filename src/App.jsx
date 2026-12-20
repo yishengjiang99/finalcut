@@ -30,7 +30,7 @@ import { track, trackOnce, sizeBucket, lengthBucket, landingProps } from './tele
 import { takePendingPrompt } from './pendingPrompt.js';
 import { newBuildAvailable } from './buildInfo.js';
 import { makeShareFile, canShareFile, shareOrDownload } from './shareFile.js';
-import { subscribeTracks, tracksVersion, getTrack, restoreTrack, trackToSrt, updateTrackLines } from './captionTrack.js';
+import { subscribeTracks, tracksVersion, getTrack, restoreTrack, trackToSrt, updateTrackLines, clearTrack } from './captionTrack.js';
 import { planUndoLastEdit, undoFailureMessage, mediaForUndo, lastEditAfterUndo, resetEditUndoState } from './editUndo.js';
 import { videoHasBurnedCaptions } from './captionLineage.js';
 import { createClientLog } from './clientLog.js';
@@ -1228,6 +1228,10 @@ export default function App({ skipLanding = false, startWithSample = false } = {
     if (isCallingAPI || skillsBusyRef.current || soundtrackBusyRef.current || reframeBusyRef.current) return;
     setMessages(prev => prev.map(msg => msg.id === item.id ? { ...msg, mediaRemoved: true } : msg));
     setUploadedVideos(prev => prev.filter(video => video.id !== item.id));
+    // A removed clip's caption track must not linger as an orphan (#240):
+    // clear it (and its persisted copy) while its bytes are still known.
+    const removedBytes = mediaBytesRef.current.get(item.id);
+    if (removedBytes) clearTrack(removedBytes);
     mediaBytesRef.current.delete(item.id);
     removedMediaIdsRef.current.add(item.id);
     editHistoryRef.current.delete(item.id);

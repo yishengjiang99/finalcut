@@ -129,7 +129,15 @@ export async function transcribeOnDevice(wav, { language = 'auto', onStatus } = 
   });
   const { srt, vtt, cues } = chunksToCaptions(output?.chunks, samples.length / SAMPLE_RATE);
   const { srtHasSpeech } = await import('./server/captionHelpers.js');
-  if (!cues.length || !srtHasSpeech(srt, { segments: output?.chunks })) {
+  // Audio evidence from the actual samples: a clip with real sound whose
+  // only words are filler ("Thank you.") is speech, not a silence
+  // hallucination (#240).
+  let audioPeak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = Math.abs(samples[i]);
+    if (v > audioPeak) audioPeak = v;
+  }
+  if (!cues.length || !srtHasSpeech(srt, { segments: output?.chunks, audioPeak })) {
     throw Object.assign(new Error('No speech detected in the audio.'), { code: 'no_speech' });
   }
   return { srt, vtt, device: loadedDevice };

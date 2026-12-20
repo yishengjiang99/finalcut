@@ -25,7 +25,7 @@ import { TRANSCRIPT_EDIT_TOOLS, TRANSCRIPT_EDIT_GUIDANCE } from './transcriptEdi
 import { editingSkillsRouter } from './editingSkillsRouter.js';
 import { splitAudioIfNeeded, transcribeWithOpenAI, mergeDiarizedSegmentsWithOffsets } from './captions.js';
 import { buildSrtAndVtt } from './utils.js';
-import { normalizeLanguageCode, srtHasSpeech } from './captionHelpers.js';
+import { normalizeLanguageCode, srtHasSpeech, wavPeakAmplitude } from './captionHelpers.js';
 import { DEFAULT_CLIP_LIMITS } from '../wasm/clipLimits.js';
 import { CLI_OUTPUT_FORMATS } from '../wasm/ops/multi.js';
 import { runProcess, FFMPEG_BIN } from '../../server/ffmpeg/ffmpeg-executor.js';
@@ -710,8 +710,11 @@ router.post('/api/v2/transcribe-audio', videoProcessLimiter, requireAuthenticate
     const chunks = await splitAudioIfNeeded(wavPath);
     for (const chunk of chunks) if (chunk.path !== wavPath) tmpFiles.push(chunk.path);
     const perChunk = await Promise.all(chunks.map(c => transcribeWithOpenAI(c.path, c.startSec, language === 'auto' ? null : language, { preferDiarization: false })));
-    const { srt, vtt } = buildSrtAndVtt(mergeDiarizedSegmentsWithOffsets(perChunk));
-    if (!srtHasSpeech(srt)) return res.status(422).json({ error: 'No speech detected in the audio.', code: 'no_speech' });
+    const segments = mergeDiarizedSegmentsWithOffsets(perChunk);
+    const { srt, vtt } = buildSrtAndVtt(segments);
+    // Audio evidence from the uploaded WAV itself (#240): filler-only words
+    // over real sound are genuine speech; over silence, hallucinations.
+    if (!srtHasSpeech(srt, { segments, audioPeak: wavPeakAmplitude(req.file.buffer) })) return res.status(422).json({ error: 'No speech detected in the audio.', code: 'no_speech' });
     return res.json({ srt, vtt, language });
   } catch (error) {
     console.error('Error in /api/v2/transcribe-audio:', error?.message || error);

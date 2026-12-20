@@ -26,6 +26,7 @@ import {
   srtHasSpeech,
   stripLlmFences,
   dedupeSegments,
+  wavPeakAmplitude,
 } from './captionHelpers.js';
 
 // ── Batch Audio Transcription Helpers ─────────────────────────────────────────
@@ -371,7 +372,10 @@ router.post('/api/generate-captions', videoProcessLimiter, requireAuthenticatedU
     const segments = mergeDiarizedSegmentsWithOffsets(chunkSegments);
     const { srt: srtContent, vtt: vttContent } = buildSrtAndVtt(segments);
 
-    if (!srtHasSpeech(srtContent)) {
+    // Audio evidence from the extracted WAV (#240): filler-only words over
+    // real sound are genuine speech; over silence they are hallucinations.
+    const wavBytes = await fs.readFile(tmpWavPath).catch(() => null);
+    if (!srtHasSpeech(srtContent, { segments, audioPeak: wavBytes ? wavPeakAmplitude(wavBytes) : undefined })) {
       return res.status(422).json({
         error: 'No speech detected in the audio. Try a clip with clearer dialogue, or set language explicitly (e.g. "en").',
       });

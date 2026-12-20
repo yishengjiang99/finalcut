@@ -7,7 +7,7 @@ import { runEditPlan } from './editPlan.js';
 import { captionSourceFor, videoHasBurnedCaptions } from './captionLineage.js';
 import { setTrack, getTrack, updateTrackStyle, trackToSrt } from './captionTrack.js';
 import { resolveTitleArgs } from './titleOverlay.js';
-import { srtHasSpeech, NO_SPEECH_CLIP_MESSAGE } from './server/captionHelpers.js';
+import { srtHasSpeech, NO_SPEECH_CLIP_MESSAGE, wavPeakAmplitude } from './server/captionHelpers.js';
 import { runLyricCaptionsWeb, describeSong, friendlyLyricCaptionsError } from './lyricCaptionsClient.js';
 import {
   streamingAvailable, runStreamingCaptions, friendlyStreamingError,
@@ -267,21 +267,24 @@ export function resetEffectLedgerForTests() {
 
 // Title ledger: add_text bakes onto a remembered pre-title base so a later
 // resize / move / reword / replace re-renders that title instead of stacking
-// a second overlay on the already-titled clip.
-let titleLedger = { base: null, rendered: null, args: null };
+// a second overlay on the already-titled clip. Keyed per clip by the
+// rendered bytes object (#240): a single global entry meant titling a
+// second clip silently forgot the first clip's pre-title base, so going
+// back and rewording the first title stacked a second overlay.
+let titleLedger = new Map();
+const TITLE_LEDGER_MAX = 4;
 
 export function resetTitleLedgerForTests() {
-  titleLedger = { base: null, rendered: null, args: null };
+  titleLedger = new Map();
 }
 
 function titleBaseFor(bytes) {
-  if (titleLedger.rendered && bytes === titleLedger.rendered && titleLedger.base) return titleLedger.base;
-  return bytes;
+  const entry = titleLedger.get(bytes);
+  return entry?.base || bytes;
 }
 
 function titlePreviousFor(bytes) {
-  if (titleLedger.rendered && bytes === titleLedger.rendered) return titleLedger.args;
-  return null;
+  return titleLedger.get(bytes)?.args || null;
 }
 
 function ledgerBaseFor(bytes) {
@@ -536,6 +539,9 @@ function describeMediaInfo(metadata, sizeBytes) {
 async function transcribeSpeech(videoFileData, fileMimeType, language) {
   toolStatus('Extracting audio…');
   const wav = await engine.extractSpeechAudio(videoFileData, fileMimeType);
+  // Measured audio evidence for the speech guard (#240): filler-only words
+  // over real sound are genuine speech; over silence they are hallucinations.
+  const audioPeak = wavPeakAmplitude(wav);
   if (getCloudCaptions()) {
     toolStatus('Transcribing in the cloud (audio only)…');
     const form = new FormData();
@@ -548,14 +554,14 @@ async function transcribeSpeech(videoFileData, fileMimeType, language) {
       if (body.code) err.code = body.code;
       throw err;
     }
-    return { srt: body.srt, vtt: body.vtt, how: `cloud transcription (uploaded ${Math.round(wav.length / 1024)} KB of audio, no video)` };
+    return { srt: body.srt, vtt: body.vtt, audioPeak, how: `cloud transcription (uploaded ${Math.round(wav.length / 1024)} KB of audio, no video)` };
   }
   const { transcribeOnDevice } = await import('./whisper.js');
   const { srt, vtt, device } = await transcribeOnDevice(wav, {
     language,
     onStatus: ({ phase, progress }) => toolStatus(phase === 'downloading' ? 'Downloading the speech model (first time only)…' : 'Transcribing on your device…', progress),
   });
-  return { srt, vtt, how: `transcribed on this device (${device === 'webgpu' ? 'WebGPU' : 'WebAssembly'}), nothing uploaded` };
+  return { srt, vtt, audioPeak, how: `transcribed on this device (${device === 'webgpu' ? 'WebGPU' : 'WebAssembly'}), nothing uploaded` };
 }
 
 // generate_captions in the browser: transcribe locally (or cloud audio-only if opted in),
@@ -569,8 +575,8 @@ async function generateCaptionsInBrowser(args, inputVideoFileData, setVideoFileD
   const burnIn = args.burn_in !== false;
   const langDesc = language === 'auto' ? 'auto-detected' : language;
 
-  const { srt, vtt, how } = await transcribeSpeech(videoFileData, fileMimeType, language);
-  if (!srtHasSpeech(srt)) {
+  const { srt, vtt, how, audioPeak } = await transcribeSpeech(videoFileData, fileMimeType, language);
+  if (!srtHasSpeech(srt, { audioPeak })) {
     const err = new Error(NO_SPEECH_CLIP_MESSAGE);
     err.code = 'no_speech';
     throw err;
@@ -612,7 +618,7 @@ async function generateCaptionsInBrowser(args, inputVideoFileData, setVideoFileD
   const primary = dedupeSrtCues(srt);
   const translatedTrack = translatedSrt ? translatedTrackWithoutDuplicates(primary, dedupeSrtCues(translatedSrt)) : '';
   const lines = srtToLines(primary, translatedTrack);
-  if (!lines.length || !srtHasSpeech(primary)) {
+  if (!lines.length || !srtHasSpeech(primary, { audioPeak })) {
     const err = new Error(NO_SPEECH_CLIP_MESSAGE);
     err.code = 'no_speech';
     throw err;
@@ -1096,7 +1102,11 @@ export const toolFunctions = {
 
       const base = titleBaseFor(videoFileData);
       const data = await processMedia('add_text', resolved, base);
-      titleLedger = { base, rendered: data, args: resolved };
+      titleLedger.set(data, { base, args: resolved });
+      // Bound retention: only the most recent few titled clips keep a base.
+      while (titleLedger.size > TITLE_LEDGER_MAX) {
+        titleLedger.delete(titleLedger.keys().next().value);
+      }
       setVideoFileData(data);
       const videoUrl = URL.createObjectURL(new Blob([data], { type: lastResultContentType || 'video/mp4' }));
       const mimeType = (lastResultContentType || 'video/mp4').split(';')[0].trim();

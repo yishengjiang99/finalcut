@@ -188,13 +188,75 @@ function isSilenceHallucination(text) {
 }
 
 /**
+ * Peak absolute amplitude (0..1) of a PCM WAV byte string, or null when the
+ * bytes are not a parseable 16-bit/float WAV. Used as audio evidence for
+ * srtHasSpeech: it distinguishes a genuinely silent file (peak ~0) from one
+ * that actually contains sound, without running ffmpeg.
+ */
+export function wavPeakAmplitude(bytes) {
+  try {
+    const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+    if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return null;
+    let fmt = null;
+    let data = null;
+    for (let offset = 12; offset + 8 <= buf.length;) {
+      const id = buf.toString('ascii', offset, offset + 4);
+      const size = buf.readUInt32LE(offset + 4);
+      const start = offset + 8;
+      if (id === 'fmt ') {
+        fmt = {
+          format: buf.readUInt16LE(start),
+          channels: Math.max(1, buf.readUInt16LE(start + 2)),
+          bitsPerSample: buf.readUInt16LE(start + 14),
+        };
+      } else if (id === 'data') {
+        data = buf.subarray(start, Math.min(buf.length, start + size));
+      }
+      if (fmt && data) break;
+      offset = start + size + (size % 2);
+    }
+    if (!fmt || !data) return null;
+    let peak = 0;
+    if (fmt.format === 1 && fmt.bitsPerSample === 16) {
+      for (let i = 0; i + 1 < data.length; i += 2) {
+        const v = Math.abs(data.readInt16LE(i) / 32768);
+        if (v > peak) peak = v;
+      }
+    } else if (fmt.format === 3 && fmt.bitsPerSample === 32) {
+      for (let i = 0; i + 3 < data.length; i += 4) {
+        const v = Math.abs(data.readFloatLE(i));
+        if (v > peak) peak = v;
+      }
+    } else {
+      return null;
+    }
+    return peak;
+  } catch {
+    return null;
+  }
+}
+
+/** Peak amplitude at/above which audio counts as containing real sound (≈ −34 dBFS). */
+export const SPEECH_AUDIO_PEAK = 0.02;
+
+/**
  * True when an SRT actually contains speech. Empty, whitespace-only, and
  * known Whisper/ASR silence hallucinations (a single tiny junk cue, "you",
  * "thanks for watching", punctuation) count as no speech.
  * `segments` is the detector's speech-segment list when the caller has one:
  * zero segments means the clip is speechless even if a junk cue appeared.
+ *
+ * The hallucination-phrase rejection only fires when the phrases really are
+ * implausible as speech (#240): when the caller supplies audio evidence
+ * (`audioPeak`, 0..1) showing the media contains real sound, filler-only
+ * speech — a genuine "Thank you." / "Bye." outro — counts as speech. The
+ * rejection still applies when the media is silent/near-silent (peak below
+ * SPEECH_AUDIO_PEAK), when no audio evidence is available (conservative
+ * default), when the same hallucination phrase repeats implausibly
+ * (≥3 identical cues), and for punctuation/symbol-only cues, which are
+ * never speech regardless of loudness.
  */
-export function srtHasSpeech(srt, { segments } = {}) {
+export function srtHasSpeech(srt, { segments, audioPeak } = {}) {
   if (Array.isArray(segments) && segments.length === 0) return false;
   const cues = parseSrtCues(srt);
   const texts = cues
@@ -202,9 +264,22 @@ export function srtHasSpeech(srt, { segments } = {}) {
     .filter(Boolean);
   if (!texts.length) return false;
 
-  if (texts.every(isSilenceHallucination)) return false;
-  if (texts.length === 1 && isSilenceHallucination(texts[0])) return false;
-  return true;
+  if (!texts.every(isSilenceHallucination)) return true;
+
+  // Every cue is hallucination-class. Punctuation/symbol-only cues contain
+  // no words and are never speech, however loud the audio is.
+  const hasWordChars = texts.some(t => /[\p{L}\p{N}]/u.test(t));
+  if (!hasWordChars) return false;
+
+  // The same stock phrase looped over and over is the classic silence
+  // hallucination pattern, not an outro.
+  const normalized = texts.map(t => t.toLowerCase().replace(/[.!?]+$/g, '').trim());
+  if (normalized.length >= 3 && normalized.every(t => t === normalized[0])) return false;
+
+  // With measured audio evidence, filler-only words over real sound are
+  // genuine speech; over silence/near-silence they are hallucinations.
+  if (Number.isFinite(audioPeak)) return audioPeak >= SPEECH_AUDIO_PEAK;
+  return false;
 }
 
 export const NO_SPEECH_CLIP_MESSAGE = 'No speech detected in this clip';
