@@ -13,7 +13,7 @@ document.
 | Test name | Header & Screenshots Refresh — Dec 2026 (created as "testone"; renamed 2026-12-18) |
 | Locale | en-US |
 | Traffic | 50% Treatment A / 50% original product page |
-| Status | Running (approved; started 2026-12-18; checked 2026-12-19: "Running (1 Day)", Collecting Data, no impressions reported yet) |
+| Status | Running (approved; started 2026-12-18; checked 2026-12-21: "Running (3 Days)", Collecting Data, first results reported) |
 | Treatments | Original (control) vs Treatment A |
 
 ## Hypothesis
@@ -127,12 +127,12 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
 | Field | Value |
 |---|---|
 | Submitted | 2026-12-18 ~10:20 AM PT (new App Review submission) |
-| Status | Running (1 Day) — Collecting Data |
+| Status | Running (3 Days) — Collecting Data, first results in |
 | Start date | 2026-12-18 |
 | End date | |
-| Impressions (original / Treatment A) | 0 / 0 (2026-12-19 check) |
-| Conversion rate (original / Treatment A) | 0.00% / 0.00% (2026-12-19 check) |
-| Lift | Treatment A improvement 0.00%, confidence 0% (no data yet) |
+| Impressions (original / Treatment A) | 194 / 173 (2026-12-21 check) |
+| Conversion rate (original / Treatment A) | 0.76% / 0.81% (2026-12-21 check) |
+| Lift | Treatment A improvement +6.19%, confidence 0% (2026-12-21 check; far from conclusive) |
 | Decision | Keep running; no conclusive signal yet |
 
 ## History
@@ -149,3 +149,9 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   in Collecting Data: Original 0 unique impressions, 0.00% conversion;
   Treatment A 0 unique impressions, 0.00% conversion, improvement 0.00%,
   confidence 0%. No conclusive signal; keep running.
+- 2026-12-21: Check (App Store Connect, ~11:30 AM MST): test Running
+  (3 Days), still Collecting Data, but first results are in. Original:
+  194 unique impressions, 0.76% conversion. Treatment A: 173 unique
+  impressions, 0.81% conversion, improvement +6.19%, confidence 0%.
+  Direction is positive but confidence is 0%, so no conclusive signal;
+  keep running, do not stop or apply a winner.
