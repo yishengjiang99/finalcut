@@ -13,7 +13,7 @@ document.
 | Test name | Header & Screenshots Refresh — Dec 2026 (created as "testone"; renamed 2026-12-18) |
 | Locale | en-US |
 | Traffic | 50% Treatment A / 50% original product page |
-| Status | Running (approved; started 2026-12-18; checked 2026-12-21: "Running (3 Days)", Collecting Data, first results reported) |
+| Status | Running (approved; started 2026-12-18; checked 2026-12-23: "Running (5 Days)", Collecting Data) |
 | Treatments | Original (control) vs Treatment A |
 
 ## Hypothesis
@@ -127,12 +127,12 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
 | Field | Value |
 |---|---|
 | Submitted | 2026-12-18 ~10:20 AM PT (new App Review submission) |
-| Status | Running (3 Days) — Collecting Data, first results in |
+| Status | Running (5 Days) — Collecting Data |
 | Start date | 2026-12-18 |
 | End date | |
-| Impressions (original / Treatment A) | 194 / 173 (2026-12-21 check) |
-| Conversion rate (original / Treatment A) | 0.76% / 0.81% (2026-12-21 check) |
-| Lift | Treatment A improvement +6.19%, confidence 0% (2026-12-21 check; far from conclusive) |
+| Impressions (original / Treatment A) | 678 / 666 (2026-12-23 check) |
+| Conversion rate (original / Treatment A) | 0.41% / 0.48% (2026-12-23 check) |
+| Lift | Treatment A improvement +18.06%, confidence 0% (2026-12-23 check; far from conclusive) |
 | Decision | Keep running; no conclusive signal yet |
 
 ## History
@@ -155,3 +155,11 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   impressions, 0.81% conversion, improvement +6.19%, confidence 0%.
   Direction is positive but confidence is 0%, so no conclusive signal;
   keep running, do not stop or apply a winner.
+- 2026-12-23: Check (App Store Connect, ~11:30 AM MST): test Running
+  (5 Days), still Collecting Data. Original: 678 unique impressions,
+  0.41% conversion. Treatment A: 666 unique impressions, 0.48%
+  conversion, improvement +18.06%, confidence 0%. Improvement trend
+  dipped to about -10% on Dec 19, then rose above baseline to roughly
+  +20% by Dec 21 and held through Dec 22. Direction remains positive
+  but confidence is still 0%, so no conclusive signal; keep running,
+  do not stop or apply a winner.
