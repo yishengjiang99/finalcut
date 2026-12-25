@@ -13,7 +13,7 @@ document.
 | Test name | Header & Screenshots Refresh — Dec 2026 (created as "testone"; renamed 2026-12-18) |
 | Locale | en-US |
 | Traffic | 50% Treatment A / 50% original product page |
-| Status | Running (approved; started 2026-12-18; checked 2026-12-23: "Running (5 Days)", Collecting Data) |
+| Status | Running (approved; started 2026-12-18; checked 2026-12-25: "Running (7 Days)", Collecting Data) |
 | Treatments | Original (control) vs Treatment A |
 
 ## Hypothesis
@@ -127,12 +127,12 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
 | Field | Value |
 |---|---|
 | Submitted | 2026-12-18 ~10:20 AM PT (new App Review submission) |
-| Status | Running (5 Days) — Collecting Data |
+| Status | Running (7 Days) — Collecting Data |
 | Start date | 2026-12-18 |
 | End date | |
-| Impressions (original / Treatment A) | 678 / 666 (2026-12-23 check) |
-| Conversion rate (original / Treatment A) | 0.41% / 0.48% (2026-12-23 check) |
-| Lift | Treatment A improvement +18.06%, confidence 0% (2026-12-23 check; far from conclusive) |
+| Impressions (original / Treatment A) | 924 / 880 (2026-12-25 check) |
+| Conversion rate (original / Treatment A) | 0.30% / 0.36% (2026-12-25 check) |
+| Lift | Treatment A improvement +19.25%, confidence 0% (2026-12-25 check; far from conclusive) |
 | Decision | Keep running; no conclusive signal yet |
 
 ## History
@@ -162,4 +162,12 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   dipped to about -10% on Dec 19, then rose above baseline to roughly
   +20% by Dec 21 and held through Dec 22. Direction remains positive
   but confidence is still 0%, so no conclusive signal; keep running,
+  do not stop or apply a winner.
+- 2026-12-25: Check (App Store Connect, ~11:30 AM MST): test Running
+  (7 Days), still Collecting Data. Original: 924 unique impressions,
+  0.30% conversion. Treatment A: 880 unique impressions, 0.36%
+  conversion, improvement +19.25%, confidence 0%. Improvement chart
+  (Dec 18-24) plateaued around +23% to +24% from Dec 21 through
+  Dec 24 after the Dec 19 dip. Direction remains positive but
+  confidence is still 0%, so no conclusive signal; keep running,
   do not stop or apply a winner.
