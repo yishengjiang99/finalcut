@@ -13,7 +13,7 @@ document.
 | Test name | Header & Screenshots Refresh — Dec 2026 (created as "testone"; renamed 2026-12-18) |
 | Locale | en-US |
 | Traffic | 50% Treatment A / 50% original product page |
-| Status | Running (approved; started 2026-12-18; checked 2026-12-25: "Running (7 Days)", Collecting Data) |
+| Status | Running (approved; started 2026-12-18; checked 2026-12-27: "Running (9 Days)", Collecting Data) |
 | Treatments | Original (control) vs Treatment A |
 
 ## Hypothesis
@@ -127,12 +127,12 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
 | Field | Value |
 |---|---|
 | Submitted | 2026-12-18 ~10:20 AM PT (new App Review submission) |
-| Status | Running (7 Days) — Collecting Data |
+| Status | Running (9 Days) — Collecting Data |
 | Start date | 2026-12-18 |
 | End date | |
-| Impressions (original / Treatment A) | 924 / 880 (2026-12-25 check) |
-| Conversion rate (original / Treatment A) | 0.30% / 0.36% (2026-12-25 check) |
-| Lift | Treatment A improvement +19.25%, confidence 0% (2026-12-25 check; far from conclusive) |
+| Impressions (original / Treatment A) | 1,227 / 1,201 (2026-12-27 check) |
+| Conversion rate (original / Treatment A) | 0.29% / 0.29% (2026-12-27 check) |
+| Lift | Treatment A improvement +0.79%, confidence 0% (2026-12-27 check; far from conclusive) |
 | Decision | Keep running; no conclusive signal yet |
 
 ## History
@@ -171,3 +171,11 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   Dec 24 after the Dec 19 dip. Direction remains positive but
   confidence is still 0%, so no conclusive signal; keep running,
   do not stop or apply a winner.
+- 2026-12-27: Check (App Store Connect, ~10:30 AM PT): test Running
+  (9 Days), still Collecting Data. Original: 1,227 unique impressions,
+  0.29% conversion. Treatment A: 1,201 unique impressions, 0.29%
+  conversion, improvement +0.79%, confidence 0%. Improvement chart
+  (Dec 18-26) plateaued around +23% from Dec 21 through Dec 25, then
+  fell sharply on Dec 26 to just above baseline. The earlier lead has
+  largely evaporated and confidence is still 0%, so no conclusive
+  signal; keep running, do not stop or apply a winner.
