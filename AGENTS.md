@@ -20,6 +20,12 @@ or simplify these away; if one looks wrong, raise it instead of changing it.
   it on every push burned ~$35–48 in five days (50 runs). Do not restore full-runs-on-push
   or drop the schedule trigger. Edit the smoke subset in `evals/smoke-tasks.json` (data),
   never as a hardcoded list in the workflow or runner.
+  **Amended 2026-12-28 (9bb1eed):** the owner directed the opposite of the trigger policy
+  above — the push and schedule triggers were removed from `eval-tasks.yml`, and the
+  harness is now manual-run only (`workflow_dispatch`; `scope=smoke` runs the smoke
+  subset, `scope=full` the full set). Do not re-add automatic triggers (push, schedule,
+  or any other) without the owner's explicit word. The pricing/scope history above is
+  kept as background for why the triggers were set the way they were.
 - **`audio_replaced` check (7f78804):** `evals/checks.mjs` / `evals/media.mjs` grade audio
   replacement by waveform correlation — pass is max |corr| < 0.4 over ±0.25 s lags — not
   zero-crossing rate. ZCR false-failed `gbk-epic-orchestral-ios` on six straight runs
