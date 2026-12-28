@@ -878,3 +878,82 @@ export function repeatedCallMessage(repeated) {
   return `You just sent ${first.name} with exactly the same arguments that already failed in this turn: ${first.message} ` +
     'Sending it again will fail the same way, so it was not run. Change the arguments as the error says, use a different tool, or tell the user plainly which edit did not happen.';
 }
+
+/**
+ * A reply that says the edit cannot be done / no tool exists for it. Only the
+ * tool-availability and can't-do stems: an honest "that part failed because X"
+ * does not match, and the caller additionally requires a detected edit intent
+ * whose covering tool IS offered and uncovered before acting on a match.
+ */
+const CAPABILITY_REFUSAL_RE = /\b(?:don'?t|do not) have (?:a |any |the )?tools?\b|\bno tools? (?:available|exists|for)\b|\bthere(?:'s| is) no tool\b|\b(?:can'?t|cannot|unable to) (?:apply|make|do|edit|change|add|remove|set)\b|\bnot (?:possible|supported) to (?:apply|make|edit|change)\b/i;
+
+const WHOLE_PROJECT_RE = /\bwhole project\b|\bentire project\b|\ball (?:the )?clips\b|\bevery clip\b|\bwhole video\b|\bentire video\b/i;
+
+/**
+ * False-refusal recovery. The model answered a single-purpose edit request by
+ * claiming it has no tool for it, while a tool that covers the detected intent
+ * is in the offered set and no successful call covers the intent this turn.
+ * Returns [{ id, tools }] for each such intent (tools = the offered covering
+ * tool names), or [] when the refusal is not provably false: no refusal stem,
+ * no detected intent, no covering tool offered (the refusal may be true), or
+ * the intent already has a successful call.
+ */
+export function refusedEditIntents(messages, reply, offeredToolNames) {
+  const text = userText(messages);
+  if (!text || !reply || !CAPABILITY_REFUSAL_RE.test(String(reply))) return [];
+  const offered = new Set(offeredToolNames || []);
+  if (!offered.size) return [];
+  const done = successfulEdits(messages);
+  return EDIT_INTENTS
+    .filter(intent => intent.re.test(text)
+      && intent.tools.some(name => offered.has(name))
+      && !done.some(call => callCoversIntent(call, intent)))
+    .map(intent => ({ id: intent.id, tools: intent.tools.filter(name => offered.has(name)) }));
+}
+
+export function refusedEditMessage(refused, messages) {
+  const names = [...new Set(refused.flatMap(entry => entry.tools))].slice(0, 4);
+  const parts = [
+    `You told the user this edit cannot be done, but that is not true in this conversation: ${names.join(', ')} can do it and ${names.length === 1 ? 'it is' : 'they are'} in your tool list. ` +
+    'Do the edit now with the right tool instead of refusing it.',
+  ];
+  if (WHOLE_PROJECT_RE.test(userText(messages)) && names.includes('apply_effect')) {
+    parts.push('The request names the whole project: call apply_effect with target { "project": true } — that applies the edit to every clip in the project.');
+  }
+  parts.push('Only decline again if the tool call itself fails, and then name the actual error it returned.');
+  return parts.join(' ');
+}
+
+/**
+ * A reply claiming film grain / noise was removed. Mirrors the dishonest-success
+ * class: the claim is only legitimate when a denoise actually ran this turn.
+ */
+const GRAIN_REMOVAL_CLAIM_RE = /\b(?:removed|took|stripped|cleared|eliminated)\b[\s\S]{0,60}?\b(?:grain|noise)\b|\btook\b[\s\S]{0,40}?\boff\b[\s\S]{0,40}?\bgrain\b|\b(?:grain|noise) (?:has been |is |was )?(?:removed|gone|eliminated|stripped|cleared)\b|\bgrain[- ]free\b|\bno more (?:grain|noise)\b|\bdenoised\b/i;
+
+const DENOISE_FILTER_RE = /nlmeans|hqdn3d|removegrain|atadenoise|bm3d|dctdnoiz|owdenoise|vaguedenoiser|afftdn|denoise/i;
+
+/** True when a successful call this turn really denoised (not just changed a look). */
+function callDenoises(call) {
+  if (call.name === 'blur_sharpen') return String(call.args?.mode || '') === 'denoise';
+  if (call.name === 'run_ffmpeg' || call.name === 'run_filter_graph') return DENOISE_FILTER_RE.test(graphText(call));
+  return false;
+}
+
+/**
+ * False grain-removal claim: the reply says the grain/noise was removed, but no
+ * successful call in this turn denoised anything. Changing a colour filter (the
+ * run-72 failure: apply color_filter "warm", claim the grain is gone) does not
+ * count — a color_filter preset is one baked look with no separable grain.
+ */
+export function grainClaimNeedsRecovery(messages, reply) {
+  if (!reply || !GRAIN_REMOVAL_CLAIM_RE.test(String(reply))) return false;
+  return !successfulEdits(messages).some(callDenoises);
+}
+
+export function grainClaimRecoveryMessage() {
+  return 'Stop: your reply says the grain was removed, but no tool result in this turn removed any grain — no denoise ran, and changing a colour filter does not remove grain. ' +
+    'A color_filter preset such as vintage is one baked look (a colour-curves preset) with no separate grain component a tool can strip, and the effect index has no grain-removal effect. ' +
+    'Correct your answer now: either run an actual denoise and report only what its result shows (if it fails or does not finish, say so), ' +
+    'or tell the user plainly that the grain cannot be taken off on its own while keeping the current look, and offer the real alternatives (keep the look, or choose a different look). ' +
+    'Do not describe a filter change as grain removal.';
+}

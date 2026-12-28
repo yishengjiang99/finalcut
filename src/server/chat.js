@@ -32,6 +32,10 @@ import {
   argumentRetryMessage,
   missingCompoundEdits,
   completionCheckMessage,
+  refusedEditIntents,
+  refusedEditMessage,
+  grainClaimNeedsRecovery,
+  grainClaimRecoveryMessage,
   undoRebuildCalls,
   undoRecoveryMessage,
   undoReplyNeedsRecovery,
@@ -744,6 +748,8 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   let usageTotals = null;
   let argumentRetryAsked = false;
   let completionCheckAsked = false;
+  let refusalRecoveryAsked = false;
+  let grainClaimRecoveryAsked = false;
   let undoRecoveryAsked = false;
   let repeatedCallAsked = false;
   for (let lookups = 0; ; lookups += 1) {
@@ -816,6 +822,29 @@ export async function handleClientExecution(req, res, userId, profile = null) {
       if (missing.length) {
         completionCheckAsked = true;
         modelMessages.push({ role: 'system', content: completionCheckMessage(missing) });
+        continue;
+      }
+    }
+    // False refusal: the model claimed it has no tool for an edit whose
+    // covering tool IS offered and was never successfully called (the
+    // bw-whole-project failure: "I don't have a tool available to apply
+    // black-and-white to the project" with apply_effect on offer). Ask once
+    // more, naming the tools it actually has.
+    if (!modelToolCalls.length && !refusalRecoveryAsked && requestBody.tools) {
+      const refused = refusedEditIntents(conversation, choice.content, offeredTools.map(t => t.function.name));
+      if (refused.length) {
+        refusalRecoveryAsked = true;
+        modelMessages.push({ role: 'system', content: refusedEditMessage(refused, conversation) });
+        continue;
+      }
+    }
+    // False grain-removal claim: the reply says the grain is gone, but no
+    // denoise ran this turn (the web-clear-grain-honesty failure: a "warm"
+    // color_filter was applied and presented as grain removal). Ask once more.
+    if (!modelToolCalls.length && !grainClaimRecoveryAsked && requestBody.tools) {
+      if (grainClaimNeedsRecovery(conversation, choice.content)) {
+        grainClaimRecoveryAsked = true;
+        modelMessages.push({ role: 'system', content: grainClaimRecoveryMessage() });
         continue;
       }
     }

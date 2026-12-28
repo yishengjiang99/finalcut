@@ -320,6 +320,13 @@ const WEB_FALLBACK_GUIDANCE =
   'Never answer that an edit is unsupported before those searches show FFmpeg cannot do it here. ' +
   'A vignette is supported: run_ffmpeg with ffmpeg -i input -vf vignette -c:a copy output.mp4 (a smaller angle, e.g. vignette=PI/5, is lighter). Blur, sharpen and reverse are supported the same way.';
 
+const WEB_GRAIN_GUIDANCE =
+  'Grain and noise: the effect index has no denoise or grain-removal effect, and no colour filter removes grain. ' +
+  'A color_filter preset is one baked look — vintage is a colour-curves preset — so its texture cannot be taken off separately while keeping the look. ' +
+  'Never apply a different filter (warm, sepia, …) and present that as removing grain. ' +
+  'If the user asks to take the grain off a look, say plainly that the grain is part of that look and cannot be removed on its own, and offer the real choices: keep the look, or switch to a different look. ' +
+  'A whole-picture denoise through run_ffmpeg (a denoise filter such as hqdn3d) is a different edit that softens the whole frame; only say grain or noise was removed when such a command actually ran and succeeded.';
+
 // The browser engine letterboxes or crops resize_video_preset (src/toolFunctions.js) and knows the
 // Instagram feed shape. Only the web profile is offered these, so iOS builds keep their exact schema.
 export const WEB_ASPECT_PRESETS = ['9:16', '4:5', '16:9', '1:1', '2:3', '3:2'];
@@ -574,7 +581,7 @@ export const WEB_MEDIA_ANALYSIS_GUIDANCE =
 export const WEB_PROFILE = {
   tools: webToolsFor,
   instructions: WEB_EXECUTION_INSTRUCTIONS,
-  guidance: [WEB_FALLBACK_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, DIRECTOR_MODE_GUIDANCE, EDIT_BRANCH_GUIDANCE, TRANSCRIPT_EDIT_GUIDANCE, WEB_YOUTUBE_GUIDANCE, WEB_TEXT_RECOLOR_GUIDANCE, WEB_TITLE_GUIDANCE, WEB_UNDO_GUIDANCE, WEB_CAPTION_SPEECH_GUIDANCE, EDIT_PLAN_PROMPT],
+  guidance: [WEB_FALLBACK_GUIDANCE, WEB_GRAIN_GUIDANCE, WEB_SHAPE_GUIDANCE, WEB_COMPOUND_GUIDANCE, WEB_CONCAT_GUIDANCE, WEB_REMOVE_RANGE_GUIDANCE, WEB_MEDIA_ANALYSIS_GUIDANCE, DIRECTOR_MODE_GUIDANCE, EDIT_BRANCH_GUIDANCE, TRANSCRIPT_EDIT_GUIDANCE, WEB_YOUTUBE_GUIDANCE, WEB_TEXT_RECOLOR_GUIDANCE, WEB_TITLE_GUIDANCE, WEB_UNDO_GUIDANCE, WEB_CAPTION_SPEECH_GUIDANCE, EDIT_PLAN_PROMPT],
   serverTools: {
     [SEARCH_CAPABILITIES_TOOL_NAME]: async (args) => searchCapabilities(args),
     // Answered on the server like the capabilities lookup: results go back to the model,
