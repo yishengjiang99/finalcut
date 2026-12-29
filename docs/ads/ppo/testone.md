@@ -13,7 +13,7 @@ document.
 | Test name | Header & Screenshots Refresh — Dec 2026 (created as "testone"; renamed 2026-12-18) |
 | Locale | en-US |
 | Traffic | 50% Treatment A / 50% original product page |
-| Status | Running (approved; started 2026-12-18; checked 2026-12-27: "Running (9 Days)", Collecting Data) |
+| Status | Running (approved; started 2026-12-18; checked 2026-12-29: "Running (11 Days)", Collecting Data) |
 | Treatments | Original (control) vs Treatment A |
 
 ## Hypothesis
@@ -127,12 +127,12 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
 | Field | Value |
 |---|---|
 | Submitted | 2026-12-18 ~10:20 AM PT (new App Review submission) |
-| Status | Running (9 Days) — Collecting Data |
+| Status | Running (11 Days) — Collecting Data |
 | Start date | 2026-12-18 |
 | End date | |
-| Impressions (original / Treatment A) | 1,227 / 1,201 (2026-12-27 check) |
-| Conversion rate (original / Treatment A) | 0.29% / 0.29% (2026-12-27 check) |
-| Lift | Treatment A improvement +0.79%, confidence 0% (2026-12-27 check; far from conclusive) |
+| Impressions (original / Treatment A) | 1,373 / 1,362 (2026-12-29 check) |
+| Conversion rate (original / Treatment A) | 0.37% / 0.30% (2026-12-29 check) |
+| Lift | Treatment A improvement -18.85%, confidence 0% (2026-12-29 check; far from conclusive) |
 | Decision | Keep running; no conclusive signal yet |
 
 ## History
@@ -179,3 +179,13 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   fell sharply on Dec 26 to just above baseline. The earlier lead has
   largely evaporated and confidence is still 0%, so no conclusive
   signal; keep running, do not stop or apply a winner.
+- 2026-12-29: Check (App Store Connect, ~10:30 AM PT): test Running
+  (11 Days), still Collecting Data. Original: 1,373 unique impressions,
+  0.37% conversion. Treatment A: 1,362 unique impressions, 0.30%
+  conversion, improvement -18.85%, confidence 0%. Improvement chart
+  (Dec 18-28) held above +20% from Dec 21 through Dec 25, then declined
+  steadily, crossing baseline around Dec 26 and continuing down to
+  about -19% by Dec 28. The swing to negative is not conclusive at 0%
+  confidence and the test is at day 11 of the 14+ day minimum, so no
+  conclusive signal either way; keep running, do not stop or apply a
+  winner.
