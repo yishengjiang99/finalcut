@@ -614,6 +614,25 @@ router.get('/api/v2/capabilities', apiLimiter, (req, res) => {
   res.json({ ...catalog, recipes: RECIPES, outputFormats: CLI_OUTPUT_FORMATS });
 });
 
+/**
+ * The web starter row renders only the first two pills, so history ranking
+ * alone can push the Chinese captions pill (v-captions-zh, second in the
+ * catalog, right after Captions) out of the visible pair for a user whose
+ * recent actions rank higher. The owner asked for that chip back on the
+ * suggestion list (2026-12-30): keep it in its catalog seat, second, in the
+ * web response. Ranking still decides the first chip and every later
+ * position; a list without the pill (photos, or a catalog that drops it)
+ * passes through unchanged. The iOS endpoint is not pinned.
+ */
+export function pinChineseCaptionsSecond(suggestions) {
+  const list = Array.isArray(suggestions) ? [...suggestions] : [];
+  const index = list.findIndex(s => s?.id === 'v-captions-zh');
+  if (index <= 1) return list;
+  const [pill] = list.splice(index, 1);
+  list.splice(1, 0, pill);
+  return list;
+}
+
 // Suggestion chips for the web editor, personalized by the signed-in user's
 // recent action history (src/server/userActionHistory.js): the same pill
 // catalog as GET /api/ios/suggestions, filtered by the web profile's tools
@@ -634,7 +653,7 @@ router.get('/api/v2/suggestions', apiLimiter, requireAuthenticatedUser, async (r
   const toolNames = new Set(webToolsFor({ mediaType }).map(t => t.function.name));
   const events = req.user?.id ? await userActionHistoryStore.recent(req.user.id) : [];
   res.set('Cache-Control', 'private, no-store');
-  res.json({ suggestions: suggestionsFor(config, { media, toolNames, events }), ttl: config.ttl });
+  res.json({ suggestions: pinChineseCaptionsSecond(suggestionsFor(config, { media, toolNames, events })), ttl: config.ttl });
 });
 
 // ?help=-h full&q=<pattern>&after=<n>&before=<n>

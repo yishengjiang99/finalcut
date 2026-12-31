@@ -97,6 +97,29 @@ describe('GET /api/ios/suggestions personalization', () => {
   });
 });
 
+describe('pinChineseCaptionsSecond (web starter row)', () => {
+  it('moves the Chinese captions pill back to second when ranking pushed it down', async () => {
+    const { pinChineseCaptionsSecond } = await import('../server/v2.js');
+    // A ranked order where two boosted pills outrank the catalog pair: the
+    // starter row would show neither caption chip's catalog seat.
+    const ranked = ['v-vertical', 'v-trim-15', 'v-captions', 'v-captions-zh', 'v-title']
+      .map(id => ({ id }));
+    const pinned = pinChineseCaptionsSecond(ranked);
+    expect(pinned.map(p => p.id)).toEqual(['v-vertical', 'v-captions-zh', 'v-trim-15', 'v-captions', 'v-title']);
+    // Membership is unchanged — only the pill's position moved.
+    expect(pinned.map(p => p.id).sort()).toEqual(ranked.map(p => p.id).sort());
+  });
+
+  it('leaves lists already in catalog order, photo lists, and empty lists untouched', async () => {
+    const { pinChineseCaptionsSecond } = await import('../server/v2.js');
+    const ordered = [{ id: 'v-captions' }, { id: 'v-captions-zh' }, { id: 'v-trim-15' }];
+    expect(pinChineseCaptionsSecond(ordered).map(p => p.id)).toEqual(['v-captions', 'v-captions-zh', 'v-trim-15']);
+    const photo = [{ id: 'p-bw' }, { id: 'p-brighten' }];
+    expect(pinChineseCaptionsSecond(photo).map(p => p.id)).toEqual(['p-bw', 'p-brighten']);
+    expect(pinChineseCaptionsSecond([])).toEqual([]);
+  });
+});
+
 describe('suggestionsFor web mode (toolNames)', () => {
   it('filters by the given tool set and ignores iOS build bounds', () => {
     const onlyCaptions = new Set(['generate_captions']);
