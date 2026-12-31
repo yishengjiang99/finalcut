@@ -13,7 +13,7 @@ document.
 | Test name | Header & Screenshots Refresh — Dec 2026 (created as "testone"; renamed 2026-12-18) |
 | Locale | en-US |
 | Traffic | 50% Treatment A / 50% original product page |
-| Status | Running (approved; started 2026-12-18; checked 2026-12-29: "Running (11 Days)", Collecting Data) |
+| Status | Running (approved; started 2026-12-18; checked 2026-12-31: "Running (13 Days)", Collecting Data) |
 | Treatments | Original (control) vs Treatment A |
 
 ## Hypothesis
@@ -127,12 +127,12 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
 | Field | Value |
 |---|---|
 | Submitted | 2026-12-18 ~10:20 AM PT (new App Review submission) |
-| Status | Running (11 Days) — Collecting Data |
+| Status | Running (13 Days) — Collecting Data |
 | Start date | 2026-12-18 |
 | End date | |
-| Impressions (original / Treatment A) | 1,373 / 1,362 (2026-12-29 check) |
-| Conversion rate (original / Treatment A) | 0.37% / 0.30% (2026-12-29 check) |
-| Lift | Treatment A improvement -18.85%, confidence 0% (2026-12-29 check; far from conclusive) |
+| Impressions (original / Treatment A) | 1,626 / 1,577 (2026-12-31 check) |
+| Conversion rate (original / Treatment A) | 0.31% / 0.25% (2026-12-31 check) |
+| Lift | Treatment A improvement -18.15%, confidence 0% (2026-12-31 check; far from conclusive) |
 | Decision | Keep running; no conclusive signal yet |
 
 ## History
@@ -189,3 +189,12 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   confidence and the test is at day 11 of the 14+ day minimum, so no
   conclusive signal either way; keep running, do not stop or apply a
   winner.
+- 2026-12-31: Check (App Store Connect, ~10:30 AM PT): test Running
+  (13 Days), still Collecting Data. Original: 1,626 unique impressions,
+  0.31% conversion. Treatment A: 1,577 unique impressions, 0.25%
+  conversion, improvement -18.15%, confidence 0%. Improvement chart
+  (Dec 18-30) held above +20% from Dec 21 through Dec 25, then declined,
+  crossing baseline around Dec 26 and flattening near -20% from Dec 28
+  through Dec 30. The negative trend persists but confidence is still
+  0%, so no conclusive signal; the test is at day 13, just short of the
+  14+ day minimum. Keep running, do not stop or apply a winner.
