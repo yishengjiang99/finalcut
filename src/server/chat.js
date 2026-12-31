@@ -556,7 +556,20 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   const userAgent = req.get('user-agent');
   const iosInfo = parseFinalCapIosUserAgent(userAgent);
   const stillVideoFromPhotos = supportsStillVideoFromPhotos(userAgent);
-  const offeredTools = (profile?.tools || offeredToolsFor)({ userAgent, mediaType: media?.type })
+  // The full offer, before this turn's skipped / unsupported filter. The system
+  // message and the tool list sent to xAI are built from THIS list so both stay
+  // byte-identical across the rounds of a turn (see the prompt-cache note at the
+  // system message below): when a tool the user skipped — or the device reported
+  // unsupported — dropped out of either one mid-turn, every later round's prompt
+  // diverged inside the first ~150 tokens and xAI served ~0 cached tokens for a
+  // ~37k-token prompt (Dec 30, 2026: 128 of 37,114 tokens cached, 36–140 s per
+  // step). The filtered `offeredTools` still governs everything else — the
+  // guidance lines, the pre-route, validation, and the filter that drops
+  // returned calls naming a filtered tool — and the trailing context lines
+  // still tell the model not to call a skipped / unsupported tool again this
+  // turn, so the model-facing behaviour is unchanged.
+  const unfilteredOfferedTools = (profile?.tools || offeredToolsFor)({ userAgent, mediaType: media?.type });
+  const offeredTools = unfilteredOfferedTools
     .filter(t => !skippedTools.includes(t.function.name) && !unsupportedTools.includes(t.function.name));
   // Deterministic generated-music route (iOS contract only, never the web
   // profile): when the turn-opening message unambiguously asks for generated
@@ -609,6 +622,8 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   // from the current request state (media, project snapshot, this turn's skipped /
   // unsupported tools, the round cap) goes into `contextLines`, delivered as a trailing
   // system message after the conversation — same information, cache-friendly position.
+  // The same stability rule is why the system message's tool-derived sections and the
+  // tool list sent to xAI come from the unfiltered offer (see unfilteredOfferedTools).
   const stableLines = [
     profile?.instructions || CLIENT_EXECUTION_INSTRUCTIONS,
     ...(profile?.guidance || []),
@@ -706,10 +721,12 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   if (roundCapReached) {
     contextLines.push(toolRoundStopMessage(roundBudget));
   }
-  const speechAnswers = offeredTools.some(t => t.function.name === READ_SPEECH_TOOL_NAME);
-  const effectIndex = offeredTools.some(t => t.function.name === 'apply_effect');
+  // System-message sections derive from the UNFILTERED offer (see above): a
+  // mid-turn skip / unsupported report must not rewrite the system prompt.
+  const speechAnswers = unfilteredOfferedTools.some(t => t.function.name === READ_SPEECH_TOOL_NAME);
+  const effectIndex = unfilteredOfferedTools.some(t => t.function.name === 'apply_effect');
   const captionOverlay = iosInfo.isFinalCapIos && Number.isSafeInteger(iosInfo.build) && iosInfo.build >= CAPTION_OVERLAY_MIN_BUILD;
-  const undoTool = offeredTools.some(t => t.function.name === 'undo_last_edit');
+  const undoTool = unfilteredOfferedTools.some(t => t.function.name === 'undo_last_edit');
   const baseSystem = buildSystemMessage({ mediaType: media?.type ?? null, captionStyle: !iosInfo.isFinalCapIos, captionOverlay, stillVideoFromPhotos, speechAnswers, effectIndex, undoTool });
   const systemMessage = { role: 'system', content: `${baseSystem.content}\n\n${stableLines.join('\n')}` };
 
@@ -733,8 +750,8 @@ export async function handleClientExecution(req, res, userId, profile = null) {
     messages: modelMessages,
     stream: false,
   };
-  if (offeredTools.length && !roundCapReached) {
-    requestBody.tools = offeredTools;
+  if (unfilteredOfferedTools.length && !roundCapReached) {
+    requestBody.tools = unfilteredOfferedTools;
     requestBody.tool_choice = 'auto';
   }
 
@@ -754,6 +771,7 @@ export async function handleClientExecution(req, res, userId, profile = null) {
   let repeatedCallAsked = false;
   for (let lookups = 0; ; lookups += 1) {
     requestBody.messages = modelMessages;
+    const callStartedAt = Date.now();
     let response;
     try {
       response = await fetch(XAI_CHAT_COMPLETIONS_URL, {
@@ -799,6 +817,16 @@ export async function handleClientExecution(req, res, userId, profile = null) {
     const data = await response.json();
     usageTotals = addUsageFields(usageTotals, xaiUsageFields(data?.usage));
     servedModel = data?.model || null;
+    // Per-call timing + cache visibility: the [xai-usage] line below only carries
+    // per-request totals, which hid the Dec 30, 2026 cache collapse (a ~37k-token
+    // prompt with 128 cached tokens looks the same as a healthy one in totals).
+    console.log('[xai-call]', JSON.stringify({
+      path: 'client',
+      model: servedModel || model,
+      durationMs: Date.now() - callStartedAt,
+      round: lookups + 1,
+      ...xaiUsageFields(data?.usage),
+    }));
     choice = data?.choices?.[0]?.message || {};
     const allowedNames = new Set(offeredTools.map(t => t.function.name));
     modelToolCalls = (Array.isArray(choice.tool_calls) ? choice.tool_calls : [])
