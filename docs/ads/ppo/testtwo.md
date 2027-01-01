@@ -5,9 +5,20 @@ Design and log for the NEXT App Store Connect Product Page Optimization
 Refresh — Dec 2026", see `testone.md`) is still running. Files for
 Treatment B live in `testtwo-treatment-b/` next to this document.
 
-**Status: designed and launch-ready, NOT started.** Nothing here ends,
-judges, or changes test one. This test starts only after test one is
-called under the rule in "When the current test can be called" below.
+**Status update, 2026-12-31: submitted — Waiting for Review.** The
+"wait for the trigger" start plan below was superseded at the owner's
+direction ("Make it sooner"): test one was called early on 2026-12-31,
+and per the pre-written rule the leader — the Original — is the
+baseline (Treatment A was not applied; the Original remains the live
+product page). This test was created in App Store Connect the same day
+as "Full-Bleed Story — Treatment B", with Treatment B exactly as
+designed below (full-bleed first three screenshots; positions 4–7 are
+the Original baseline's frames, byte-identical; 50/50 traffic;
+English (U.S.)). Because a PPO start requires App Review, it was
+submitted in a test-only review submission (no app version included)
+and is in "Waiting for Review" state; Apple says review can take up
+to 48 hours, and the test begins on approval. The stop / keep rule
+below stands as written.
 
 ## Test record
 
@@ -15,11 +26,11 @@ called under the rule in "When the current test can be called" below.
 |---|---|
 | Platform | App Store Connect, Product Page Optimization |
 | App | FinalCap - AI Video Editor (bundle `com.ragnus.w2`, Apple ID `6815060815`) |
-| Test name | Opening Frames — Say It. Done. (to be created in App Store Connect at start) |
+| Test name | Full-Bleed Story — Treatment B (created in App Store Connect 2026-12-31; designed here as "Opening Frames — Say It. Done.") |
 | Locale | en-US |
-| Traffic | 50% Treatment B / 50% baseline (the winner of test one) |
-| Status | Designed 2026-12-31; waiting on test one's call |
-| Treatments | Baseline (test one's winner, unchanged) vs Treatment B |
+| Traffic | 50% Treatment B / 50% baseline (the Original — test one's leader at the early call) |
+| Status | Submitted 2026-12-31; Waiting for Review (test-only submission; test begins on approval) |
+| Treatments | Baseline (Original product page, unchanged) vs Treatment B |
 
 ## Why bolder: the day-11 numbers
 
@@ -196,8 +207,8 @@ Outcomes, pre-set:
 
 | Field | Value |
 |---|---|
-| Submitted | |
-| Status | Designed; not submitted (waiting on test one's call) |
+| Submitted | 2026-12-31 (test-only review submission; no app version included) |
+| Status | Waiting for Review (Apple: review can take up to 48 hours; the test begins on approval) |
 | Start date | |
 | End date | |
 | Impressions (baseline / Treatment B) | |
@@ -213,3 +224,17 @@ Outcomes, pre-set:
   call rule, and this test's stop / keep rule all pre-set. Nothing was
   uploaded to App Store Connect and test one is untouched and still
   running; B starts only when test one is called.
+- 2026-12-31: Owner directed "Make it sooner" — test one was called
+  early and stopped by developer the same day (final numbers and
+  close-out in `testone.md`). Per the pre-written rule, the leader —
+  the Original — is the baseline; Treatment A was not applied. This
+  test was created in App Store Connect as "Full-Bleed Story —
+  Treatment B" with Treatment B exactly as designed above (positions
+  4–7 = Original baseline frames; 50/50; English (U.S.)), then
+  submitted in a test-only review submission (no app version
+  included). Status: Waiting for Review; Apple says review can take
+  up to 48 hours and the test begins on approval. The stop / keep
+  rule above stands as written (minimum 14 days once running; keep at
+  ≥ 90% confidence for, reject at ≥ 90% against; at 3,700 unique
+  impressions per version keep only if ≥ +10% relative; day-90 hard
+  stop, leader becomes the page).

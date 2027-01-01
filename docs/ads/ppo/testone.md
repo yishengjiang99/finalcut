@@ -13,7 +13,7 @@ document.
 | Test name | Header & Screenshots Refresh — Dec 2026 (created as "testone"; renamed 2026-12-18) |
 | Locale | en-US |
 | Traffic | 50% Treatment A / 50% original product page |
-| Status | Running (approved; started 2026-12-18; checked 2026-12-31: "Running (13 Days)", Collecting Data) |
+| Status | Stopped by developer 2026-12-31 (13 days), at the owner's direction; see History |
 | Treatments | Original (control) vs Treatment A |
 
 ## Hypothesis
@@ -127,13 +127,13 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
 | Field | Value |
 |---|---|
 | Submitted | 2026-12-18 ~10:20 AM PT (new App Review submission) |
-| Status | Running (13 Days) — Collecting Data |
+| Status | Stopped by developer 2026-12-31 |
 | Start date | 2026-12-18 |
-| End date | |
-| Impressions (original / Treatment A) | 1,626 / 1,577 (2026-12-31 check) |
-| Conversion rate (original / Treatment A) | 0.31% / 0.25% (2026-12-31 check) |
-| Lift | Treatment A improvement -18.15%, confidence 0% (2026-12-31 check; far from conclusive) |
-| Decision | Keep running; no conclusive signal yet |
+| End date | 2026-12-31 |
+| Impressions (original / Treatment A) | 1,626 / 1,577 (final, 2026-12-31) |
+| Conversion rate (original / Treatment A) | 0.31% / 0.25% (final, 2026-12-31) |
+| Lift | Treatment A improvement -18.15%, confidence 0% (final; inconclusive to the end) |
+| Decision | Stopped early at the owner's direction (see History). Per the pre-written rule in `testtwo.md`, the leader — the Original — is the baseline for test two; Treatment A was NOT applied, and the Original remains the live product page |
 
 ## History
 
@@ -211,3 +211,15 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   pre-set in `testtwo.md`; creatives are in `testtwo-treatment-b/`.
   The −18.15% at 0% confidence is not a verdict and does not end this
   test; it keeps running until the call rule fires.
+- 2026-12-31: Test STOPPED by developer at the owner's direction
+  ("Make it sooner" — the owner chose to call it early rather than
+  wait for the pre-set call rule's first trigger, 3,700 unique
+  impressions per version, ≈ day 30 on 2027-01-17). Final numbers:
+  Original 1,626 unique impressions, 0.31% conversion; Treatment A
+  1,577 unique impressions, 0.25% conversion, improvement −18.15%,
+  confidence 0% — inconclusive to the end. Per the pre-written rule
+  in `testtwo.md`, the leader at the call — the Original — is the
+  baseline for test two: Treatment A was NOT applied, and the
+  Original remains the live product page. Test two, "Full-Bleed
+  Story — Treatment B", was created and submitted the same day;
+  see `testtwo.md`.
