@@ -198,3 +198,16 @@ frames in `docs/asc/screenshots/en-US/` and writes to `out/`; the files in
   through Dec 30. The negative trend persists but confidence is still
   0%, so no conclusive signal; the test is at day 13, just short of the
   14+ day minimum. Keep running, do not stop or apply a winner.
+- 2026-12-31: Next test designed (this test unchanged and still
+  running): Treatment B, "Opening Frames — Say It. Done.", makes one
+  bolder change — the first three screenshots go full-bleed under
+  oversized headlines ("Say it. Done." / "See it before you keep it" /
+  "Captions, translated") — because the day-11 numbers (1,373 / 0.37%
+  vs 1,362 / 0.30%, −18.85% at 0% confidence) show this test's changes
+  are not readable at this traffic. The stop / keep rule for the next
+  test, and the call rule for THIS test (first of ≥ 90% confidence,
+  3,700 unique impressions per version, or day 90 on 2027-03-18; the
+  winner — or the leader at the cap — becomes the next baseline), are
+  pre-set in `testtwo.md`; creatives are in `testtwo-treatment-b/`.
+  The −18.15% at 0% confidence is not a verdict and does not end this
+  test; it keeps running until the call rule fires.
